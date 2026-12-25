@@ -1,6 +1,6 @@
 {
   "name": "electron",
-  "version": "3.42.7",
+  "version": "3.42.8",
   "description": "Corporate Chat Client",
   "author": "bolgov@me.com",
   "homepage": "https://github.com/bolgov0zero/corp-chat",
@@ -29,6 +29,7 @@
     ],
     "files": [
       "main.js",
+      "winupdater.js",
       "preload.js",
       "callpreload.js",
       "callinpreload.js",
@@ -63,7 +64,13 @@
           ]
         }
       ],
-      "icon": "../icons/app/icon.ico"
+      "icon": "../icons/app/icon.ico",
+      "extraResources": [
+        {
+          "from": "build/updater",
+          "to": "updater"
+        }
+      ]
     },
     "linux": {
       "target": [

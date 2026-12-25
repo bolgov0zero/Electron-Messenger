@@ -1,5 +1,7 @@
 node_modules/
 client/dist/
+client/updater/target/
+client/build/updater/
 server/data/
 *.log
 design_handoff_chat_redesign/

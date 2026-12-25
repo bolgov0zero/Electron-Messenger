@@ -40,6 +40,16 @@ jobs:
         working-directory: client
         run: npm install
 
+      # Служба обновления попадает в установщик из client/build/updater
+      - name: Build updater service
+        if: matrix.name == 'Windows'
+        working-directory: client/updater
+        shell: bash
+        run: |
+          cargo build --release --locked
+          mkdir -p ../build/updater
+          cp target/release/electron-updater.exe ../build/updater/
+
       - name: Build
         working-directory: client
         run: npm run ${{ matrix.cmd }}

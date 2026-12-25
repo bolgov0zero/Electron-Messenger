@@ -16,6 +16,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const os = require('os');
+const winUpdater = require('./winupdater');
 const { pathToFileURL } = require('url');
 
 // ── ВНЕШНИЕ ССЫЛКИ ──
@@ -190,6 +191,23 @@ ipcMain.handle('install-update', async (e, downloadUrl) => {
   const expectedSha = _pendingUpdate.sha256;
   // Прерываем предыдущую загрузку, если она ещё идёт
   if (_activeUpdateReq) { try { _activeUpdateReq.abort(); } catch {} _activeUpdateReq = null; }
+
+  // Windows, установка «для всех»: обновляет служба, без запроса UAC. Если у неё не вышло ещё до установки,
+  // идём обычным путём
+  if (winUpdater.available()) {
+    try {
+      diag('Обновление: передаю службе обновления');
+      await winUpdater.update({
+        onProgress: p => broadcastToViews('update-progress', p),
+        onInstalling: () => { diag('Обновление: служба начала установку, приложение перезапустится'); broadcastToViews('update-restarting'); },
+      });
+      return { ok: true };
+    } catch (e) {
+      diag(`ОШИБКА: служба обновления: ${e.message}`);
+      if (e.installing) { broadcastToViews('update-ui-hide'); return { error: e.message }; }
+    }
+  }
+
   const ext = process.platform === 'win32' ? '.exe' : process.platform === 'darwin' ? '.dmg' : '.deb';
   const tmpFile = path.join(os.tmpdir(), `electron-update${ext}`);
   try {
