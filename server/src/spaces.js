@@ -19,13 +19,13 @@ const q = {
 
 // Основное пространство человека (users.workspace_id): его читают старые клиенты и места, где нужно одно значение
 async function wsOf(userId) { return (await dal.get(q.user, userId))?.workspace_id || DEFAULT_WS; }
-// Все пространства человека. Нет строк (служебный пользователь, старая запись) — берём основное
+// Все пространства человека. Нет строк (бот, старая запись) — берём основное; у служебного администратора пространств нет
 const qWs = 'SELECT workspace_id FROM user_workspaces WHERE user_id = ? ORDER BY workspace_id';
 async function wsIdsOf(userId) {
   const ids = (await dal.all(qWs, userId)).map(r => r.workspace_id);
   if (ids.length) return ids;
   // У человека с другого сервера пространств нет, пока он не состоит в общем: подставлять «основное» нельзя, иначе он «делит» его со всеми
-  return (await dal.get(q.user, userId))?.is_bot === FED ? [] : [(await wsOf(userId))];
+  return [FED, SERVICE].includes((await dal.get(q.user, userId))?.is_bot) ? [] : [(await wsOf(userId))];
 }
 // Общие пространства двух людей (номера)
 async function sharedIds(a, b) {
@@ -50,7 +50,11 @@ async function setWorkspaces(userId, ids) {
 // Человек с другого сервера
 const FED = 2;
 const GUEST = 3;   // users.is_bot у гостя по ссылке
+// Служебный администратор: только панель администрирования. В чате его нет: не виден, писать и звонить ему нельзя, сам войти не может.
+// Списки людей отбирают по is_bot (0 — человек), поэтому отдельного признака не нужно. Подробности — в service.js
+const SERVICE = 4;
 async function isFed(userId) { return (await dal.get(q.user, userId))?.is_bot === FED; }
+async function isService(userId) { return (await dal.get(q.user, userId))?.is_bot === SERVICE; }
 async function isAdminUser(userId) { return !!(await dal.get(q.user, userId))?.is_admin; }
 // Админ или менеджер: объявления и прочие действия «от персонала» без ограничения своим пространством
 async function isStaffUser(userId) { const u = await dal.get(q.user, userId); return !!(u?.is_admin || u?.is_manager); }
@@ -60,6 +64,7 @@ async function canSee(viewerId, targetId) {
   if (viewerId === targetId) return true;
   const v = await dal.get(q.user, viewerId), t = await dal.get(q.user, targetId);
   if (!v || !t) return false;
+  if (t.is_bot === SERVICE) return false;   // служебного администратора не видит никто, и другой администратор тоже
   if (t.is_bot === FED || v.is_bot === FED) return !!(await dal.get(q.contact, viewerId, targetId)) || (await shares(viewerId, targetId));
   if (v.is_admin) return true;
   if ((await shares(viewerId, targetId))) return true;
@@ -239,4 +244,4 @@ const directChatIds = async (a, b) => (await dal.all(`SELECT c.id FROM chats c
   JOIN chat_members m2 ON m2.chat_id = c.id AND m2.user_id = ?
   WHERE c.type = 'direct'`, a, b)).map(r => r.id);
 
-module.exports = { FED, isFed, recipientCount, mutualContact, canSeePresence, presenceViewers, presenceIds, DM_LIMIT, limitApplies, limitUsed, limitFor, limitBump, limitReset, directChatIds, DEFAULT_WS, wsOf, wsIdsOf, sharedIds, shares, setWorkspaces, usersInSpaces, isAdminUser, isStaffUser, canSee, viewersOf, knownByOf, isBlocked, listFor, visibleIds, afterMove };
+module.exports = { SERVICE, isService, FED, isFed, recipientCount, mutualContact, canSeePresence, presenceViewers, presenceIds, DM_LIMIT, limitApplies, limitUsed, limitFor, limitBump, limitReset, directChatIds, DEFAULT_WS, wsOf, wsIdsOf, sharedIds, shares, setWorkspaces, usersInSpaces, isAdminUser, isStaffUser, canSee, viewersOf, knownByOf, isBlocked, listFor, visibleIds, afterMove };

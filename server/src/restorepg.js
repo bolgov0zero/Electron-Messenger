@@ -50,7 +50,7 @@ async function inspect(file) {
     return {
       now, copy, uNew, uUpd, pw, lost,
       settings: settingsDiff(settingsMap(await dal.all('SELECT key, value FROM settings')), settingsMap(c.prepare('SELECT key, value FROM settings').all())),
-      admins: (await dal.all("SELECT username FROM users WHERE is_admin = 1 AND (is_bot IS NULL OR is_bot = 0) ORDER BY username")).map(r => r.username),
+      admins: (await dal.all("SELECT username FROM users WHERE is_admin = 1 AND (is_bot IS NULL OR is_bot IN (0, 4)) ORDER BY username")).map(r => r.username),
       schemaOk: true, hasAdminCol: hasAdm,
     };
   } finally { c.close(); cleanSide(file); }

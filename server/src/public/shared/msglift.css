@@ -1,5 +1,6 @@
 /* Подъём сообщения над затемнённой перепиской (shared/msglift.js). Подключать после остальных стилей меню и реакций. */
-.irc-msg.ml-src { visibility: hidden; }
+/* Именно opacity, а не visibility: у невидимого элемента innerText пустой, и «Скопировать» клало в буфер пустую строку */
+.irc-msg.ml-src { opacity: 0; }
 .ml-layer { position: absolute; inset: 0; z-index: 50; border-radius: inherit; overflow: hidden; }
 .ml-layer.off { pointer-events: none; }
 .ml-scrim { position: absolute; inset: 0; background: color-mix(in srgb, var(--scrim, rgba(0,0,0,.4)) 80%, transparent); opacity: 0; transition: opacity .25s; }

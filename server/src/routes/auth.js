@@ -74,6 +74,7 @@ router.post('/login', async (req, res) => {
   // Заблокированный отсекается здесь, а не позже: раньше вход «удавался»,
   // а дальше каждый запрос падал с 401 — человек видел сломанное приложение
   if (user.banned) return res.status(403).json({ error: 'Учётная запись заблокирована' });
+  if (user.is_bot === require('../spaces').SERVICE && req.body.context !== 'admin') return res.status(403).json({ error: require('../auth').SERVICE_TEXT });
 
   // 2FA защищает только вход в админ-панель (req.body.context === 'admin'),
   // обычный чат-клиент как был на логине/пароле, так и остаётся — см. [[feedback]]

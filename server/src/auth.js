@@ -69,8 +69,28 @@ async function resolveUser(token) {
   if (user.sessions_valid_from && payload.iat <= user.sessions_valid_from) throw new AuthError('revoked');
   // Токен, выданный устройству по его ключу (dk — номер ключа): ключ отозван — токен тоже закрыт (см. devices.js)
   if (payload.dk && !(await require('./devices').alive(payload.dk))) throw new AuthError('revoked');
-  return { ...user, is_admin: !!user.is_admin, is_manager: !user.is_admin && !!user.is_manager, must_change_password: !!user.must_change_password, dk: payload.dk || null };
+  return { ...user, is_admin: !!user.is_admin, is_manager: !user.is_admin && !!user.is_manager, is_service: user.is_bot === require('./spaces').SERVICE, must_change_password: !!user.must_change_password, dk: payload.dk || null };
 }
+
+// Служебному администратору открыто только то, чем пользуется панель администрирования; всё остальное (чат) закрыто по умолчанию.
+// Новый запрос панели вне /api/admin нужно добавить сюда
+const PANEL_ROUTES = [
+  ['POST', /^\/api\/users$/],
+  ['PATCH', /^\/api\/users\/\d+(\/password)?$/],
+  ['DELETE', /^\/api\/users\/\d+$/],
+  ['POST', /^\/api\/users\/me\/password$/],
+  ['DELETE', /^\/api\/chats\/admin\/\d+(\/messages)?$/],
+  ['GET', /^\/api\/push\/subscriptions$/],
+  ['DELETE', /^\/api\/push\/subscriptions\/\d+$/],
+  ['POST', /^\/api\/push\/test\/\d+$/],
+];
+function panelAllowed(req) {
+  const path = (req.baseUrl + req.path).replace(/\/+$/, '');
+  if (/^\/api\/admin(\/|$)/.test(path)) return true;
+  return PANEL_ROUTES.some(([m, re]) => m === req.method && re.test(path));
+}
+
+const SERVICE_TEXT = 'Это служебная учётная запись: вход только в панель администрирования';
 
 // Пока пароль по умолчанию не сменён, токен даёт доступ только к смене пароля и обновлению токена
 const PASSWORD_CHANGE_ALLOWED = new Set(['/api/auth/refresh', '/api/users/me/password']);
@@ -90,6 +110,8 @@ async function authMiddleware(req, res, next) {
     const code = e.code || (e.name === 'TokenExpiredError' ? 'expired' : 'invalid');
     return res.status(401).json({ error: e.message, code });
   }
+  // Код revoked: клиент чата, в котором ещё осталась сессия такой записи, по нему выходит
+  if (req.user.is_service && !panelAllowed(req)) return res.status(401).json({ error: SERVICE_TEXT, code: 'revoked' });
   // Гостю открыт только короткий список запросов (см. guest.js): остальное закрыто по умолчанию
   if (req.user.is_guest && !require('./guest').httpAllowed(req)) return res.status(403).json({ error: 'Недоступно гостю', code: 'guest_forbidden' });
   next();
@@ -111,10 +133,11 @@ function staffMiddleware(req, res, next) {
 async function wsAuth(token) {
   const user = await resolveUser(token);
   if (!user) throw new Error('User not found');
+  if (user.is_service) throw new AuthError('revoked');   // панель администрирования соединением чата не пользуется
   return user;
 }
 
 // Токен гостя действует ровно до конца ссылки
 function signGuestToken(payload, ttlSec) { return jwt.sign(payload, SECRET, { expiresIn: Math.max(1, Math.floor(ttlSec)) }); }
 
-module.exports = { init, signToken, signGuestToken, verifyToken, signChallengeToken, verifyChallengeToken, authMiddleware, adminMiddleware, staffMiddleware, wsAuth, AuthError };
+module.exports = { SERVICE_TEXT, init, signToken, signGuestToken, verifyToken, signChallengeToken, verifyChallengeToken, authMiddleware, adminMiddleware, staffMiddleware, wsAuth, AuthError };

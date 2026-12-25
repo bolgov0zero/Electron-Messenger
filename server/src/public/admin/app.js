@@ -2863,7 +2863,7 @@ const uaTotpBadge = u => !u.is_admin && !u.is_manager ? '' : u.totp_configured
   : u.totp_required
   ? `<span class="ua-totp-badge pending" title="2FA включена, но ещё не настроена пользователем">${UX_I.key}</span>`
   : '';
-const uaRole = u => u.is_manager ? `<span class="ua-role admin">${UX_I.shield}Менеджер</span>${uaTotpBadge(u)}` : u.is_admin ? `<span class="ua-role admin">${UX_I.shield}Администратор</span>${uaTotpBadge(u)}` : `<span class="ua-role">Пользователь</span>${u.can_announce ? '<span class="ua-totp-badge on" title="Может отправлять объявления"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span>' : ''}${u.can_call_links ? '<span class="ua-totp-badge on" title="Может создавать ссылки на видеозвонок"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg></span>' : ''}`;
+const uaRole = u => u.is_service ? `<span class="ua-role admin">${UX_I.shield}Служебный админ</span>${uaTotpBadge(u)}` : u.is_manager ? `<span class="ua-role admin">${UX_I.shield}Менеджер</span>${uaTotpBadge(u)}` : u.is_admin ? `<span class="ua-role admin">${UX_I.shield}Администратор</span>${uaTotpBadge(u)}` : `<span class="ua-role">Пользователь</span>${u.can_announce ? '<span class="ua-totp-badge on" title="Может отправлять объявления"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span>' : ''}${u.can_call_links ? '<span class="ua-totp-badge on" title="Может создавать ссылки на видеозвонок"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg></span>' : ''}`;
 
 function uaRows() {
   const q = UA.q.trim().toLowerCase();
@@ -2910,7 +2910,7 @@ function uaRender() {
       <div class="ub-rows">${rows.map(u => `<div class="ub-row${UA.sel.has(u.id) ? ' sel' : ''}${u.banned ? ' ua-banned' : ''}" data-k="${u.id}">
         <input type="checkbox" aria-label="Выбрать: ${esc(u.display_name)}" ${UA.sel.has(u.id) ? 'checked' : ''} data-on-change="uaToggle" data-a-change="${esc(JSON.stringify([u.id]))}">
         <div class="ux-cell">${avHtml(u.display_name, 38, 11, u.id, uaDot(u), u.has_avatar)}
-          <div style="min-width:0"><div class="ux-name"><span class="ux-nm">${esc(u.display_name)}</span>${uxTag(u.tag)}</div><div class="ux-login"><span class="ux-lg">@${esc(u.username)}</span>${WS.list.length > 1 ? ' ' + uaWsPills(u) : ''}</div></div></div>
+          <div style="min-width:0"><div class="ux-name"><span class="ux-nm">${esc(u.display_name)}</span>${uxTag(u.tag)}</div><div class="ux-login"><span class="ux-lg">@${esc(u.username)}</span>${WS.list.length > 1 && !u.is_service ? ' ' + uaWsPills(u) : ''}</div></div></div>
         <div class="ub-role">${uaRole(u)}<small>создан ${fmtDate(u.created_at)}</small></div>
         <div class="ub-st">${uaStatusPill(u)}</div>
         <div class="ux-actions">
@@ -2926,6 +2926,7 @@ function uaRender() {
 // Плашка статуса и под ней устройство или время последнего входа
 function uaStatusPill(u) {
   if (u.banned) return '<span class="ub-pill banned">Заблокирован</span>';
+  if (u.is_service) return '<span class="ub-pill">Только панель</span><small>в чате не участвует</small>';
   if (uaOnline(u)) return `<span class="ub-pill online">Онлайн</span><small>${esc(uaDevices(u))}</small>`;
   if (uaAway(u)) return `<span class="ub-pill away">Отошёл</span><small>${esc(uaDevices(u))}</small>`;
   return `<span class="ub-pill">Не в сети</span><small>был ${esc(uaSeen(u.last_seen_at))}</small>`;
@@ -3098,7 +3099,7 @@ function fmMoreHtml(prefix, open, toggleFn, secs) {
 }
 const fmScroll = id => setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 40);
 
-const pkUsers = () => allUsersCache.filter(u => !u.banned).map(u => ({ id: u.id, name: u.display_name || u.username, sub: '@' + u.username + (WS.list.length > 1 && u.workspace_name ? ' · ' + (u.workspaces || [{ name: u.workspace_name }]).map(w => w.name).join(', ') : ''), tag: u.tag || '',
+const pkUsers = () => allUsersCache.filter(u => !u.banned && !u.is_service).map(u => ({ id: u.id, name: u.display_name || u.username, sub: '@' + u.username + (WS.list.length > 1 && u.workspace_name ? ' · ' + (u.workspaces || [{ name: u.workspace_name }]).map(w => w.name).join(', ') : ''), tag: u.tag || '',
   av: avHtml(u.display_name || u.username, 26, 8, u.id, false, u.has_avatar) }));
 const pkChats = () => AN.chats.map(c => ({ id: c.id, name: chName(c), sub: c.type === 'room' ? 'комната' : c.type === 'direct' ? 'личный чат' : 'группа',
   tag: c.type === 'room' ? 'комната' : c.type === 'direct' ? 'личный чат' : 'группа', av: chAv(c, 26) }));
@@ -3118,7 +3119,7 @@ function uaWsPills(u) {
   const shown = list.slice(0, 2), rest = list.length - shown.length;
   return shown.map(w => `<span class="ws-pill">${esc(w.name)}</span>`).join(' ') + (rest > 0 ? ` <span class="ws-pill more" title="${esc(list.slice(2).map(w => w.name).join(', '))}">+${rest}</span>` : '');
 }
-const uaBlank = u => ({ name: u?.display_name || '', login: u?.username || '', tag: u?.tag || '', admin: !!u?.is_admin, mgr: !!u?.is_manager,
+const uaBlank = u => ({ name: u?.display_name || '', login: u?.username || '', tag: u?.tag || '', admin: !!u?.is_admin, mgr: !!u?.is_manager, svc: !!u?.is_service,
   totpRequired: !!u?.totp_required, canAnnounce: !!u?.can_announce, canCallLinks: !!u?.can_call_links, wss: uaUserWs(u), wsOpen: false, wsErr: false,
   password: '', show: false, pwOpen: false, generated: false, closeSessions: true, loginTouched: !!u, errors: {}, busy: false });
 const uaAv = (name, size) => `<span class="av" style="width:${size}px;height:${size}px;border-radius:${Math.round(size * .26)}px;font-size:${Math.round(size * .36)}px;background:${avColor(name || '?')}">${esc(initials(name))}</span>`;
@@ -3238,7 +3239,7 @@ function uaMakePw(f) {
   f.show = true; f.generated = true;
 }
 // Что изменено в форме: без изменений «Сохранить» недоступно
-const uaSnap = f => JSON.stringify([f.name.trim(), f.login.trim(), f.tag.trim(), f.wss, f.admin, f.mgr, f.totpRequired, f.canAnnounce, f.canCallLinks, f.pwOpen ? f.password : '']);
+const uaSnap = f => JSON.stringify([f.name.trim(), f.login.trim(), f.tag.trim(), f.wss, f.admin, f.mgr, f.svc, f.totpRequired, f.canAnnounce, f.canCallLinks, f.pwOpen ? f.password : '']);
 const uaDirty = f => !UA.editId || uaSnap(f) !== UA.snap;
 const uaNote = f => { const m = uaMissing(f, !!UA.editId); return m.length ? fmNote(m) : uaDirty(f) ? fmNote([]) : 'Изменений нет'; };
 function uaFootSync() {
@@ -3256,7 +3257,7 @@ const UA_CHEV = '<svg class="chev" viewBox="0 0 24 24" stroke="currentColor" str
 const UA_TICK = '<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
 function uaWsField(f, u) {
   const sel = f.wss, name = id => WS.list.find(w => w.id === id)?.name || '—';
-  const removed = u ? uaUserWs(u).filter(id => !sel.includes(id)) : [];
+  const removed = u && !u.is_service ? uaUserWs(u).filter(id => !sel.includes(id)) : [];
   const warn = removed.length ? `<div class="ws-warn"><b>!</b><div>Человек перестанет видеть людей из ${removed.length > 1 ? 'пространств' : 'пространства'} «${removed.map(id => esc(name(id))).join('», «')}» и пропадёт у них в списках. Чаты, группы и комнаты сохранятся.</div></div>` : '';
   return `<div class="ua-field"><label id="ua-ws-l">Пространства</label>
     <div class="uaws" id="ua-ws"><button type="button" class="uaws-btn" aria-haspopup="listbox" aria-labelledby="ua-ws-l" aria-expanded="${f.wsOpen}" data-on-click="uaWsOpen" data-a-click='["__event"]'>
@@ -3282,17 +3283,18 @@ const UW_ROLES = [
   ['user', 'Пользователь', 'Обычная учётная запись: чаты, комнаты, файлы и звонки'],
   ['manager', 'Менеджер', 'Помогает управлять: люди, комнаты, пространства и объявления. Без настроек сервера'],
   ['admin', 'Администратор', 'Вся админ-панель и настройки сервера'],
+  ['service', 'Служебный администратор', 'Только админ-панель. В чате его нет: личные переписки удаляются, в группах, комнатах и пространствах не состоит'],
 ];
-const uaRoleName = f => f.admin ? 'Администратор' : f.mgr ? 'Менеджер' : 'Пользователь';
-const uaPvPills = f => (f.tag.trim() ? `<span class="uw-pill">${esc(f.tag.trim())}</span>` : '') + (f.admin || f.mgr ? `<span class="uw-pill acc">${UX_I.shield}${uaRoleName(f)}</span>` : '');
+const uaRoleName = f => f.svc ? 'Служебный администратор' : f.admin ? 'Администратор' : f.mgr ? 'Менеджер' : 'Пользователь';
+const uaPvPills = f => (f.tag.trim() ? `<span class="uw-pill">${esc(f.tag.trim())}</span>` : '') + (f.admin || f.mgr ? `<span class="uw-pill acc">${UX_I.shield}${f.svc ? 'Служебный админ' : uaRoleName(f)}</span>` : '');
 function uaSections(editing, u) {
   return [['profile', 'Профиль', UX_I.idcard], ['access', 'Роль и права', UX_I.shield], ['login', 'Пароль и вход', UX_I.key],
     ...(editing && u && u.id !== currentUser?.id ? [['manage', 'Управление', UX_I.sliders]] : [])];
 }
 function uaRoleList(f) {
-  if (isMgr()) return `<div class="uw-lock">${UX_I.lock}<div>${UA.editId ? `Роль: <b>${uaRoleName(f)}</b>. ` : 'Вы создаёте обычного пользователя. '}Роли «Менеджер» и «Администратор» выдаёт только администратор.</div></div>`;
+  if (isMgr()) return `<div class="uw-lock">${UX_I.lock}<div>${UA.editId ? `Роль: <b>${uaRoleName(f)}</b>. ` : 'Вы создаёте обычного пользователя. '}Роли «Менеджер», «Администратор» и «Служебный администратор» выдаёт только администратор.</div></div>`;
   return `<div class="uw-roles" role="radiogroup" aria-label="Роль">${UW_ROLES.map(([id, t, d]) => {
-    const on = id === 'admin' ? f.admin : id === 'manager' ? f.mgr : !f.admin && !f.mgr;
+    const on = id === 'service' ? f.svc : id === 'admin' ? f.admin && !f.svc : id === 'manager' ? f.mgr : !f.admin && !f.mgr;
     return `<button type="button" role="radio" class="uw-role" aria-checked="${on}" data-on-click="uaSetRole" data-a-click='["${id}"]'><i class="rd"></i><div><b>${t}${id !== 'user' ? UX_I.shield : ''}</b><span>${d}</span></div></button>`;
   }).join('')}</div>`;
 }
@@ -3309,7 +3311,7 @@ function uaRenderForm(focusId) {
   if (!form || !f) return;
   const editing = !!u;
   const err = k => f.errors[k] ? `<span class="ua-err">${f.errors[k]}</span>` : '';
-  const wsPick = WS.list.length > 1 || (u && !(uaUserWs(u).length === 1 && uaUserWs(u)[0] === 1)) ? uaWsField(f, u) : '';
+  const wsPick = !f.svc && (WS.list.length > 1 || (u && !(uaUserWs(u).length === 1 && uaUserWs(u)[0] === 1))) ? uaWsField(f, u) : '';
   const secs = uaSections(editing, u);
   if (!secs.some(x => x[0] === UA.nav)) UA.nav = 'profile';
   const need = uaMissSecs(f, editing);
@@ -3390,7 +3392,7 @@ function uaWsFit() {
 function uaSetRole(role) {
   const f = UA.form;
   if (!f) return;
-  f.admin = role === 'admin'; f.mgr = role === 'manager';
+  f.svc = role === 'service'; f.admin = role === 'admin' || f.svc; f.mgr = role === 'manager';
   uaRerender();
 }
 function uaSet(key, value, rerender, focusId) {
@@ -3448,9 +3450,19 @@ async function uaSave() {
   f.errors = e;
   if (Object.keys(e).length) return uaRenderForm(e.name ? 'ua-name' : e.login ? 'ua-login' : 'ua-pass');
 
+  // Перевод действующего человека в служебные необратим для его групп и контактов — спрашиваем
+  if (u && f.svc && !u.is_service && !f.svcConfirmed) {
+    const self = u.id === currentUser?.id;
+    confirm('Сделать служебным администратором?',
+      `<b>Все личные переписки с «${esc(u.display_name)}», включая секретные, будут удалены с сервера вместе с файлами — и у собеседников тоже. Это нельзя отменить.</b>\n\n${self ? 'Это ваша учётная запись: панель останется доступна, а из чата вы выйдете. ' : 'Войти в чат этот человек не сможет. '}Из всех групп, комнат и пространств он будет убран. Роль можно вернуть, но ничего из этого не восстановится.`,
+      () => { f.svcConfirmed = true; uaSave(); });
+    return;
+  }
+  f.svcConfirmed = false;
+
   f.busy = true;
   uaRenderForm();
-  const body = { username: f.login.trim(), display_name: f.name.trim(), is_admin: f.admin, is_manager: f.mgr, tag: f.tag.trim() || null, workspace_ids: f.wss };
+  const body = { username: f.login.trim(), display_name: f.name.trim(), is_admin: f.admin, is_manager: f.mgr, is_service: f.svc, tag: f.tag.trim() || null, workspace_ids: f.wss };
   let r;
   if (u) {
     r = await api('PATCH', '/api/users/' + u.id, body);
@@ -4026,7 +4038,7 @@ function psRender() {
   const ppl = psPeople();
   const rows = ppl.filter(p => PS.filter === 'all' || p.subs.some(s => s.svc === PS.filter))
     .filter(p => !q || [p.name, p.username, ...p.subs.map(s => s.host)].some(x => (x || '').toLowerCase().includes(q)));
-  const people = allUsersCache.filter(u => !u.banned);
+  const people = allUsersCache.filter(u => !u.banned && !u.is_service);
   const withPush = new Set(PS.subs.map(s => s.user_id));
   const without = people.filter(u => !withPush.has(u.id));
   const services = Object.keys(PS_SVC).filter(k => PS.subs.some(s => s.svc === k));

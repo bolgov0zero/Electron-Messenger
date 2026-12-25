@@ -150,7 +150,7 @@ router.get('/stats', async (req, res) => {
   res.json({
     // Считаем ровно то, что видно в списках: без ботов (вебхуки, __system__)
     // и без тем — иначе бейджи и плитки показывают больше, чем есть на вкладках
-    users:    (await dal.get('SELECT COUNT(*) as c FROM users WHERE is_bot IS NULL OR is_bot = 0')).c,
+    users:    (await dal.get('SELECT COUNT(*) as c FROM users WHERE is_bot IS NULL OR is_bot IN (0, 4)')).c,
     chats:    (await dal.get("SELECT COUNT(*) as c FROM chats WHERE type='direct' AND system_kind IS NULL")).c,
     groups:   (await dal.get("SELECT COUNT(*) as c FROM chats WHERE type='group'")).c,
     rooms:    (await dal.get("SELECT COUNT(*) as c FROM chats WHERE type='room' AND parent_id IS NULL")).c,
@@ -233,8 +233,9 @@ router.post('/rooms', async (req, res) => {
   const chatId = result.lastInsertRowid;
   if (Array.isArray(member_ids) && member_ids.length) {
     const ins = 'INSERT OR IGNORE INTO chat_members (chat_id, user_id) VALUES (?, ?)';
-    // Людей с других серверов (федерация) в комнаты не добавляем
-    for (const uid of (await filterAsync(member_ids, async uid => !(await require('../spaces').isFed(Number(uid)))))) { await dal.run(ins, chatId, uid); sendTo(uid, { type: 'reload_chats' }); } ;
+    // Людей с других серверов (федерация) и служебных администраторов в комнаты не добавляем
+    const { isFed, isService } = require('../spaces');
+    for (const uid of (await filterAsync(member_ids, async uid => !(await isFed(Number(uid))) && !(await isService(Number(uid)))))) { await dal.run(ins, chatId, uid); sendTo(uid, { type: 'reload_chats' }); } ;
   }
   logAudit(req, 'rooms', 'Создание комнаты', `«${name.trim()}», участников: ${Array.isArray(member_ids) ? member_ids.length : 0}`);
   res.json({ id: chatId });
@@ -270,6 +271,7 @@ router.post('/chats/:id/members', async (req, res) => {
   const userId = Number(user_id);
   const chat = await dal.get('SELECT * FROM chats WHERE id = ?', chatId);
   if (chat?.fed_instance) return res.status(403).json({ error: 'Группа находится на другом сервере: состав меняет её владелец' });
+  if ((await require('../spaces').isService(userId))) return res.status(400).json({ error: 'Служебный администратор не участвует в чатах' });
   if ((await require('../spaces').isFed(userId))) {
     // Человека с другого сервера приглашают (он сам соглашается)
     if (!chat || chat.type === 'direct' || chat.parent_id) return res.status(400).json({ error: 'Приглашают в группу или комнату' });
@@ -369,7 +371,7 @@ router.get('/users', async (req, res) => {
   const fs = require('fs');
   const path = require('path');
   const avatarDir = path.join(path.dirname(DB_PATH), 'avatar');
-  const users = await dal.all('SELECT u.id, u.username, u.display_name, u.is_admin, u.is_manager, u.tag, u.banned, u.created_at, u.last_seen_at, u.totp_required, u.totp_secret, u.can_announce, u.can_call_links, u.workspace_id, w.name AS workspace_name FROM users u JOIN workspaces w ON w.id = u.workspace_id WHERE (u.is_bot IS NULL OR u.is_bot = 0)' + (req.user.is_manager ? ' AND u.is_admin = 0' : '') + ' ORDER BY u.created_at DESC');
+  const users = await dal.all('SELECT u.id, u.username, u.display_name, u.is_admin, u.is_manager, u.tag, u.banned, u.created_at, u.last_seen_at, u.totp_required, u.totp_secret, u.can_announce, u.can_call_links, u.is_bot, u.workspace_id, w.name AS workspace_name FROM users u LEFT JOIN workspaces w ON w.id = u.workspace_id WHERE (u.is_bot IS NULL OR u.is_bot IN (0, 4))' + (req.user.is_manager ? ' AND u.is_admin = 0' : '') + ' ORDER BY u.created_at DESC');
   // Устройства, с которых человек сейчас в сети: в списке это «Electron 2.15.9 · macOS»
   const devices = new Map();
   for (const c of getClients()) {
@@ -381,8 +383,9 @@ router.get('/users', async (req, res) => {
     .forEach(r => { if (!memb.has(r.user_id)) memb.set(r.user_id, []); memb.get(r.user_id).push({ id: r.id, name: r.name }); });
   const devCounts = await require('../devices').activeCounts();
   res.json(users.map(u => {
-    const { totp_secret, ...rest } = u;
-    rest.workspaces = memb.get(u.id) || [{ id: u.workspace_id, name: u.workspace_name }];
+    const { totp_secret, is_bot, ...rest } = u;
+    rest.is_service = is_bot === require('../spaces').SERVICE;
+    rest.workspaces = memb.get(u.id) || (rest.is_service ? [] : [{ id: u.workspace_id, name: u.workspace_name }]);
     return {
       ...rest,
       banned: !!u.banned,
@@ -1523,6 +1526,8 @@ router.post('/backups/restore/apply', async (req, res) => {
     if (!BACKUP_RE.test(sf) || !fs.existsSync(path.join(BACKUP_DIR, sf)) || Date.now() - fs.statSync(path.join(BACKUP_DIR, sf)).mtimeMs > 20 * 60e3)
       return res.status(400).json({ error: 'Сначала нужна свежая копия «до восстановления»' });
     const r = await restore.apply(src.path, { users: !!req.body.users, chats: !!req.body.chats, settings: !!req.body.settings });
+    // Копия могла быть снята до того, как администратора сделали служебным: его переписки, группы и пространства из неё не возвращаем
+    if (r.users || r.chats) await require('../service').purge();
     const parts = [r.users ? 'пользователи' : '', r.chats ? 'чаты' : '', req.body.settings ? 'настройки' : ''].filter(Boolean).join(', ');
     logAudit(req, 'server', 'Восстановление из копии', `${src.info.name}: ${parts}`);
     console.log('[Restore] Восстановлено из', src.info.name, '—', parts);

@@ -411,6 +411,7 @@ function setup(server) {
         // Личный чат: если один из двоих заблокировал другого, сообщение не доставляется
         const dm = await dal.get("SELECT cm.user_id FROM chats c JOIN chat_members cm ON cm.chat_id = c.id WHERE c.id = ? AND c.type = 'direct' AND cm.user_id != ?", chat_id, user.id);
         if (dm) {
+          if ((await spaces.isService(dm.user_id))) { ws.send(JSON.stringify({ type: 'send_rejected', chat_id, reason: 'service' })); return; }
           if ((await spaces.isBlocked(dm.user_id, user.id))) { ws.send(JSON.stringify({ type: 'send_rejected', chat_id, reason: 'blocked' })); return; }
           if ((await spaces.isBlocked(user.id, dm.user_id))) { ws.send(JSON.stringify({ type: 'send_rejected', chat_id, reason: 'you_blocked' })); return; }
           // Люди из разных пространств: без ответа и без добавления в контакты — не больше DM_LIMIT сообщений подряд

@@ -249,6 +249,7 @@ async function start(user, chatId, video) {
   const mine = await dal.get('SELECT 1 AS x FROM chat_members WHERE chat_id = ? AND user_id = ?', chatId, user.id);
   if (!chat || !mine || !peer) throw new CallError('bad_chat', 'Звонить можно в личном чате', 400);
   if (chat.is_secret) throw new CallError('secret', 'В секретных чатах звонки недоступны', 400);
+  if (await spaces().isService(peer.id)) throw new CallError('service', 'Этому пользователю нельзя позвонить', 403);
   if (await spaces().isBlocked(peer.id, user.id)) throw new CallError('blocked', 'Собеседник вас заблокировал', 403);
   if (await spaces().isBlocked(user.id, peer.id)) throw new CallError('you_blocked', 'Вы заблокировали собеседника', 403);
   if (busy.has(user.id)) throw new CallError('in_call', 'Вы уже в звонке');

@@ -34,7 +34,9 @@ B.ws = {
       var data; try { data = JSON.parse(e.data); } catch (err) { return; }
       B.ws.handle(data);
     };
-    ws.onclose = function () {
+    ws.onclose = function (e) {
+      // Сервер не принял токен (команда выхода могла не дойти: не было связи). Обычный запрос разберётся: отозванная сессия — выход, просроченный токен — продление
+      if (e.code === 1008 && S.ws === ws) B.api('GET', '/users/presence');
       S.wsFails = (S.wsFails || 0) + 1; B.conn.update();
       B.bus.emit('ws:state');
       if (S.ws === ws) setTimeout(function () { if (S.token) B.ws.connect(); }, 2000);
@@ -45,6 +47,8 @@ B.ws = {
 
   handle: function (data) {
     var S = B.S, chat;
+    // Администратор завершил сеансы, заблокировал, удалил учётную запись или сделал её служебной
+    if (data.type === 'force_logout') { B.auth.logout(); return; }
     // Администратор восстановил чаты из копии: данные на экране устарели
     if (data.type === 'data_restored') { location.reload(); return; }
     B.bus.emit('ws:' + data.type, data);

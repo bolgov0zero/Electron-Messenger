@@ -38,7 +38,7 @@ function inspect(file) {
     return {
       now, copy, uNew, uUpd, pw, lost,
       settings: settingsDiff(settingsMap(db.prepare('SELECT key, value FROM settings').all()), settingsMap(c.prepare('SELECT key, value FROM settings').all())),
-      admins: db.prepare("SELECT username FROM users WHERE is_admin = 1 AND (is_bot IS NULL OR is_bot = 0) ORDER BY username").all().map(r => r.username),
+      admins: db.prepare("SELECT username FROM users WHERE is_admin = 1 AND (is_bot IS NULL OR is_bot IN (0, 4)) ORDER BY username").all().map(r => r.username),
       schemaOk: true, hasAdminCol: hasAdm,
     };
   } finally { c.close(); cleanSide(file); }

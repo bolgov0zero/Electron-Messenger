@@ -6,6 +6,7 @@ const dal = require('../dal');
 const { authMiddleware, staffMiddleware } = require('../auth');
 const { getStatus, getMobile, sendTo, broadcastAll } = require('../ws');
 const spaces = require('../spaces');
+const service = require('../service');
 const { logAudit } = require('../audit');
 
 // Папка данных всегда берётся из DB_PATH (как во всех остальных модулях): аватарки лежат рядом с базой
@@ -131,9 +132,10 @@ async function managerBlocked(req, res, id) {
 router.post('/', authMiddleware, staffMiddleware, async (req, res) => {
   const { username, password, display_name, tag } = req.body;
   // Роль выдаёт только админ; менеджер создаёт только обычных пользователей
-  const is_admin = req.user.is_manager ? false : !!req.body.is_admin;
+  if (req.user.is_manager && (req.body.is_admin || req.body.is_manager || req.body.is_service)) return res.status(403).json({ error: 'Недоступно менеджеру' });
+  const is_service = !req.user.is_manager && !!req.body.is_service;   // служебный администратор — всегда администратор
+  const is_admin = req.user.is_manager ? false : is_service || !!req.body.is_admin;
   const is_manager = req.user.is_manager ? false : (!is_admin && !!req.body.is_manager);
-  if (req.user.is_manager && (req.body.is_admin || req.body.is_manager)) return res.status(403).json({ error: 'Недоступно менеджеру' });
   if (!username?.trim() || !password || !display_name?.trim()) return res.status(400).json({ error: 'Missing fields' });
   if (String(username).includes(':')) return res.status(400).json({ error: 'В логине нельзя использовать двоеточие' });
   // Пространства: список workspace_ids (старый одиночный workspace_id тоже принимается); по умолчанию — основное
@@ -142,15 +144,16 @@ router.post('/', authMiddleware, staffMiddleware, async (req, res) => {
   try {
     const hash = bcrypt.hashSync(password, 10);
     const result = await dal.tx(() => (async () => {
-      const r = await dal.run('INSERT INTO users (username, password_hash, display_name, is_admin, is_manager, tag, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?)', username.trim(), hash, display_name.trim(), is_admin ? 1 : 0, is_manager ? 1 : 0, tag?.trim() || null, wsIds[0]);
-      await spaces.setWorkspaces(r.lastInsertRowid, wsIds);
+      const r = await dal.run('INSERT INTO users (username, password_hash, display_name, is_admin, is_manager, tag, workspace_id, is_bot) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', username.trim(), hash, display_name.trim(), is_admin ? 1 : 0, is_manager ? 1 : 0, tag?.trim() || null, wsIds[0], is_service ? spaces.SERVICE : 0);
+      if (is_service) await dal.run('UPDATE users SET workspace_id = 0 WHERE id = ?', r.lastInsertRowid);   // ни в одном пространстве
+      else await spaces.setWorkspaces(r.lastInsertRowid, wsIds);
       return r;
     })());
     // Иначе новый человек не появляется в списках (упоминания, «написать») до
     // перезапуска клиента — список людей грузится один раз при входе
     broadcastAll({ type: 'user_created' });
-    logAudit(req, 'moderation', 'Создан пользователь', `${display_name.trim()} (@${username.trim()})${is_admin ? ', администратор' : is_manager ? ', менеджер' : ''}`);
-    res.json({ id: result.lastInsertRowid, username, display_name, is_admin: !!is_admin, is_manager: !!is_manager, tag: tag?.trim() || null });
+    logAudit(req, 'moderation', 'Создан пользователь', `${display_name.trim()} (@${username.trim()})${is_service ? ', служебный администратор' : is_admin ? ', администратор' : is_manager ? ', менеджер' : ''}`);
+    res.json({ id: result.lastInsertRowid, username, display_name, is_admin: !!is_admin, is_manager: !!is_manager, is_service, tag: tag?.trim() || null });
   } catch (e) {
     if (!/UNIQUE|unique|duplicate|23505/.test(String(e && e.message) + String(e && e.code))) { console.warn('[users.js]', e && e.message); return res.status(500).json({ error: 'Internal error' }); }
     res.status(409).json({ error: 'Username already exists' });
@@ -162,12 +165,18 @@ router.patch('/:id', authMiddleware, staffMiddleware, async (req, res) => {
   if (await managerBlocked(req, res, req.params.id)) return;
   // Роль меняет только админ; у менеджера эти поля игнорируются
   const { username, display_name, tag } = req.body;
-  const is_admin = req.user.is_manager ? undefined : req.body.is_admin;
-  const is_manager = req.user.is_manager ? undefined : req.body.is_manager;
   const user = await dal.get('SELECT * FROM users WHERE id = ?', req.params.id);
   if (!user) return res.status(404).json({ error: 'Not found' });
+  // Служебный администратор: undefined — не трогаем. Снятие прав администратора снимает и эту отметку
+  const wasService = user.is_bot === spaces.SERVICE;
+  let is_service = req.user.is_manager || req.body.is_service === undefined ? undefined : !!req.body.is_service;
+  if (is_service && user.is_bot && !wasService) return res.status(400).json({ error: 'Служебным администратором можно сделать только учётную запись человека' });
+  if (is_service === undefined && wasService && !req.user.is_manager && req.body.is_admin !== undefined && !req.body.is_admin) is_service = false;
+  const is_admin = req.user.is_manager ? undefined : is_service ? true : req.body.is_admin;
+  const is_manager = req.user.is_manager ? undefined : is_service ? false : req.body.is_manager;
   if (username !== undefined && String(username).includes(':') && String(username) !== user.username) return res.status(400).json({ error: 'В логине нельзя использовать двоеточие' });
-  const newWs = (req.body.workspace_ids !== undefined || req.body.workspace_id !== undefined) ? (await parseWsIds(req.body, null)) : undefined;
+  let newWs = (req.body.workspace_ids !== undefined || req.body.workspace_id !== undefined) ? (await parseWsIds(req.body, null)) : undefined;
+  if (is_service ?? wasService) newWs = undefined;   // служебный администратор не состоит ни в одном пространстве
   if (newWs === null) return res.status(400).json({ error: 'Пространство не найдено' });
   try {
     const nu = { username: username?.trim() || user.username, display_name: display_name?.trim() || user.display_name, is_admin: is_admin !== undefined ? (is_admin ? 1 : 0) : user.is_admin };
@@ -186,6 +195,12 @@ router.patch('/:id', authMiddleware, staffMiddleware, async (req, res) => {
         logAudit(req, 'security', 'Изменён пользователь', `${user.display_name}: ${mgr ? 'выдана роль менеджера' : 'снята роль менеджера'}`);
       }
       await dal.run('UPDATE users SET is_manager = ? WHERE id = ?', mgr ? 1 : 0, req.params.id);
+    }
+    if (is_service !== undefined && is_service !== wasService) {
+      const name = display_name?.trim() || user.display_name;
+      if (is_service) await service.enable(user.id, req.user.id);
+      else await service.disable(user.id);
+      logAudit(req, 'security', 'Изменён пользователь', `${name}: ${is_service ? 'назначен служебным администратором' : 'снята отметка служебного администратора'}`);
     }
     // Люди других серверов в общих пространствах увидят новое имя и тег
     try { await require('../federation').onProfile(Number(req.params.id)); await require('../fedspaces').membersChanged((await spaces.wsIdsOf(Number(req.params.id)))); } catch {}
