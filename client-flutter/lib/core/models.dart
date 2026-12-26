@@ -35,6 +35,8 @@ class Chat {
   String get type => json['type'] as String? ?? 'direct';
   bool get secret => json['is_secret'] == 1 || json['is_secret'] == true;
   int get unread => (json['unread'] as num?)?.toInt() ?? 0;
+  /// Сколько непрочитанных сообщений упоминают меня.
+  int get unreadMentions => (json['unread_mentions'] as num?)?.toInt() ?? 0;
   Map<String, dynamic>? get lastMessage => json['last_message'] as Map<String, dynamic>?;
   int get lastSentAt => (lastMessage?['sent_at'] as num?)?.toInt() ?? 0;
 
@@ -63,8 +65,12 @@ class Chat {
   /// Служебный чат с системой: у него нет присутствия.
   bool get system => json['system_kind'] != null && json['system_kind'] != '';
 
-  Chat withLast(Map<String, dynamic> message, {required bool countUnread}) =>
-      Chat({...json, 'last_message': message, 'unread': countUnread ? unread + 1 : unread});
+  Chat withLast(Map<String, dynamic> message, {required bool countUnread, bool mentionsMe = false}) => Chat({
+        ...json,
+        'last_message': message,
+        'unread': countUnread ? unread + 1 : unread,
+        if (countUnread && mentionsMe) 'unread_mentions': unreadMentions + 1,
+      });
 }
 
 /// Что сделать со списком чатов по пришедшему сообщению. Возвращает null, если чата в списке нет и список надо перечитать.
@@ -74,6 +80,7 @@ List<Chat>? applyMessage(List<Chat> chats, Map<String, dynamic> message, int myI
   final i = chats.indexWhere((c) => c.id == id);
   if (i < 0) return null;
   final mine = (message['sender_id'] as num?)?.toInt() == myId;
-  final updated = chats[i].withLast(message, countUnread: !mine);
+  final mentions = message['mentions'];
+  final updated = chats[i].withLast(message, countUnread: !mine, mentionsMe: mentions is List && mentions.any((m) => (m as num?)?.toInt() == myId));
   return [updated, ...chats.take(i), ...chats.skip(i + 1)];
 }

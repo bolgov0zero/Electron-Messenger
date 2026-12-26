@@ -2,13 +2,16 @@
 // к сообщению и плавающая дата.
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/conversation.dart';
+import '../core/format.dart';
 import '../core/markup.dart';
 import '../core/models.dart';
+import '../platform/open_url.dart';
 import '../smoke.dart';
 import 'chat_row.dart' show ChatAvatar;
 import 'composer.dart';
@@ -19,9 +22,13 @@ import 'dialogs.dart';
 import 'message_menu.dart';
 import 'message_view.dart';
 import 'pin_bar.dart';
+import 'search_bar.dart';
 
 class ChatView extends StatefulWidget {
-  const ChatView({super.key, required this.account, required this.chat, required this.conversation});
+  const ChatView({super.key, required this.account, required this.chat, required this.conversation, this.drawer});
+
+  /// Боковая панель смайлов.
+  final EmojiDrawer? drawer;
 
   final AccountSession account;
   final Chat chat;
@@ -54,10 +61,22 @@ class _ChatViewState extends State<ChatView> {
   var _composerHeight = 72.0;
   var _positioned = false;
   var _atBottom = true;
+  /// Ушли от конца дальше 300 точек — показывается кнопка «вниз».
+  var _farFromBottom = false;
   var _scrollable = false;
   /// Сообщение, с которого начинается «нижняя» часть ленты: всё старше растёт вверх и не сдвигает вид.
   int? _split;
   var _frameQueued = false;
+  final _composer = GlobalKey<ComposerState>();
+
+  // Поиск по чату
+  var _searching = false;
+  final _searchText = TextEditingController();
+  final _searchFocus = FocusNode();
+  List<int> _matches = const [];
+  var _match = -1;
+  var _searchBusy = false;
+  Timer? _searchTimer;
 
   final _bubbles = <int, GlobalKey>{};
   final _days = <DateTime, GlobalKey>{};
@@ -100,6 +119,9 @@ class _ChatViewState extends State<ChatView> {
     _removeMenu();
     _highlightTimer?.cancel();
     _stuckIdle?.cancel();
+    _searchTimer?.cancel();
+    _searchText.dispose();
+    _searchFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -127,6 +149,10 @@ class _ChatViewState extends State<ChatView> {
     if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape || !(ModalRoute.of(context)?.isCurrent ?? false)) return false;
     if (_menu != null) {
       _menuKey.currentState?.close();
+    } else if (_composer.currentState?.escape() ?? false) {
+      // закрыли подсказку или панель смайлов
+    } else if (_searching) {
+      _closeSearch();
     } else if (conversation.editing != null) {
       conversation.cancelEditing();
     } else {
@@ -138,6 +164,32 @@ class _ChatViewState extends State<ChatView> {
   // Действие, заказанное проверкой без человека (CHAT_SMOKE_DO)
   void _smoke() {
     final parts = (smokeCommand.value ?? '').split(':');
+    final composer = _composer.currentState;
+    const article = 'https://example.com/article';
+    switch (parts.first) {
+      case 'pop':
+        return composer?.smokePopup();
+      case 'drawer':
+        return widget.drawer?.set(true);
+      case 'mention':
+        return composer?.insert('@');
+      case 'search':
+        _toggleSearch();
+        _searchText.text = parts.last;
+        return _search(parts.last);
+      case 'linkask':
+        return unawaited(_openLink(article));
+      case 'lprev':
+        return composer?.smokeLink({
+          'url': article,
+          'title': 'Как мы переписывали клиент и что из этого вышло',
+          'site': 'example.com',
+          'image': '/lp/a1b2c3d4e5f60718293a4b5c6d7e8f90.jpg',
+        }, '$article ');
+      case 'hover':
+        return GestureBinding.instance.handlePointerEvent(PointerHoverEvent(
+            kind: PointerDeviceKind.mouse, position: Offset(double.parse(parts[1]), double.parse(parts[2]))));
+    }
     final id = int.tryParse(parts.last);
     // Переход работает и к сообщению, которого ещё нет в загруженном
     if (parts.first == 'jump' && id != null) return unawaited(conversation.jumpToMessage(id));
@@ -146,6 +198,9 @@ class _ChatViewState extends State<ChatView> {
     switch (parts.first) {
       case 'menu':
         _openMenu(message, null);
+      case 'reactions':
+        _openMenu(message, null);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _menuKey.currentState?.expand());
       case 'reply':
         conversation.setReply(message);
       case 'edit':
@@ -157,9 +212,85 @@ class _ChatViewState extends State<ChatView> {
     }
   }
 
+  // ── Поиск по чату ──
+
+  void _toggleSearch() {
+    if (_searching) return _closeSearch();
+    setState(() {
+      _searching = true;
+      _searchText.clear();
+      _matches = const [];
+      _match = -1;
+      _searchBusy = false;
+    });
+    _searchFocus.requestFocus();
+  }
+
+  void _closeSearch() {
+    _searchTimer?.cancel();
+    setState(() {
+      _searching = false;
+      _searchText.clear();
+      _matches = const [];
+      _match = -1;
+    });
+  }
+
+  void _search(String value) {
+    setState(() {});
+    _searchTimer?.cancel();
+    _searchTimer = Timer(const Duration(milliseconds: 250), () async {
+      final term = value.trim();
+      if (term.length < 2) {
+        setState(() {
+          _matches = const [];
+          _match = -1;
+          _searchBusy = false;
+        });
+        return;
+      }
+      setState(() => _searchBusy = true);
+      final ids = await account.searchChat(widget.chat.id, term);
+      // Пока ждали ответ, запрос могли изменить, а поиск — закрыть
+      if (!mounted || !_searching || _searchText.text.trim() != term) return;
+      setState(() {
+        _searchBusy = false;
+        _matches = ids ?? const [];
+        _match = -1;
+      });
+      // Начинаем с самого нового совпадения
+      if (_matches.isNotEmpty) _goTo(_matches.length - 1);
+    });
+  }
+
+  void _goTo(int i) {
+    setState(() => _match = i);
+    unawaited(conversation.jumpToMessage(_matches[i]));
+  }
+
+  String get _searchCount {
+    if (_searchText.text.trim().length < 2) return '';
+    if (_searchBusy) return '…';
+    return _matches.isEmpty ? 'Нет совпадений' : '${_match + 1} из ${_matches.length}';
+  }
+
+  // ── Ссылки ──
+
+  Future<void> _openLink(String url) async {
+    if (webUrl(url) == null) return;
+    if (!await linkDialog(context, url)) return;
+    if (!await openInBrowser(url) && mounted) showActionToast(context, 'Не удалось открыть ссылку');
+  }
+
+  Future<void> _nextMention() async {
+    final id = await account.nextMention(widget.chat.id);
+    if (id != null && mounted) await conversation.jumpToMessage(id);
+  }
+
   // ── Переход к сообщению ──
 
   void _jump(int id) {
+    conversation.restore = null;
     _split = id;
     _atBottom = false;
     _highlighted = id;
@@ -186,7 +317,10 @@ class _ChatViewState extends State<ChatView> {
           return _afterFrame();
         }
         _scroll.jumpTo((_topPad - p.viewportDimension / 2 + row / 2).clamp(p.minScrollExtent, p.maxScrollExtent));
-        setState(() => _atBottom = p.maxScrollExtent - p.pixels < 80);
+        setState(() {
+          _atBottom = p.maxScrollExtent - p.pixels < 120;
+          _farFromBottom = p.maxScrollExtent - p.pixels > 300;
+        });
         _updateSticky();
       });
     });
@@ -304,6 +438,11 @@ class _ChatViewState extends State<ChatView> {
         first: series.first,
         tail: series.tail,
         group: chat.type != 'direct',
+        mentions: {
+          for (final m in chat.members)
+            for (final name in [m['display_name'], m['username']])
+              if (name is String && name.isNotEmpty) name: avatarColorName((m['id'] as num?)?.toInt() ?? 0, m['tag'] as String?),
+        },
       ),
       actions: [
         item('Ответить', AppIcon.reply, () => conversation.setReply(message)),
@@ -321,13 +460,10 @@ class _ChatViewState extends State<ChatView> {
           : null,
       caption: '${dayLabel(message.time)}, ${clock(message.sentAt)}${message.edited ? ' · изменено' : ''}',
       reacted: {for (final r in message.reactions) if (r.users.contains(account.userId)) r.emoji},
+      account: account,
       onReact: (emoji) {
         _menuKey.currentState?.close();
         offline(account.react(message.id, emoji));
-      },
-      onMoreReactions: () {
-        _menuKey.currentState?.close();
-        showActionToast(context, 'Остальные реакции пока не перенесены');
       },
     );
 
@@ -384,13 +520,21 @@ class _ChatViewState extends State<ChatView> {
   void _scrolled() {
     if (!_scroll.hasClients || !_positioned) return;
     final p = _scroll.position;
-    final atBottom = p.maxScrollExtent - p.pixels < 80;
-    if (atBottom != _atBottom) setState(() => _atBottom = atBottom);
+    // Следим за новыми, пока до конца меньше 120 точек; кнопка «вниз» — дальше 300 (как в клиенте)
+    final distance = p.maxScrollExtent - p.pixels;
+    final atBottom = distance < 120, far = distance > 300;
+    if (atBottom != _atBottom || far != _farFromBottom) {
+      setState(() {
+        _atBottom = atBottom;
+        _farFromBottom = far;
+      });
+    }
     _updateSticky();
     // Подгрузка заранее, за два экрана до края (feedEdge)
     if (p.pixels - p.minScrollExtent < 1400) conversation.loadOlder();
     if (p.maxScrollExtent - p.pixels < 1400) conversation.loadNewer();
     _markVisible();
+    _remember();
   }
 
   void _afterFrame() {
@@ -410,6 +554,7 @@ class _ChatViewState extends State<ChatView> {
         });
         return _afterFrame();
       }
+      if (!_positioned && conversation.restore != null) return _restore(conversation.restore!);
       if (!_positioned) {
         // Открытие: плашка «Непрочитанные» под шапкой (и закреплённым), но не выше, чем позволяет низ ленты
         final unread = conversation.firstUnreadId;
@@ -423,7 +568,8 @@ class _ChatViewState extends State<ChatView> {
         }
         _scroll.jumpTo(unread != null && _split == unread ? target.clamp(p.minScrollExtent, p.maxScrollExtent) : p.maxScrollExtent);
         _positioned = true;
-        _atBottom = p.maxScrollExtent - p.pixels < 80;
+        _atBottom = p.maxScrollExtent - p.pixels < 120;
+        _farFromBottom = p.maxScrollExtent - p.pixels > 300;
         setState(() {});
         _afterFrame();
         WidgetsBinding.instance.addPostFrameCallback((_) => _updateSticky());
@@ -433,7 +579,56 @@ class _ChatViewState extends State<ChatView> {
         _afterFrame();
       }
       _markVisible();
+      _remember();
     });
+  }
+
+  // Вернулись в чат, из которого ушли с историей выше: первое видимое тогда сообщение встаёт на то же место
+  void _restore(FeedPlace place) {
+    final target = conversation.messages.where((m) => m.id >= place.id).firstOrNull;
+    conversation.restore = null;
+    // Сообщения не стало, а новее ничего нет — открываемся как обычно, снизу
+    if (target == null) return _afterFrame();
+    _positioned = true;
+    _atBottom = false;
+    final p = _scroll.position;
+    _scroll.jumpTo((_topPad - place.offset).clamp(p.minScrollExtent, p.maxScrollExtent));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final top = _topOfRow(target.id);
+      if (!mounted || top == null) return;
+      // Плашка даты над сообщением и оценочные высоты: доводим по тому, что получилось
+      _scroll.jumpTo((p.pixels + top - place.offset).clamp(p.minScrollExtent, p.maxScrollExtent));
+      setState(() {
+        _atBottom = p.maxScrollExtent - p.pixels < 120;
+        _farFromBottom = p.maxScrollExtent - p.pixels > 300;
+      });
+      _afterFrame();
+      _updateSticky();
+    });
+    setState(() {});
+  }
+
+  double? _topOfRow(int id) {
+    final viewport = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+    final box = _rows[id]?.currentContext?.findRenderObject() as RenderBox?;
+    if (viewport == null || box == null || !box.attached || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+  }
+
+  // Место запоминается по ходу прокрутки: когда чат закрывают, ленты уже нет
+  void _remember() {
+    if (!_positioned || !_scroll.hasClients) return;
+    final p = _scroll.position;
+    if (p.maxScrollExtent - p.pixels < 300 && !conversation.hasMoreAfter) {
+      account.places.remove(widget.chat.id);
+      return;
+    }
+    for (final message in conversation.messages) {
+      final top = _topOfRow(message.id);
+      if (top == null || top + (_rows[message.id]!.currentContext!.findRenderObject() as RenderBox).size.height <= 1) continue;
+      account.places[widget.chat.id] = (id: message.id, offset: top);
+      return;
+    }
   }
 
   // «Прочитано» — до последнего сообщения, которое видно целиком над полем ввода
@@ -477,7 +672,18 @@ class _ChatViewState extends State<ChatView> {
         if (!account.react(id, emoji)) showActionToast(context, 'Нет связи с сервером');
       },
       jump: (id) => unawaited(conversation.jumpToMessage(id)),
+      link: (url) => unawaited(_openLink(url)),
+      mention: (name) => _composer.currentState?.mention(name),
     );
+    // Имя или логин участника → цвет, которым он подсвечивается
+    final mentions = <String, String>{};
+    for (final m in widget.chat.members) {
+      final color = avatarColorName((m['id'] as num?)?.toInt() ?? 0, m['tag'] as String?);
+      for (final name in [m['display_name'], m['username']]) {
+        if (name is String && name.isNotEmpty) mentions.putIfAbsent(name, () => color);
+      }
+    }
+    final terms = _searching ? searchTerms(_searchText.text) : const <String>[];
     for (var i = 0; i < all.length; i++) {
       final m = all[i];
       final day = DateTime(m.time.year, m.time.month, m.time.day);
@@ -502,6 +708,7 @@ class _ChatViewState extends State<ChatView> {
       final tail = i + 1 >= all.length || !all[i + 1].follows(m);
       final waiting = i >= conversation.messages.length ? pending.keys.elementAt(i - conversation.messages.length) : null;
       if (waiting == null) _series[m.id] = (message: m, first: first, tail: tail);
+      final search = terms.isEmpty ? null : (terms: terms, current: _match >= 0 && _matches[_match] == m.id);
       final Widget row = m.system
           ? SystemNote(m)
           : MessageRow(
@@ -515,6 +722,8 @@ class _ChatViewState extends State<ChatView> {
               actions: waiting == null ? actions : null,
               bubbleKey: waiting == null ? _bubbles.putIfAbsent(m.id, GlobalKey.new) : null,
               highlight: _highlighted == m.id ? _jumpSeen : 0,
+              mentions: mentions,
+              search: search,
             );
       entries.add(_Entry(
         KeyedSubtree(
@@ -534,7 +743,7 @@ class _ChatViewState extends State<ChatView> {
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     final entries = _list = _entries();
-    if (!conversation.loading) _split ??= conversation.firstUnreadId ?? conversation.messages.firstOrNull?.id;
+    if (!conversation.loading) _split ??= conversation.restore?.id ?? conversation.firstUnreadId ?? conversation.messages.firstOrNull?.id;
     var split = 0;
     final splitAt = _split;
     if (splitAt != null) {
@@ -599,7 +808,23 @@ class _ChatViewState extends State<ChatView> {
             child: Text(conversation.error ?? 'Нет сообщений', style: uiText(13.5, 400, t.text2, line: 18), textScaler: TextScaler.noScaling),
           ),
         // Строка закреплённого лежит поверх ленты и не сдвигает её
-        if (conversation.pins.isNotEmpty)
+        if (_searching)
+          Positioned(
+            left: 12,
+            right: 12,
+            top: _headerHeight + 10,
+            height: 48,
+            child: ChatSearchBar(
+              controller: _searchText,
+              focus: _searchFocus,
+              count: _searchCount,
+              onChanged: _search,
+              onOlder: _match > 0 ? () => _goTo(_match - 1) : null,
+              onNewer: _match >= 0 && _match < _matches.length - 1 ? () => _goTo(_match + 1) : null,
+              onClose: _closeSearch,
+            ),
+          )
+        else if (conversation.pins.isNotEmpty)
           Positioned(
             left: 12,
             right: 12,
@@ -613,7 +838,13 @@ class _ChatViewState extends State<ChatView> {
               },
             ),
           ),
-        Positioned(left: 0, right: 0, top: 0, height: _headerHeight, child: _Header(account: account, chat: widget.chat)),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: _headerHeight,
+          child: _Header(account: account, chat: widget.chat, searching: _searching, onSearch: widget.chat.secret ? null : _toggleSearch),
+        ),
         Positioned(
           left: 0,
           right: 0,
@@ -624,13 +855,39 @@ class _ChatViewState extends State<ChatView> {
               return true;
             },
             child: SizeChangedLayoutNotifier(
-              child: KeyedSubtree(key: _composerKey, child: Composer(account: account, chatId: widget.chat.id, conversation: conversation)),
+              child: KeyedSubtree(
+                key: _composerKey,
+                child: Composer(
+                  key: _composer,
+                  account: account,
+                  chatId: widget.chat.id,
+                  conversation: conversation,
+                  members: widget.chat.type == 'direct' || widget.chat.type == 'group' || widget.chat.type == 'room' ? widget.chat.members : const [],
+                  drawer: widget.drawer,
+                ),
+              ),
             ),
           ),
         ),
         _Typing(account: account, chat: widget.chat, bottom: _composerHeight - 8),
+        // «К упоминанию» — над кнопкой «вниз»
+        if (widget.chat.unreadMentions > 0)
+          Positioned(
+            right: 20,
+            bottom: _composerHeight + 14 + 52,
+            child: Hover(
+              onTap: () => unawaited(_nextMention()),
+              builder: (context, hovered) => Container(
+                width: 44,
+                height: 44,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(12), boxShadow: t.panelShadow),
+                child: Text('@', style: uiText(17, 700, hovered ? t.accent : t.text2, line: 20), textScaler: TextScaler.noScaling),
+              ),
+            ),
+          ),
         // Кнопка «вниз» со счётчиком непрочитанных (#scroll-bottom-btn)
-        if ((!_atBottom || conversation.hasMoreAfter) && _positioned)
+        if ((_farFromBottom || conversation.hasMoreAfter) && _positioned)
           Positioned(
             right: 20,
             bottom: _composerHeight + 14,
@@ -669,10 +926,12 @@ class _ChatViewState extends State<ChatView> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.account, required this.chat});
+  const _Header({required this.account, required this.chat, required this.searching, this.onSearch});
 
   final AccountSession account;
   final Chat chat;
+  final bool searching;
+  final VoidCallback? onSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -724,7 +983,18 @@ class _Header extends StatelessWidget {
           ),
           action(AppIcon.video),
           const SizedBox(width: 2),
-          action(AppIcon.search),
+          // Открытый поиск подсвечен
+          Hover(
+            key: const ValueKey('search-button'),
+            onTap: onSearch,
+            builder: (context, hovered) => Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: searching ? t.accentSoft : (hovered ? t.hover : null), borderRadius: BorderRadius.circular(12)),
+              child: Ic(AppIcon.search, size: 18, color: searching ? t.accentInk : (hovered ? t.text : t.text2)),
+            ),
+          ),
           const SizedBox(width: 2),
           action(AppIcon.more),
         ]),

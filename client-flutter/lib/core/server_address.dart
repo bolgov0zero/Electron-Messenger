@@ -14,6 +14,9 @@ class ServerAddress {
 
   Uri api(String path) => Uri.parse('${secure ? 'https' : 'http'}://$value/api$path');
 
+  /// Файл самого сервера вне /api (картинки карточек ссылок).
+  Uri file(String path) => Uri.parse('${secure ? 'https' : 'http'}://$value$path');
+
   Uri socket(String token) => Uri.parse('${secure ? 'wss' : 'ws'}://$value/ws?token=${Uri.encodeQueryComponent(token)}');
 
   @override

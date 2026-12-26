@@ -3,6 +3,8 @@
 //   CHAT_SMOKE_SECONDS — через сколько секунд сохранить снимок (CHAT_SMOKE_SHOT) и выйти
 //   CHAT_SMOKE_THEME=light|dark — тема независимо от системной; снимок всегда с двойной плотностью
 //   CHAT_SMOKE_DO=menu:номер|reply:номер|edit:номер|forward:номер|delete:номер|jump:номер — действие в открытом чате
+//                |pop|drawer|reactions:номер|mention|search:слово|linkask|lprev|hover:x:y — панели и окна
+//   CHAT_SMOKE_MOUSE=1 — не отключать мышь (нужно для hover)
 //   CHAT_SMOKE_OPEN=название или номер — открыть этот чат; CHAT_SMOKE_SEND=текст — отправить в него сообщение
 import 'dart:async';
 import 'dart:io';

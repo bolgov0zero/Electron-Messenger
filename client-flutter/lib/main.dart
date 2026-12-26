@@ -47,7 +47,7 @@ Future<void> main() async {
   final shot = GlobalKey();
   final app = ChatApp(account: account, themeMode: smokeEnabled ? smokeTheme : ThemeMode.system);
   // Пока снимается экран для сверки, мышь не действует: окно проверки появляется поверх работы человека
-  final capturing = smokeEnabled && Platform.environment.containsKey('CHAT_SMOKE_SHOT');
+  final capturing = smokeEnabled && Platform.environment.containsKey('CHAT_SMOKE_SHOT') && !Platform.environment.containsKey('CHAT_SMOKE_MOUSE');
   runApp(RepaintBoundary(key: shot, child: capturing ? AbsorbPointer(child: app) : app));
   if (smokeEnabled) runSmoke(account, shot);
   unawaited(account.start());

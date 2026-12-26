@@ -1,6 +1,8 @@
 // Одно сообщение в ленте (renderMsgIRC и стили .irc-… / .msg-bubble). Размеры сняты с нынешнего клиента.
 import 'dart:math';
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -94,7 +96,12 @@ class SystemNote extends StatelessWidget {
 
 /// Что можно сделать с сообщением мышью.
 class MessageActions {
-  const MessageActions({required this.menu, required this.reply, required this.react, required this.jump});
+  const MessageActions({required this.menu, required this.reply, required this.react, required this.jump, required this.link, required this.mention});
+
+  /// Нажатие на ссылку или карточку ссылки.
+  final void Function(String url) link;
+  /// Нажатие на имя автора — вставить его в поле ввода.
+  final void Function(String name) mention;
 
   /// Правый клик: сообщение и выделенный в нём фрагмент.
   final void Function(Message message, String? selected) menu;
@@ -118,7 +125,14 @@ class MessageRow extends StatefulWidget {
     this.actions,
     this.bubbleKey,
     this.highlight = 0,
+    this.mentions = const {},
+    this.search,
   });
+
+  /// Кого можно упомянуть в этом чате: имя или логин → цвет.
+  final Map<String, String> mentions;
+  /// Что подсвечивать по поиску в чате; [current] — это найденное выбрано.
+  final ({List<String> terms, bool current})? search;
 
   final AccountSession account;
   final Message message;
@@ -197,6 +211,8 @@ class _MessageRowState extends State<MessageRow> {
               highlight: widget.highlight,
               claim: () => _claimed = true,
               onSelection: (text) => _selected = text,
+              mentions: widget.mentions,
+              search: widget.search,
             ),
           );
           final column = Column(crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start, children: [
@@ -276,8 +292,12 @@ class _Bubble extends StatelessWidget {
     this.pending,
     this.actions,
     this.highlight = 0,
+    this.mentions = const {},
+    this.search,
   });
 
+  final Map<String, String> mentions;
+  final ({List<String> terms, bool current})? search;
   final AccountSession account;
   final Message message;
   final bool mine, first, tail, group;
@@ -349,6 +369,7 @@ class _Bubble extends StatelessWidget {
                   ? null
                   : () => actions!.react(message.id, r.emoji),
               claim: claim,
+              who: actions == null ? null : (account: account, messageId: message.id),
             ),
         ]);
 
@@ -388,16 +409,26 @@ class _Bubble extends StatelessWidget {
     final showName = group && !mine && first && !deleted;
     final blocks = deleted ? const <Block>[] : parseMessage(cleanText(message.text));
     final attachment = deleted ? null : message.attachment;
+    final preview = message.linkPreview;
+    // Код и карточка ссылки идут краями пузыря: такой пузырь собирается из полос (.bubble-comp)
+    final compound = !deleted && (preview != null || blocks.any((b) => b.code != null));
+    final endsCode = compound && blocks.isNotEmpty && blocks.last.code != null;
 
-    final body = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      if (showName)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 2),
-          child: ExactLines(
-            line: 15.6,
-            child: Line(message.senderName, uiText(13, 600, nameColor(avatarColorName(message.senderId ?? 0, message.senderTag), t), line: 15.6)),
-          ),
+    Widget name() {
+      final label = ExactLines(
+        line: 15.6,
+        child: Line(message.senderName, uiText(13, 600, nameColor(avatarColorName(message.senderId ?? 0, message.senderTag), t), line: 15.6)),
+      );
+      return Listener(
+        onPointerDown: (_) => claim(),
+        child: MouseRegion(
+          cursor: actions == null ? MouseCursor.defer : SystemMouseCursors.click,
+          child: GestureDetector(onTap: actions == null ? null : () => actions!.mention(message.senderName), child: label),
         ),
+      );
+    }
+
+    final quoted = <Widget>[
       if (message.replyTo != null && !deleted)
         _Reply(
           message: message,
@@ -407,42 +438,77 @@ class _Bubble extends StatelessWidget {
           onTap: actions == null ? null : () => actions!.jump(message.replyTo!),
         ),
       if (forward != null) _Forward(data: forward, mine: mine),
-      // Вложения показываются целиком на этапе 5 — пока их названием, чтобы ничего не пропадало из виду
-      if (attachment != null)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 2.54),
-          child: Line(
-              (attachment['mime'] as String? ?? '').startsWith('image/') ? '🖼 ${attachment['name'] ?? 'Изображение'}' : '📎 ${attachment['name'] ?? 'Файл'}',
-              style),
-        ),
-      if (deleted)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 2.54),
-          // .irc-deleted вложен дважды: прозрачность .55 умножается сама на себя
-          child: Opacity(
-            opacity: .3025,
-            child: ExactLines(
-              line: 20.59,
-              child: Text('Сообщение удалено', style: style.copyWith(color: t.text, fontStyle: FontStyle.italic), textScaler: TextScaler.noScaling),
+    ];
+    // Вложения показываются целиком на этапе 5 — пока их названием, чтобы ничего не пропадало из виду
+    final file = attachment == null
+        ? null
+        : Line((attachment['mime'] as String? ?? '').startsWith('image/') ? '🖼 ${attachment['name'] ?? 'Изображение'}' : '📎 ${attachment['name'] ?? 'Файл'}', style);
+    Widget rich(Block block, bool last) => _RichText(
+          runs: block.runs,
+          style: style,
+          mine: mine,
+          // С реакциями время уходит в их строку: ни запаса в тексте, ни отступа под ним
+          reserve: reactions.isEmpty && last ? _reserve : 0,
+          onSelection: onSelection,
+          mentions: mentions,
+          search: search,
+          onLink: actions?.link,
+        );
+
+    final Widget body;
+    if (compound) {
+      body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        if (showName) Padding(padding: const EdgeInsets.fromLTRB(12, 7, 12, 5), child: name()),
+        if (quoted.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: quoted),
+          ),
+        if (preview != null)
+          _LinkCard(
+            account: account,
+            data: preview,
+            mine: mine,
+            // Без имени и цитаты карточка — верх пузыря и повторяет его углы
+            top: !showName && quoted.isEmpty,
+            tail: tail,
+            radius: _radius,
+            claim: claim,
+            onTap: actions == null ? null : () => actions!.link(preview['url'] as String? ?? ''),
+          ),
+        if (file != null) Padding(padding: const EdgeInsets.fromLTRB(12, 4, 12, 4), child: file),
+        for (final (i, block) in blocks.indexed)
+          if (block.code != null)
+            _CodeBlock(code: block.code!, footer: i == blocks.length - 1, claim: claim)
+          else
+            Padding(padding: const EdgeInsets.fromLTRB(12, 7, 12, 9.54), child: rich(block, i == blocks.length - 1)),
+        if (reactions.isNotEmpty) Padding(padding: EdgeInsets.fromLTRB(12, 7, 12 + _reserve, 6), child: chips()),
+      ]);
+    } else {
+      body = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        if (showName) Padding(padding: const EdgeInsets.only(bottom: 2), child: name()),
+        ...quoted,
+        if (file != null) Padding(padding: const EdgeInsets.only(bottom: 2.54), child: file),
+        if (deleted)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 2.54),
+            // .irc-deleted вложен дважды: прозрачность .55 умножается сама на себя
+            child: Opacity(
+              opacity: .3025,
+              child: ExactLines(
+                line: 20.59,
+                child: Text('Сообщение удалено', style: style.copyWith(color: t.text, fontStyle: FontStyle.italic), textScaler: TextScaler.noScaling),
+              ),
             ),
           ),
-        ),
-      // С реакциями время уходит в их строку: ни запаса в тексте, ни отступа под ним
-      for (final (i, block) in blocks.indexed)
-        Padding(
-          padding: EdgeInsets.only(bottom: reactions.isNotEmpty && i == blocks.length - 1 ? 0 : 2.54),
-          child: block.code != null
-              ? _CodeBlock(code: block.code!, mine: mine)
-              : _RichText(
-                  runs: block.runs,
-                  style: style,
-                  mine: mine,
-                  reserve: reactions.isEmpty && i == blocks.length - 1 ? _reserve : 0,
-                  onSelection: onSelection,
-                ),
-        ),
-      if (reactions.isNotEmpty) Padding(padding: EdgeInsets.fromLTRB(0, 1, _reserve, 3), child: chips()),
-    ]);
+        for (final (i, block) in blocks.indexed)
+          Padding(
+            padding: EdgeInsets.only(bottom: reactions.isNotEmpty && i == blocks.length - 1 ? 0 : 2.54),
+            child: rich(block, i == blocks.length - 1),
+          ),
+        if (reactions.isNotEmpty) Padding(padding: EdgeInsets.fromLTRB(0, 1, _reserve, 3), child: chips()),
+      ]);
+    }
 
     return _Highlight(
       serial: highlight,
@@ -454,14 +520,26 @@ class _Bubble extends StatelessWidget {
         foregroundDecoration: pending?.state == SendState.failed
             ? BoxDecoration(borderRadius: _radius, border: Border.all(color: _failRed, width: 1.5, strokeAlign: -1 / 3))
             : null,
+        clipBehavior: compound ? Clip.antiAlias : Clip.none,
         child: Stack(children: [
-          Padding(
-            // Без своего текста (только пересланное или вложение) время получает отдельное место снизу
-            padding: EdgeInsets.fromLTRB(12, 7, 12, !deleted && blocks.isEmpty ? 26 : 3.5),
-            child: IntrinsicWidth(child: body),
-          ),
+          if (compound)
+            // Карточка ссылки задаёт ширину пузыря, код — не уже 260
+            preview != null
+                ? SizedBox(width: 300, child: body)
+                : ConstrainedBox(constraints: const BoxConstraints(minWidth: 260), child: IntrinsicWidth(child: body))
+          else
+            Padding(
+              // Без своего текста (только пересланное или вложение) время получает отдельное место снизу
+              padding: EdgeInsets.fromLTRB(12, 7, 12, !deleted && blocks.isEmpty ? 26 : 3.5),
+              child: IntrinsicWidth(child: body),
+            ),
           // Рядом с реакциями время стоит выше — на середине их строки
-          if (!deleted) Positioned(right: 12, bottom: reactions.isEmpty ? 4.3 : 10, child: _meta(context, metaColor)),
+          if (!deleted)
+            Positioned(
+              right: 12,
+              bottom: endsCode ? 4 : (reactions.isEmpty || compound ? 4.3 : 10),
+              child: _meta(context, endsCode && reactions.isEmpty ? const Color(0xFF8B9AAA) : metaColor),
+            ),
         ]),
       ),
       ),
@@ -470,8 +548,12 @@ class _Bubble extends StatelessWidget {
 }
 
 /// Реакция под текстом: эмодзи и сколько человек.
-class _ReactionChip extends StatelessWidget {
-  const _ReactionChip({required this.reaction, required this.mine, required this.ownBubble, required this.card, required this.onTap, required this.claim});
+class _ReactionChip extends StatefulWidget {
+  const _ReactionChip(
+      {required this.reaction, required this.mine, required this.ownBubble, required this.card, required this.onTap, required this.claim, this.who});
+
+  /// Откуда взять имена для подсказки.
+  final ({AccountSession account, int messageId})? who;
 
   final Reaction reaction;
   final bool mine, ownBubble, card;
@@ -479,8 +561,101 @@ class _ReactionChip extends StatelessWidget {
   final VoidCallback claim;
 
   @override
+  State<_ReactionChip> createState() => _ReactionChipState();
+}
+
+/// Наведение на реакцию дольше 0,7 с — подсказка, кто её поставил.
+class _ReactionChipState extends State<_ReactionChip> {
+  final _link = LayerLink();
+  final _tip = OverlayPortalController();
+  Timer? _timer;
+  List<Map<String, dynamic>> _people = const [];
+  var _right = false;
+
+  void _enter() {
+    final who = widget.who;
+    if (who == null) return;
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 700), () async {
+      final all = await who.account.reactionUsers(who.messageId);
+      final people = (all?[widget.reaction.emoji] as List?)?.cast<Map<String, dynamic>>();
+      // Пока ждали имена, указатель могли увести
+      if (!mounted || _timer == null || people == null || people.isEmpty) return;
+      final box = context.findRenderObject() as RenderBox?;
+      if (box == null) return;
+      setState(() {
+        _people = people;
+        // У чипа в правой половине окна подсказка уходит влево от его правого края
+        _right = box.localToGlobal(Offset(box.size.width / 2, 0)).dx > MediaQuery.sizeOf(context).width / 2;
+        _tip.show();
+      });
+    });
+  }
+
+  void _exit() {
+    _timer?.cancel();
+    _timer = null;
+    if (_tip.isShowing) setState(_tip.hide);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Widget _tooltip(BuildContext context) {
+    final t = Tokens.of(context);
+    final account = widget.who!.account;
+    const max = 15;
+    final shown = _people.take(max).toList();
+    return Positioned(
+      width: 190,
+      child: CompositedTransformFollower(
+        link: _link,
+        targetAnchor: _right ? Alignment.topRight : Alignment.topLeft,
+        followerAnchor: _right ? Alignment.bottomRight : Alignment.bottomLeft,
+        offset: const Offset(0, -8),
+        child: IgnorePointer(
+          child: Material(
+            type: MaterialType.transparency,
+            child: Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(10), boxShadow: t.popShadow),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                for (final p in shown)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Row(children: [
+                      Avatar(
+                        size: 24,
+                        fontSize: 10,
+                        letters: initials('${p['display_name']}'),
+                        color: avatarColorName((p['user_id'] as num?)?.toInt() ?? 0, null),
+                        url: account.avatarUrl('users', (p['user_id'] as num?)?.toInt() ?? 0),
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(child: Line('${p['display_name']}', uiText(13, 400, t.text, line: 18.2))),
+                    ]),
+                  ),
+                if (_people.length > max)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Text('и ещё ${_people.length - max}', style: uiText(13, 400, t.muted, line: 18), textScaler: TextScaler.noScaling),
+                  ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    final reaction = widget.reaction, mine = widget.mine, ownBubble = widget.ownBubble, card = widget.card;
+    final onTap = widget.onTap, claim = widget.claim;
     final (Color background, Color color) = card
         ? (mine ? (t.accentFill, Colors.white) : (t.bubbleBg, t.text))
         : ownBubble
@@ -488,8 +663,19 @@ class _ReactionChip extends StatelessWidget {
             : mine
                 ? (t.accentFill, Colors.white)
                 : (Color.lerp(t.bubbleBg, t.text.withValues(alpha: 1), .08)!, t.text);
-    return Listener(
-      onPointerDown: (_) => claim(),
+    return OverlayPortal(
+      controller: _tip,
+      overlayChildBuilder: _tooltip,
+      child: CompositedTransformTarget(
+        link: _link,
+        child: MouseRegion(
+          onEnter: (_) => _enter(),
+          onExit: (_) => _exit(),
+          child: Listener(
+      onPointerDown: (_) {
+        _exit();
+        claim();
+      },
       child: Hover(
         onTap: onTap,
         builder: (context, hovered) => Container(
@@ -509,6 +695,9 @@ class _ReactionChip extends StatelessWidget {
             const SizedBox(width: 3),
             Text('${reaction.count}', style: uiText(12.5, 700, color, line: 12.5), textScaler: TextScaler.noScaling),
           ]),
+        ),
+      ),
+    ),
         ),
       ),
     );
@@ -719,30 +908,167 @@ class _Reply extends StatelessWidget {
   }
 }
 
-class _CodeBlock extends StatelessWidget {
-  const _CodeBlock({required this.code, required this.mine});
+/// Блок кода: шапка с «Копировать» и сам код (.cblk). Цвета одни в обеих темах.
+class _CodeBlock extends StatefulWidget {
+  const _CodeBlock({required this.code, required this.footer, required this.claim});
 
   final String code;
-  final bool mine;
+  /// Замыкает пузырь: внизу полоса под время.
+  final bool footer;
+  final VoidCallback claim;
+
+  @override
+  State<_CodeBlock> createState() => _CodeBlockState();
+}
+
+class _CodeBlockState extends State<_CodeBlock> {
+  var _done = false;
+  Timer? _reset;
+
+  @override
+  void dispose() {
+    _reset?.cancel();
+    super.dispose();
+  }
+
+  void _copy() {
+    unawaited(Clipboard.setData(ClipboardData(text: widget.code)));
+    setState(() => _done = true);
+    _reset?.cancel();
+    _reset = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _done = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const muted = Color(0xFF8B9AAA), ink = Color(0xFFD6E2EE);
+    final label = _done ? const Color(0xFF4ADE80) : muted;
+    return ColoredBox(
+      color: const Color(0xFF0B0E13),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          height: 22,
+          color: const Color(0xFF151A21),
+          padding: const EdgeInsets.only(left: 12, right: 10),
+          child: Row(children: [
+            Text('Код', style: uiText(11, 400, muted, line: 14), textScaler: TextScaler.noScaling),
+            const SizedBox(width: 12),
+            const Spacer(),
+            Listener(
+              onPointerDown: (_) => widget.claim(),
+              child: Hover(
+                onTap: _copy,
+                builder: (context, hovered) {
+                  final color = hovered && !_done ? Colors.white : label;
+                  return Opacity(
+                    opacity: hovered || _done ? 1 : .8,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Ic(AppIcon.copy, size: 14, color: color),
+                      const SizedBox(width: 5),
+                      Text(_done ? 'Скопировано' : 'Копировать', style: uiText(11, 400, color, line: 14), textScaler: TextScaler.noScaling),
+                    ]),
+                  );
+                },
+              ),
+            ),
+          ]),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: ExactLines(line: 18.75, child: Text(widget.code, style: monoText(12.5, ink, line: 18.75), softWrap: false, textScaler: TextScaler.noScaling)),
+        ),
+        if (widget.footer) const SizedBox(height: 22),
+      ]),
+    );
+  }
+}
+
+/// Карточка ссылки: картинка, заголовок и сайт (.lcard).
+class _LinkCard extends StatelessWidget {
+  const _LinkCard(
+      {required this.account, required this.data, required this.mine, required this.top, required this.tail, required this.radius, required this.claim, this.onTap});
+
+  final AccountSession account;
+  final Map<String, dynamic> data;
+  final bool mine, top, tail;
+  final BorderRadius radius;
+  final VoidCallback claim;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
-    final color = mine ? Colors.white : t.text;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      margin: const EdgeInsets.only(bottom: 16),
-      decoration: BoxDecoration(color: mine ? const Color(0x2E000000) : t.surf2, borderRadius: BorderRadius.circular(8)),
-      child: Text(code, style: monoText(12.5, color, line: 18), textScaler: TextScaler.noScaling),
+    var host = data['site'] as String? ?? '';
+    if (host.isEmpty) host = (Uri.tryParse(data['url'] as String? ?? '')?.host ?? '').replaceFirst(RegExp(r'^www\.'), '');
+    final title = data['title'] as String? ?? '';
+    final path = data['image'] as String?;
+    final image = path == null ? null : account.fileUrl(path);
+    const corner = Radius.circular(12);
+    return Listener(
+      onPointerDown: (_) => claim(),
+      child: Hover(
+        onTap: onTap,
+        builder: (context, hovered) => Container(
+          // Картинку скругления карточки обрезают только у верха последнего в серии пузыря (overflow: hidden
+          // там же); в остальных случаях она прямоугольная, а скруглён один фон
+          clipBehavior: top && tail ? Clip.antiAlias : Clip.none,
+          decoration: BoxDecoration(
+            color: mine ? const Color(0x29FFFFFF) : Color.alphaBlend(t.text.withValues(alpha: .05), t.bubbleBg),
+            borderRadius: top ? BorderRadius.only(topLeft: radius.topLeft, topRight: radius.topRight, bottomLeft: corner, bottomRight: corner) : const BorderRadius.all(corner),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            if (image != null)
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: ColoredBox(
+                  color: t.hover,
+                  child: Image.network(image.toString(),
+                      fit: BoxFit.cover, filterQuality: FilterQuality.medium, gaplessPlayback: true, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 7, 12, 8),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                if (title.isNotEmpty)
+                  ExactLines(
+                    line: 16.9,
+                    child: Text.rich(
+                      TextSpan(children: emojiSpans(title, uiText(13, 600, mine ? Colors.white : (hovered ? t.accent : t.text), line: 16.9))),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textScaler: TextScaler.noScaling,
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Line(host, uiText(11.5, 400, mine ? const Color(0xBFFFFFFF) : t.muted, line: 15)),
+                ),
+              ]),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 }
 
 /// Текст с разметкой; в конце последней строки держится место под время.
 class _RichText extends StatefulWidget {
-  const _RichText({required this.runs, required this.style, required this.mine, required this.reserve, required this.onSelection});
+  const _RichText(
+      {required this.runs,
+      required this.style,
+      required this.mine,
+      required this.reserve,
+      required this.onSelection,
+      required this.mentions,
+      this.search,
+      this.onLink});
 
+  final Map<String, String> mentions;
+  final ({List<String> terms, bool current})? search;
+  final ValueChanged<String>? onLink;
   final ValueChanged<String?> onSelection;
   final List<Run> runs;
   final TextStyle style;
@@ -804,8 +1130,7 @@ class _RichTextState extends State<_RichText> {
           ),
         ));
       } else if (run.link != null) {
-        // Открытие ссылок — этап 8 (запуск внешней программы); пока ссылка только выделена
-        final recognizer = TapGestureRecognizer()..onTap = () {};
+        final recognizer = TapGestureRecognizer()..onTap = () => widget.onLink?.call(run.link!);
         _links.add(recognizer);
         final color = widget.mine ? Colors.white : t.accentInk;
         spans.add(TextSpan(
@@ -814,7 +1139,21 @@ class _RichTextState extends State<_RichText> {
             mouseCursor: SystemMouseCursors.click,
             style: style.copyWith(color: color, decoration: TextDecoration.underline, decorationColor: color)));
       } else {
-        spans.addAll(emojiSpans(run.text, style));
+        // @упоминания участников — их цветом и жирным; в своём сообщении белым
+        for (final part in splitMentions(run.text, widget.mentions.keys)) {
+          final name = part.name;
+          final own = name == null
+              ? style
+              : style.copyWith(
+                  color: widget.mine ? Colors.white : avatarGradient(widget.mentions[name]!).$1,
+                  fontWeight: FontWeight.w700,
+                  fontVariations: const [FontVariation('wght', 700)]);
+          // Найденное поиском — на подложке
+          for (final piece in splitTerms(part.text, widget.search?.terms ?? const [])) {
+            spans.addAll(emojiSpans(piece.text,
+                piece.found ? own.copyWith(backgroundColor: t.accent.withValues(alpha: widget.search!.current ? .65 : .3)) : own));
+          }
+        }
       }
     }
     if (widget.reserve > 0) spans.add(WidgetSpan(child: SizedBox(width: widget.reserve, height: 1)));

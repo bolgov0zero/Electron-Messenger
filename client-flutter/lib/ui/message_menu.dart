@@ -4,15 +4,14 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/account_session.dart';
 import '../core/format.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
-
-/// Реакции в капсуле (EMOJIS_DEFAULT_FREQ, первые семь).
-const quickReactions = ['👍', '❤️', '😂', '🔥', '😎', '🎉', '😭'];
+import 'emoji_picker.dart';
 
 /// Пункт меню; [color] значка по умолчанию — акцентный.
 class MenuAction {
@@ -46,8 +45,8 @@ class MessageMenuData {
     required this.dangerActions,
     required this.caption,
     required this.reacted,
+    required this.account,
     required this.onReact,
-    required this.onMoreReactions,
     this.read,
   });
 
@@ -60,8 +59,8 @@ class MessageMenuData {
   final ReadState? read;
   final String caption;
   final Set<String> reacted;
+  final AccountSession account;
   final ValueChanged<String> onReact;
-  final VoidCallback onMoreReactions;
 }
 
 class MessageMenu extends StatefulWidget {
@@ -75,11 +74,18 @@ class MessageMenu extends StatefulWidget {
 }
 
 class MessageMenuState extends State<MessageMenu> with TickerProviderStateMixin {
-  static const _width = 192.0, _capsuleWidth = 293.0, _capsuleHeight = 46.0, _gap = 6.0;
+  static const _minWidth = 192.0, _capsuleWidth = 293.0, _capsuleHeight = 46.0, _gap = 6.0, _pickerWidth = 312.0, _pickerHeight = 352.0;
 
   late final _open = AnimationController(vsync: this, duration: const Duration(milliseconds: 400))..forward();
   late final _close = AnimationController(vsync: this, duration: const Duration(milliseconds: 380));
   var _closing = false;
+  // Капсула развёрнута в полную панель смайлов
+  var _expanded = false;
+  // Семь частых берутся при открытии меню
+  late final _quick = widget.data.account.frequentEmojis(7);
+
+  /// Развернуть капсулу в панель смайлов (для снимка без человека).
+  void expand() => setState(() => _expanded = true);
 
   /// Закрыть с обратной анимацией.
   void close() {
@@ -124,7 +130,6 @@ class MessageMenuState extends State<MessageMenu> with TickerProviderStateMixin 
     final bubbleBottom = min(d.bubble.bottom + shift, top + shown);
 
     double fit(double left, double width) => max(_gap, min(left, window.width - width - _gap));
-    final menuLeft = fit(d.mine ? d.bubble.right - _width : d.bubble.left, _width);
     final capsuleLeft = fit(d.mine ? d.bubble.right - _capsuleWidth : d.bubble.left, _capsuleWidth);
 
     return AnimatedBuilder(
@@ -173,15 +178,25 @@ class MessageMenuState extends State<MessageMenu> with TickerProviderStateMixin 
                     : d.clone,
               ),
             ),
-            Positioned(
-              left: capsuleLeft,
-              top: bubbleTop - _capsuleHeight - _gap,
-              child: popped(_capsule(t), d.mine ? Alignment.bottomRight : Alignment.bottomLeft),
+            Positioned.fill(
+              // Ширина меню — по самой длинной строке, поэтому место считается после раскладки
+              child: CustomSingleChildLayout(
+                delegate: _MenuPlace(edge: d.mine ? d.bubble.right : d.bubble.left, mine: d.mine, top: bubbleBottom + _gap),
+                // Пока капсула развёрнута, меню не мешает
+                child: IgnorePointer(
+                  ignoring: _expanded,
+                  child: Opacity(opacity: _expanded ? 0 : 1, child: popped(_Menu(data: d), d.mine ? Alignment.topRight : Alignment.topLeft)),
+                ),
+              ),
             ),
-            Positioned(
-              left: menuLeft,
-              top: bubbleBottom + _gap,
-              child: popped(_Menu(data: d), d.mine ? Alignment.topRight : Alignment.topLeft),
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 300),
+              curve: const Cubic(.22, 1, .36, 1),
+              left: _expanded ? fit(d.mine ? d.bubble.right - _pickerWidth : d.bubble.left, _pickerWidth) : capsuleLeft,
+              top: _expanded
+                  ? max(_gap, min(bubbleTop - _capsuleHeight - _gap, window.height - _gap - _pickerHeight))
+                  : bubbleTop - _capsuleHeight - _gap,
+              child: popped(_capsule(t), d.mine ? Alignment.bottomRight : Alignment.bottomLeft),
             ),
           ]),
           ),
@@ -190,41 +205,85 @@ class MessageMenuState extends State<MessageMenu> with TickerProviderStateMixin 
     );
   }
 
-  Widget _capsule(Tokens t) => Container(
-        width: _capsuleWidth,
-        height: _capsuleHeight,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(16), boxShadow: t.popShadow),
-        child: Row(children: [
-          for (final emoji in quickReactions) ...[
-            Hover(
-              onTap: () => data.onReact(emoji),
-              builder: (context, hovered) => Container(
-                width: 34,
-                height: 34,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: data.reacted.contains(emoji) ? t.accentSoft : (hovered ? t.hover : null),
-                  borderRadius: BorderRadius.circular(11),
+  Widget _capsule(Tokens t) => Listener(
+        // Нажатие внутри капсулы меню не закрывает
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 300),
+          curve: const Cubic(.22, 1, .36, 1),
+          width: _expanded ? _pickerWidth : _capsuleWidth,
+          height: _expanded ? _pickerHeight : _capsuleHeight,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(16), boxShadow: t.popShadow),
+          child: _expanded
+              ? OverflowBox(
+                  alignment: Alignment.topLeft,
+                  minWidth: _pickerWidth,
+                  maxWidth: _pickerWidth,
+                  minHeight: _pickerHeight,
+                  maxHeight: _pickerHeight,
+                  // Без нижней полосы и оттенка кожи: реакция ставится как есть
+                  child: EmojiPicker(account: data.account, footer: false, onPick: data.onReact),
+                )
+              : OverflowBox(
+                  alignment: Alignment.topLeft,
+                  maxWidth: _capsuleWidth,
+                  child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: _quickRow(t)),
                 ),
-                child: Text.rich(TextSpan(children: emojiSpans(emoji, uiText(20, 400, t.text, line: 20))), textScaler: TextScaler.noScaling),
-              ),
-            ),
-            const SizedBox(width: 1),
-          ],
-          const SizedBox(width: 2),
+        ),
+      );
+
+  Widget _quickRow(Tokens t) => Row(mainAxisSize: MainAxisSize.min, children: [
+        for (final emoji in _quick) ...[
           Hover(
-            onTap: data.onMoreReactions,
+            onTap: () {
+              data.account.trackEmoji(emoji);
+              data.onReact(emoji);
+            },
             builder: (context, hovered) => Container(
               width: 34,
               height: 34,
               alignment: Alignment.center,
-              decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(11)),
-              child: Ic(AppIcon.more_, size: 18, color: hovered ? t.text : t.muted),
+              decoration: BoxDecoration(
+                color: data.reacted.contains(emoji) ? t.accentSoft : (hovered ? t.hover : null),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Text.rich(TextSpan(children: emojiSpans(emoji, uiText(20, 400, t.text, line: 20))), textScaler: TextScaler.noScaling),
             ),
           ),
-        ]),
-      );
+          const SizedBox(width: 1),
+        ],
+        const SizedBox(width: 2),
+        Hover(
+          onTap: () => setState(() => _expanded = true),
+          builder: (context, hovered) => Container(
+            width: 34,
+            height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(11)),
+            child: Ic(AppIcon.more_, size: 18, color: hovered ? t.text : t.muted),
+          ),
+        ),
+      ]);
+}
+
+// Меню у пузыря: у своего — от правого края влево, у чужого — от левого, не вылезая из окна
+class _MenuPlace extends SingleChildLayoutDelegate {
+  const _MenuPlace({required this.edge, required this.mine, required this.top});
+
+  final double edge, top;
+  final bool mine;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => constraints.loosen();
+
+  // Место считается по наименьшей ширине: выросшее после ответа «кто прочитал» меню растёт вправо, как в клиенте
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => Offset(
+      max(MessageMenuState._gap, min(mine ? edge - MessageMenuState._minWidth : edge, size.width - childSize.width - MessageMenuState._gap)), top);
+
+  @override
+  bool shouldRelayout(_MenuPlace old) => old.edge != edge || old.top != top || old.mine != mine;
 }
 
 class _Menu extends StatefulWidget {
@@ -273,13 +332,17 @@ class _MenuState extends State<_Menu> {
     ];
     return Listener(
       behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: MessageMenuState._width,
-        padding: const EdgeInsets.all(5),
-        decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(16), boxShadow: t.popShadow),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          for (final (i, row) in rows.indexed) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 1), child: row),
-        ]),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: MessageMenuState._minWidth),
+        child: IntrinsicWidth(
+          child: Container(
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(16), boxShadow: t.popShadow),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              for (final (i, row) in rows.indexed) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 1), child: row),
+            ]),
+          ),
+        ),
       ),
     );
   }
@@ -290,7 +353,7 @@ class _MenuState extends State<_Menu> {
         height: 34,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(color: active ? (hover ?? t.hover) : null, borderRadius: BorderRadius.circular(12)),
-        child: Row(children: [icon, const SizedBox(width: 10), Expanded(child: label), ?trailing]),
+        child: Row(children: [icon, const SizedBox(width: 10), Expanded(child: label), if (trailing != null) ...[const SizedBox(width: 10), trailing]]),
       );
 
   Widget _item(Tokens t, MenuAction a) => Hover(
@@ -374,8 +437,9 @@ class _MenuState extends State<_Menu> {
 
   double _flyLeft(BuildContext context) {
     final box = context.findRenderObject() as RenderBox?;
-    final right = box == null || !box.hasSize ? 0.0 : box.localToGlobal(Offset.zero).dx + MessageMenuState._width;
-    return right + 190 < MediaQuery.sizeOf(context).width ? MessageMenuState._width - 12 : -187.0;
+    final width = box == null || !box.hasSize ? MessageMenuState._minWidth : box.size.width;
+    final right = box == null || !box.hasSize ? 0.0 : box.localToGlobal(Offset.zero).dx + width;
+    return right + 190 < MediaQuery.sizeOf(context).width ? width - 12 : -187.0;
   }
 
   static String _when(int seconds) {

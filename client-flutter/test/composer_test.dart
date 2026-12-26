@@ -38,6 +38,16 @@ void main() {
     await tester.pumpWidget(app(const ValueKey(2)));
     await tester.pump();
     expect(text(), 'первая\nвторая  ');
+    // Фокус вернулся без щелчка мышью (после вставки смайла, начала правки): набранное не выделяется,
+    // иначе следующая буква стёрла бы его
+    TextSelection selection() => tester.widget<TextField>(field).controller!.selection;
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pump();
+    tester.state<ComposerState>(find.byType(Composer)).insert('!');
+    await tester.pumpAndSettle();
+    expect(text(), endsWith('!'));
+    expect(selection().isCollapsed, isTrue, reason: 'выделено: ${selection()}');
+    await tester.enterText(field, 'первая\nвторая  ');
 
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
@@ -45,5 +55,5 @@ void main() {
     expect(text(), isEmpty);
     expect(account.drafts, isEmpty);
     account.dispose();
-  });
+  }, variant: TargetPlatformVariant.desktop());
 }

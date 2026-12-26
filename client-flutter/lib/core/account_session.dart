@@ -45,6 +45,9 @@ class AccountSession extends ChangeNotifier {
   List<Chat> chats = const [];
   /// Открытая переписка; null — не открыт ни один чат.
   Conversation? conversation;
+
+  /// Где остановились в чатах, из которых ушли, оставив ниже больше 300 точек истории (savePos).
+  final places = <int, FeedPlace>{};
   /// Неотправленные сообщения.
   late final Outbox outbox = Outbox(send: send);
   /// Набранное и не отправленное — по чатам.
@@ -163,6 +166,7 @@ class AccountSession extends ChangeNotifier {
     session = next;
     lastServer = next.server;
     outbox.restore(File('${cache.dir.path}${Platform.pathSeparator}outbox-${next.userId}.json'));
+    _loadEmojiFreq();
     chats = cache.load(server: next.server, userId: next.userId);
     _refresh?.cancel();
     _refresh = Timer.periodic(refreshEvery, (_) => refreshToken());
@@ -386,7 +390,9 @@ class AccountSession extends ChangeNotifier {
   void openChat(int chatId) {
     if (conversation?.chatId == chatId) return;
     conversation?.dispose();
-    conversation = Conversation(this, chatId);
+    // С непрочитанным чат открывается на нём, а не на оставленном месте
+    final unread = chats.where((c) => c.id == chatId).firstOrNull?.unread ?? 0;
+    conversation = Conversation(this, chatId, restore: unread > 0 ? null : places.remove(chatId));
     unawaited(conversation!.load());
     _watch();
     _notify();
@@ -423,7 +429,118 @@ class AccountSession extends ChangeNotifier {
   bool pin(int messageId) => send({'type': 'pin_message', 'message_id': messageId});
   bool unpin(int messageId) => send({'type': 'unpin_message', 'message_id': messageId});
   bool deleteMessage(int messageId) => send({'type': 'delete_message', 'message_id': messageId});
-  bool editMessage(int messageId, String text) => send({'type': 'edit_message', 'message_id': messageId, 'text': text});
+  /// [linkPreview]: карточка ссылки (null — убрать); без [setPreview] сервер оставляет прежнюю.
+  bool editMessage(int messageId, String text, {Map<String, dynamic>? linkPreview, bool setPreview = false}) =>
+      send({'type': 'edit_message', 'message_id': messageId, 'text': text, if (setPreview) 'link_preview': linkPreview});
+
+  // ── Ссылки, поиск, упоминания ──
+
+  /// Картинка карточки ссылки лежит на самом сервере.
+  Uri? fileUrl(String path) => session == null ? null : _server.file(path);
+
+  /// Заголовок и картинку страницы забирает сервер; null — карточки нет.
+  Future<Map<String, dynamic>?> linkPreview(String url) async {
+    final r = await request('GET', '/preview?url=${Uri.encodeQueryComponent(url)}');
+    return r.ok ? r.map['preview'] as Map<String, dynamic>? : null;
+  }
+
+  /// Номера найденных сообщений чата, от старых к новым; null — нет связи.
+  Future<List<int>?> searchChat(int chatId, String query) async {
+    final r = await request('GET', '/messages/search?chat_id=$chatId&q=${Uri.encodeQueryComponent(query)}');
+    if (!r.ok) return null;
+    final ids = [for (final x in (r.map['results'] as List? ?? const []).cast<Map<String, dynamic>>()) (x['id'] as num).toInt()];
+    return ids..sort();
+  }
+
+  /// Первое непрочитанное сообщение с упоминанием.
+  Future<int?> nextMention(int chatId) async {
+    final r = await request('GET', '/messages/chat/$chatId/next-mention');
+    return r.ok ? (r.map['id'] as num?)?.toInt() : null;
+  }
+
+  /// Кто какую реакцию поставил: реакция → люди.
+  Future<Map<String, dynamic>?> reactionUsers(int messageId) async {
+    final r = await request('GET', '/messages/$messageId/reactions');
+    return r.ok ? r.map : null;
+  }
+
+  // ── Смайлы: частые общие для всех устройств, оттенок кожи — свой у каждого ──
+
+  static const defaultEmojis = ['👍', '❤️', '😂', '🔥', '😎', '🎉', '😭', '🤔'];
+  final _emojiFreq = <String, int>{};
+  var _tone = 0;
+  File get _emojiFile => File('${cache.dir.path}${Platform.pathSeparator}emoji-$userId.json');
+
+  int get skinTone => _tone;
+  set skinTone(int value) {
+    _tone = value.clamp(0, 5);
+    _saveEmoji();
+    _notify();
+  }
+
+  List<String> frequentEmojis(int n) {
+    final used = _emojiFreq.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final out = [for (final e in used) e.key];
+    for (final e in defaultEmojis) {
+      if (out.length >= n) break;
+      if (!out.contains(e)) out.add(e);
+    }
+    return out.take(n).toList();
+  }
+
+  /// Человек выбрал смайл.
+  void trackEmoji(String emoji) {
+    _emojiFreq[emoji] = (_emojiFreq[emoji] ?? 0) + 1;
+    _saveEmoji();
+    _notify();
+    unawaited(request('POST', '/users/me/emoji', {'use': emoji}));
+  }
+
+  // Счётчики только растут: берётся большее значение
+  void _mergeEmoji(Object? freq) {
+    if (freq is! Map) return;
+    var changed = false;
+    for (final e in freq.entries) {
+      final n = (e.value as num?)?.toInt() ?? 0;
+      if (n > (_emojiFreq['${e.key}'] ?? 0)) {
+        _emojiFreq['${e.key}'] = n;
+        changed = true;
+      }
+    }
+    if (changed) {
+      _saveEmoji();
+      _notify();
+    }
+  }
+
+  void _loadEmojiFreq() {
+    _emojiFreq.clear();
+    _tone = 0;
+    try {
+      final saved = jsonDecode(_emojiFile.readAsStringSync()) as Map<String, dynamic>;
+      _tone = (saved['tone'] as num?)?.toInt() ?? 0;
+      for (final e in (saved['freq'] as Map<String, dynamic>).entries) {
+        _emojiFreq[e.key] = (e.value as num).toInt();
+      }
+    } catch (_) {
+      // файла ещё нет или он испорчен
+    }
+  }
+
+  void _saveEmoji() {
+    if (session == null) return;
+    try {
+      _emojiFile.parent.createSync(recursive: true);
+      _emojiFile.writeAsStringSync(jsonEncode({'tone': _tone, 'freq': _emojiFreq}));
+    } on FileSystemException {
+      // список частых остаётся в памяти
+    }
+  }
+
+  Future<void> _syncEmoji() async {
+    final r = await request('GET', '/users/me/emoji');
+    if (r.ok) _mergeEmoji(r.map['freq']);
+  }
 
   /// Кто получил и прочитал сообщение; null — нет связи.
   Future<Map<String, dynamic>?> readInfo(int messageId) async {
@@ -458,8 +575,8 @@ class AccountSession extends ChangeNotifier {
 
   void clearUnread(int chatId) {
     final i = chats.indexWhere((c) => c.id == chatId);
-    if (i < 0 || chats[i].unread == 0) return;
-    chats = [...chats]..[i] = Chat({...chats[i].json, 'unread': 0});
+    if (i < 0 || (chats[i].unread == 0 && chats[i].unreadMentions == 0)) return;
+    chats = [...chats]..[i] = Chat({...chats[i].json, 'unread': 0, 'unread_mentions': 0});
     _saveCache();
     _notify();
   }
@@ -507,6 +624,9 @@ class AccountSession extends ChangeNotifier {
     if (type == 'connected') {
       final limit = (event['edit_time_limit'] as num?)?.toInt() ?? 0;
       editLimit = limit > 0 ? limit : 120;
+      unawaited(_syncEmoji());
+    } else if (type == 'emoji_freq') {
+      _mergeEmoji(event['freq']);
     } else if (type == 'typing') {
       _typing(event);
     } else if (type == 'chat_online') {
@@ -592,6 +712,7 @@ class AccountSession extends ChangeNotifier {
     conversation = null;
     outbox.clear();
     drafts.clear();
+    places.clear();
     lastSeen = {};
     presence = {};
     avatars = const {};

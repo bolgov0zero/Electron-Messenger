@@ -308,6 +308,62 @@ void main() {
     stop(s);
   });
 
+  test('поиск, упоминания, «кто поставил», частые смайлы и карточка ссылки', () async {
+    final s = session();
+    await s.start();
+    await until(() => s.link == LinkState.online && s.chats.isNotEmpty, 'подключение и список чатов');
+    final chat = s.chats.firstWhere((c) => c.title(s.userId) == 'Борис');
+    s.openChat(chat.id);
+    final c = s.conversation!;
+    await until(() => !c.loading, 'история загружена');
+    if (c.hasMoreAfter) await c.loadLatest();
+
+    // Карточка ссылки уходит вместе с сообщением; правкой её можно убрать
+    final word = 'иголка${DateTime.now().microsecondsSinceEpoch}';
+    s.sendText(chat.id, '$word https://example.com/x', extra: {
+      'link_preview': {'url': 'https://example.com/x', 'title': 'Страница', 'site': 'example.com'}
+    });
+    await until(() => c.messages.any((m) => m.text.startsWith(word)), 'сообщение на сервере');
+    final mine = c.messages.firstWhere((m) => m.text.startsWith(word));
+    expect(mine.linkPreview?['title'], 'Страница');
+    // Ищем до правки: после неё сервер на SQLite теряет из поиска слова, бывшие в тексте и раньше
+    expect(await s.searchChat(chat.id, word), [mine.id]);
+    expect(await s.searchChat(chat.id, 'такогословатутнет'), isEmpty);
+    s.editMessage(mine.id, '$word без карточки', linkPreview: null, setPreview: true);
+    await until(() => c.messages.any((m) => m.id == mine.id && m.edited), 'исправлено');
+    expect(c.messages.firstWhere((m) => m.id == mine.id).linkPreview, isNull);
+
+    // Внутренний адрес сервер не открывает — карточки нет и наружу он не ходит
+    expect(await s.linkPreview('http://127.0.0.1:1/'), isNull);
+
+    final ws = await boris();
+    ws.add(jsonEncode({'type': 'message', 'chat_id': chat.id, 'text': '@anna глянь $word', 'client_id': 'mention$word'}));
+    await until(() => c.messages.any((m) => m.text == '@anna глянь $word'), 'упоминание пришло');
+    s.viewing = false;
+    expect(await s.nextMention(chat.id), isNotNull);
+
+    s.react(mine.id, '👍');
+    await until(() => c.messages.any((m) => m.id == mine.id && m.reactions.isNotEmpty), 'реакция');
+    final who = await s.reactionUsers(mine.id);
+    expect([for (final p in (who!['👍'] as List).cast<Map<String, dynamic>>()) p['user_id']], [s.userId]);
+
+    final before = s.frequentEmojis(3);
+    s.trackEmoji('🦊');
+    for (var i = 0; i < 5; i++) {
+      s.trackEmoji('🦊');
+    }
+    expect(s.frequentEmojis(1), ['🦊'], reason: 'было $before');
+    // Другое устройство того же человека получает тот же список с сервера
+    final other = session(MemorySecretStore());
+    await other.start();
+    await other.login(via(), 'anna', users['anna'] as String);
+    await until(() => other.frequentEmojis(1).firstOrNull == '🦊', 'частые смайлы пришли с сервера');
+
+    await ws.close();
+    stop(other);
+    stop(s);
+  });
+
   test('повторный запуск — без пароля, по сохранённому входу', () async {
     final s = session();
     await s.start();

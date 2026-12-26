@@ -69,6 +69,63 @@ Future<bool> confirmDialog(BuildContext context, String text, {String ok = 'Уд
   return result ?? false;
 }
 
+/// «Внешняя ссылка» (#modal-link): true — открыть.
+Future<bool> linkDialog(BuildContext context, String url) async {
+  final result = await _modal<bool>(context, (context) {
+    final t = Tokens.of(context);
+    Widget button(String label, Color background, Color color, bool value, {AppIcon? icon}) => Hover(
+          onTap: () => Navigator.of(context).pop(value),
+          builder: (context, hovered) => Container(
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            decoration: BoxDecoration(
+                color: hovered ? Color.alphaBlend(t.text.withValues(alpha: .06), background) : background, borderRadius: BorderRadius.circular(12)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (icon != null) ...[Ic(icon, size: 16, color: color), const SizedBox(width: 8)],
+              Text(label, style: uiText(13, 600, color, line: 17), textScaler: TextScaler.noScaling),
+            ]),
+          ),
+        );
+    const warn = Color(0xFFFF9F0A);
+    return Container(
+      width: 380,
+      padding: const EdgeInsets.fromLTRB(24, 28, 24, 22),
+      decoration: _card(t),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          width: 44,
+          height: 44,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: warn.withValues(alpha: .16), borderRadius: BorderRadius.circular(12)),
+          child: const Ic(AppIcon.warning, size: 26, color: warn),
+        ),
+        const SizedBox(height: 14),
+        Text('Внешняя ссылка', style: uiText(15, 700, t.text, line: 19), textScaler: TextScaler.noScaling),
+        const SizedBox(height: 8),
+        ExactLines(
+          line: 20.8,
+          child: Text('Эта страница может быть потенциально опасной. Вы уверены, что хотите её открыть?',
+              textAlign: TextAlign.center, style: uiText(13, 400, t.muted, line: 20.8), textScaler: TextScaler.noScaling),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+          child: Text(url, maxLines: 4, overflow: TextOverflow.ellipsis, style: monoText(12, t.text2, line: 18), textScaler: TextScaler.noScaling),
+        ),
+        const SizedBox(height: 18),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          button('Отмена', Color.lerp(t.sideBg, t.text.withValues(alpha: 1), .08)!, t.text, false),
+          const SizedBox(width: 8),
+          button('Открыть', t.accentFill, Colors.white, true, icon: AppIcon.external),
+        ]),
+      ]),
+    );
+  });
+  return result ?? false;
+}
+
 /// Выбранное в «Переслать в…»: чат или человек, с которым чата ещё нет.
 typedef ForwardTarget = ({int? chatId, int? userId});
 

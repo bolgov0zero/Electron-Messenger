@@ -167,3 +167,45 @@ String membersLabel(int n) {
   final a = n % 10, b = n % 100;
   return '$n ${a == 1 && b != 11 ? 'участник' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'участника' : 'участников'}';
 }
+
+/// Разрезает текст по упоминаниям «@Имя» из [names]; у куска с упоминанием [name] — то самое имя.
+List<({String text, String? name})> splitMentions(String text, Iterable<String> names) {
+  if (!text.contains('@') || names.isEmpty) return [(text: text, name: null)];
+  // Длинные имена раньше коротких: имя вставляется целиком, вместе с пробелами
+  final sorted = names.where((n) => n.isNotEmpty).toList()..sort((a, b) => b.length.compareTo(a.length));
+  final pattern = RegExp('@(${sorted.map(RegExp.escape).join('|')})(?![A-Za-z0-9_а-яёА-ЯЁ])');
+  final out = <({String text, String? name})>[];
+  var last = 0;
+  for (final m in pattern.allMatches(text)) {
+    if (m.start > last) out.add((text: text.substring(last, m.start), name: null));
+    out.add((text: m[0]!, name: m[1]));
+    last = m.end;
+  }
+  if (last < text.length) out.add((text: text.substring(last), name: null));
+  return out;
+}
+
+/// Слова поискового запроса, которые подсвечиваются (от двух букв).
+List<String> searchTerms(String query) =>
+    query.trim().length < 2 ? const [] : [for (final t in query.trim().toLowerCase().split(RegExp(r'\s+'))) if (t.length >= 2) t];
+
+/// Разрезает текст на найденное и остальное.
+List<({String text, bool found})> splitTerms(String text, List<String> terms) {
+  if (terms.isEmpty) return [(text: text, found: false)];
+  final pattern = RegExp(terms.map(RegExp.escape).join('|'), caseSensitive: false, unicode: true);
+  final out = <({String text, bool found})>[];
+  var last = 0;
+  for (final m in pattern.allMatches(text)) {
+    if (m.start > last) out.add((text: text.substring(last, m.start), found: false));
+    out.add((text: m[0]!, found: true));
+    last = m.end;
+  }
+  if (last < text.length) out.add((text: text.substring(last), found: false));
+  return out;
+}
+
+/// Первая ссылка в тексте, кроме тех, что внутри кода (firstUrl в fmt.js).
+String? firstUrl(String text) {
+  final m = _url.firstMatch(text.replaceAll(_fence, ' ').replaceAll(_inlineCode, ' '));
+  return m == null ? null : trimUrl(m[0]!);
+}

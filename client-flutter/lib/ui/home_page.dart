@@ -6,9 +6,11 @@ import '../core/models.dart';
 import '../core/socket.dart';
 import 'chat_row.dart';
 import 'chat_view.dart';
+import 'composer.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
+import 'emoji_picker.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.account});
@@ -32,11 +34,13 @@ enum _Filter {
 class _HomePageState extends State<HomePage> {
   var _filter = _Filter.all;
   final _search = TextEditingController();
+  final _drawer = EmojiDrawer();
 
   AccountSession get account => widget.account;
 
   @override
   void dispose() {
+    _drawer.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -79,18 +83,63 @@ class _HomePageState extends State<HomePage> {
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SizedBox(width: 376, child: _sidebar(t)),
           const SizedBox(width: 10),
-          Expanded(child: _Panel(child: _main())),
+          Expanded(child: _chatWithDrawer(t)),
         ]),
       ),
       _ConnectionToast(visible: account.link != LinkState.online),
     ]);
   }
 
+  // Боковая панель смайлов — продолжение карточки чата: прямые углы между ними, общая высота шапки и поля
+  Widget _chatWithDrawer(Tokens t) => ListenableBuilder(
+        listenable: _drawer,
+        builder: (context, _) {
+          final open = _drawer.open && account.conversation != null;
+          return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Expanded(child: _Panel(squareRight: open, child: _main())),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              curve: const Cubic(.22, 1, .36, 1),
+              width: open ? 344 : 0,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: t.sideBg,
+                borderRadius: const BorderRadius.horizontal(right: Radius.circular(22)),
+                boxShadow: t.panelShadow,
+              ),
+              child: OverflowBox(alignment: Alignment.centerLeft, minWidth: 344, maxWidth: 344, child: open ? _emojiDrawer(t) : null),
+            ),
+          ]);
+        },
+      );
+
+  Widget _emojiDrawer(Tokens t) => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(border: Border(left: BorderSide(color: t.line.withValues(alpha: t.dark ? .1 : .09)))),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Container(
+              height: 68,
+              padding: const EdgeInsets.only(left: 18, right: 14),
+              decoration: BoxDecoration(color: t.sideBg, boxShadow: t.headerShadow),
+              child: Row(children: [
+                Expanded(child: Text('Смайлы', style: uiText(15, 700, t.text, line: 19), textScaler: TextScaler.noScaling)),
+                IconBtn(icon: (color) => Ic(AppIcon.close, size: 18, color: color), onTap: () => _drawer.set(false)),
+              ]),
+            ),
+            Expanded(
+              child: EmojiPicker(account: account, columns: 7, rail: true, onPick: (emoji) => _drawer.insert?.call(emoji)),
+            ),
+          ]),
+        ),
+      );
+
   Widget _main() {
     final conversation = account.conversation;
     final chat = conversation == null ? null : account.chats.where((c) => c.id == conversation.chatId).firstOrNull;
     if (conversation == null || chat == null) return const _EmptyState();
-    return ChatView(key: ValueKey(chat.id), account: account, chat: chat, conversation: conversation);
+    return ChatView(key: ValueKey(chat.id), account: account, chat: chat, conversation: conversation, drawer: _drawer);
   }
 
   Widget _sidebar(Tokens t) {
@@ -185,16 +234,19 @@ class _HomePageState extends State<HomePage> {
 
 /// Плоская карточка панели: радиус 22 и мягкая тень.
 class _Panel extends StatelessWidget {
-  const _Panel({required this.child});
+  const _Panel({required this.child, this.squareRight = false});
 
   final Widget child;
+  /// Справа пристыкована боковая панель: углы с этой стороны прямые.
+  final bool squareRight;
 
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    final radius = squareRight ? const BorderRadius.horizontal(left: Radius.circular(22)) : BorderRadius.circular(22);
     return DecoratedBox(
-      decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(22), boxShadow: t.panelShadow),
-      child: ClipRRect(borderRadius: BorderRadius.circular(22), child: child),
+      decoration: BoxDecoration(color: t.sideBg, borderRadius: radius, boxShadow: t.panelShadow),
+      child: ClipRRect(borderRadius: radius, child: child),
     );
   }
 }

@@ -1,5 +1,9 @@
 // Поле ввода (#input-wrap): «+», поле с эмодзи и кнопка отправки. Enter отправляет, Shift+Enter переносит строку.
-// Над полем — плашки «ответ», «пересылка», «редактирование» (.composer-slot).
+// Над полем — плашки «ответ», «пересылка», «редактирование», «карточка ссылки» (.composer-slot). Здесь же
+// панель смайлов у кнопки, подсказка @упоминаний и слежение за набранной ссылкой.
+import 'dart:async';
+import 'dart:math';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,11 +11,13 @@ import '../core/account_session.dart';
 import '../core/conversation.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
+import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
 import 'dialogs.dart';
+import 'emoji_picker.dart';
 
 /// Текст сообщения для плашек и цитат; у вложения без подписи — его название.
 String messageSnippet(Message message) {
@@ -23,18 +29,34 @@ String messageSnippet(Message message) {
   return mime.startsWith('image/') ? '📷 Фото' : (mime.startsWith('video/') ? '🎬 Видео' : '📎 ${a['name'] ?? 'Файл'}');
 }
 
+/// Боковая панель смайлов: живёт рядом с перепиской и вставляет в поле открытого чата.
+class EmojiDrawer extends ChangeNotifier {
+  var open = false;
+  void Function(String emoji)? insert;
+
+  void toggle() => set(!open);
+  void set(bool value) {
+    if (open == value) return;
+    open = value;
+    notifyListeners();
+  }
+}
+
 class Composer extends StatefulWidget {
-  const Composer({super.key, required this.account, required this.chatId, this.conversation});
+  const Composer({super.key, required this.account, required this.chatId, this.conversation, this.members = const [], this.drawer});
 
   final AccountSession account;
   final int chatId;
   final Conversation? conversation;
+  /// Участники чата — для подсказки упоминаний.
+  final List<Map<String, dynamic>> members;
+  final EmojiDrawer? drawer;
 
   @override
-  State<Composer> createState() => _ComposerState();
+  State<Composer> createState() => ComposerState();
 }
 
-class _ComposerState extends State<Composer> {
+class ComposerState extends State<Composer> {
   late final _text = TextEditingController(text: widget.account.drafts[widget.chatId] ?? '');
   late final _focus = FocusNode(onKeyEvent: _key);
   int? _editingId;
@@ -43,20 +65,198 @@ class _ComposerState extends State<Composer> {
 
   Conversation? get conversation => widget.conversation;
 
+  final _pill = LayerLink();
+  final _popup = OverlayPortalController();
+  final _mentions = OverlayPortalController();
+  Timer? _openTimer, _closeTimer;
+  final _popupSearch = FocusNode();
+  var _overPopup = false, _overButton = false;
+
+  // Карточка набранной ссылки (Fmt.linkWatch)
+  String? _lastUrl, _dismissedUrl;
+  Map<String, dynamic>? _preview;
+  Timer? _previewTimer;
+  var _previewSerial = 0;
+
+  // Подсказка @упоминаний
+  List<Map<String, dynamic>> _suggested = const [];
+  var _picked = -1;
+
   @override
   void initState() {
     super.initState();
     _focus.requestFocus();
     conversation?.addListener(_modeChanged);
+    widget.drawer?.insert = insert;
+    _text.addListener(_suggest);
     _modeChanged();
+    _watchLink();
   }
 
   @override
   void dispose() {
     conversation?.removeListener(_modeChanged);
+    if (widget.drawer?.insert == insert) widget.drawer?.insert = null;
+    _openTimer?.cancel();
+    _closeTimer?.cancel();
+    _previewTimer?.cancel();
+    _popupSearch.dispose();
     _text.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  // Состояния для снимка без человека (CHAT_SMOKE_DO)
+  void smokePopup() => setState(_popup.show);
+
+  void smokeLink(Map<String, dynamic> preview, String text) {
+    _text.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    setState(() => _setPreview(preview, text));
+  }
+
+  /// Escape закрывает по одному: подсказку, панель смайлов. true — что-то закрыли.
+  bool escape() {
+    if (_mentions.isShowing) {
+      setState(_mentions.hide);
+      return true;
+    }
+    if (_popup.isShowing) {
+      setState(_popup.hide);
+      _focus.requestFocus();
+      return true;
+    }
+    if (widget.drawer?.open ?? false) {
+      widget.drawer!.set(false);
+      return true;
+    }
+    return false;
+  }
+
+  /// Вставить в место курсора.
+  void insert(String value) {
+    final selection = _text.selection;
+    final at = selection.isValid ? selection : TextSelection.collapsed(offset: _text.text.length);
+    _text.value = TextEditingValue(
+      text: _text.text.replaceRange(at.start, at.end, value),
+      selection: TextSelection.collapsed(offset: at.start + value.length),
+    );
+    _changed(_text.text);
+    _focus.requestFocus();
+  }
+
+  /// Нажали на имя автора: «@Имя » в поле.
+  void mention(String name) {
+    final before = _text.text.substring(0, _text.selection.isValid ? _text.selection.start : _text.text.length);
+    insert('${before.isNotEmpty && !RegExp(r'\s$').hasMatch(before) ? ' ' : ''}@$name ');
+  }
+
+  // ── Упоминания ──
+
+  Match? _mentionQuery() {
+    final selection = _text.selection;
+    if (!selection.isValid || !selection.isCollapsed) return null;
+    return RegExp(r'@(\S*)$').firstMatch(_text.text.substring(0, selection.start));
+  }
+
+  void _suggest() {
+    final query = _mentionQuery()?.group(1)?.toLowerCase();
+    final found = query == null || widget.members.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : [
+            for (final m in widget.members)
+              if ((m['id'] as num?)?.toInt() != widget.account.userId &&
+                  (query.isEmpty || '${m['display_name'] ?? ''}'.toLowerCase().contains(query) || '${m['username'] ?? ''}'.toLowerCase().contains(query)))
+                m
+          ];
+    if (found.isEmpty) {
+      if (_mentions.isShowing) setState(_mentions.hide);
+      _suggested = const [];
+      _picked = -1;
+      return;
+    }
+    if (found.length != _suggested.length || !_mentions.isShowing) _picked = -1;
+    setState(() {
+      _suggested = found;
+      _mentions.show();
+    });
+  }
+
+  void _take(Map<String, dynamic> member) {
+    final match = _mentionQuery();
+    if (match == null) return;
+    final name = '@${member['display_name'] ?? member['username']} ';
+    _text.value = TextEditingValue(
+      text: _text.text.replaceRange(match.start, _text.selection.start, name),
+      selection: TextSelection.collapsed(offset: match.start + name.length),
+    );
+    setState(_mentions.hide);
+    _changed(_text.text);
+    _focus.requestFocus();
+  }
+
+  // ── Карточка ссылки ──
+
+  void _watchLink() {
+    final url = firstUrl(_text.text);
+    if (url == _lastUrl) return;
+    _lastUrl = url;
+    final serial = ++_previewSerial;
+    _previewTimer?.cancel();
+    if (_preview != null) setState(() => _preview = null);
+    // Адрес ещё набирается: нужен домен с зоной, а без пробела после — пауза подольше
+    if (url == null || url == _dismissedUrl || !RegExp(r'^https?://[^\s/?#]+\.[^\s/?#.]{2,}').hasMatch(url)) return;
+    final end = _text.text.indexOf(url) + url.length;
+    final closed = end < _text.text.length && RegExp(r'\s').hasMatch(_text.text[end]);
+    _previewTimer = Timer(Duration(milliseconds: closed ? 350 : 800), () async {
+      final preview = await widget.account.linkPreview(url);
+      if (mounted && serial == _previewSerial && preview != null) setState(() => _preview = preview);
+    });
+  }
+
+  void _setPreview(Map<String, dynamic>? preview, String text) {
+    _previewSerial++;
+    _previewTimer?.cancel();
+    _dismissedUrl = null;
+    _lastUrl = firstUrl(text);
+    _preview = preview;
+  }
+
+  void _dismissPreview() {
+    _dismissedUrl = _lastUrl;
+    _previewSerial++;
+    _previewTimer?.cancel();
+    setState(() => _preview = null);
+  }
+
+  // ── Панель смайлов ──
+
+  void _hoverButton(bool over) {
+    _overButton = over;
+    _openTimer?.cancel();
+    if (over) {
+      _closeTimer?.cancel();
+      if (_popup.isShowing || (widget.drawer?.open ?? false)) return;
+      _openTimer = Timer(const Duration(milliseconds: 140), () {
+        if (mounted) setState(_popup.show);
+      });
+    } else {
+      _closeSoon();
+    }
+  }
+
+  // Панель живёт, пока указатель над кнопкой или над ней, либо пока в её поиске стоит курсор
+  void _closeSoon() {
+    _closeTimer?.cancel();
+    _closeTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted || _overButton || _overPopup || _popupSearch.hasFocus || !_popup.isShowing) return;
+      setState(_popup.hide);
+    });
+  }
+
+  void _clickSmile() {
+    _openTimer?.cancel();
+    if (_popup.isShowing) setState(_popup.hide);
+    widget.drawer?.toggle();
   }
 
   // Начали отвечать, пересылать или править — поле получает фокус, а при правке и текст сообщения
@@ -68,6 +268,12 @@ class _ComposerState extends State<Composer> {
       _editingId = editing?.id;
       final value = editing?.text ?? widget.account.drafts[widget.chatId] ?? '';
       _text.value = TextEditingValue(text: value, selection: TextSelection.collapsed(offset: value.length));
+      // У правимого сообщения своя карточка — не спрашиваем её заново
+      _setPreview(editing?.linkPreview, value);
+      if (editing == null) {
+        _lastUrl = null;
+        _watchLink();
+      }
       _focus.requestFocus();
     }
     if (c.replyTo != _replying || c.forward != _forwarding) {
@@ -80,6 +286,17 @@ class _ComposerState extends State<Composer> {
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     final enter = event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter;
+    if (_mentions.isShowing && event is! KeyUpEvent) {
+      final step = event.logicalKey == LogicalKeyboardKey.arrowDown ? 1 : (event.logicalKey == LogicalKeyboardKey.arrowUp ? -1 : 0);
+      if (step != 0) {
+        setState(() => _picked = (_picked < 0 ? (step > 0 ? 0 : _suggested.length - 1) : (_picked + step) % _suggested.length));
+        return KeyEventResult.handled;
+      }
+      if (enter && _picked >= 0) {
+        _take(_suggested[_picked]);
+        return KeyEventResult.handled;
+      }
+    }
     // Пока идёт набор с IME, Enter принадлежит ему
     if (event is! KeyDownEvent || !enter || HardwareKeyboard.instance.isShiftPressed || !_text.value.composing.isCollapsed) {
       return KeyEventResult.ignored;
@@ -93,11 +310,12 @@ class _ComposerState extends State<Composer> {
     final text = cleanText(_text.text);
     if (c?.editing != null) {
       // Пустой текст — правка отменяется (submitEdit)
-      if (text.isNotEmpty && text != c!.editing!.text && !account.editMessage(c.editing!.id, text)) {
+      final changed = text != c!.editing!.text || _preview?['url'] != c.editing!.linkPreview?['url'];
+      if (text.isNotEmpty && changed && !account.editMessage(c.editing!.id, text, linkPreview: _preview, setPreview: true)) {
         showActionToast(context, 'Нет связи с сервером');
         return;
       }
-      c!.cancelEditing();
+      c.cancelEditing();
       return;
     }
     final forward = c?.forward, reply = c?.replyTo;
@@ -115,7 +333,10 @@ class _ComposerState extends State<Composer> {
       });
     }
     if (forward != null) extra['forward_data'] = forward;
+    if (_preview != null) extra['link_preview'] = _preview;
     _text.clear();
+    _setPreview(null, '');
+    if (_popup.isShowing) _popup.hide();
     account.sendText(widget.chatId, text, extra: extra, view: view);
     c?.cancelReply();
     c?.cancelForward();
@@ -134,6 +355,7 @@ class _ComposerState extends State<Composer> {
         widget.account.sendTyping(widget.chatId);
       }
     }
+    _watchLink();
     setState(() {});
   }
 
@@ -181,6 +403,164 @@ class _ComposerState extends State<Composer> {
     ];
   }
 
+  Widget _close(Tokens t, VoidCallback onTap) => Hover(
+        onTap: onTap,
+        builder: (context, hovered) => Container(
+          width: 36,
+          height: 36,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+          child: Ic(AppIcon.close, size: 18, color: hovered ? t.text : t.text2),
+        ),
+      );
+
+  // Плашка карточки набранной ссылки (#lprev-bar)
+  Widget _previewBar(Tokens t, Map<String, dynamic> preview) {
+    final path = preview['image'] as String?;
+    final image = path == null ? null : widget.account.fileUrl(path);
+    var site = preview['site'] as String? ?? '';
+    if (site.isEmpty) site = Uri.tryParse(preview['url'] as String? ?? '')?.host ?? '';
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(color: Color.alphaBlend(t.text.withValues(alpha: .07), t.surf2), borderRadius: BorderRadius.circular(12)),
+      child: Row(children: [
+        if (image != null) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: ColoredBox(
+              color: t.hover,
+              child: Image.network(image.toString(), width: 36, height: 36, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox(width: 36, height: 36)),
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+            Line('${preview['title'] ?? ''}', uiText(12.5, 600, t.text, line: 17)),
+            Line(site, uiText(12, 400, t.muted, line: 16)),
+          ]),
+        ),
+        const SizedBox(width: 10),
+        _close(t, _dismissPreview),
+      ]),
+    );
+  }
+
+  Widget _mentionList(BuildContext context) {
+    final t = Tokens.of(context);
+    final width = min(280.0, _pill.leaderSize?.width ?? 280);
+    return Positioned(
+      width: width,
+      child: CompositedTransformFollower(
+        link: _pill,
+        targetAnchor: Alignment.topLeft,
+        followerAnchor: Alignment.bottomLeft,
+        offset: const Offset(0, -6),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Container(
+            constraints: const BoxConstraints(maxHeight: 264),
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(16), boxShadow: t.popShadow),
+            child: ListView.builder(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              itemExtent: 44,
+              itemCount: _suggested.length,
+              itemBuilder: (context, i) {
+                final m = _suggested[i];
+                final id = (m['id'] as num?)?.toInt() ?? 0;
+                return Hover(
+                  onTap: () => _take(m),
+                  builder: (context, hovered) => Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(color: hovered || i == _picked ? t.hover : null, borderRadius: BorderRadius.circular(12)),
+                    child: Row(children: [
+                      Avatar(
+                        size: 32,
+                        fontSize: 13,
+                        letters: initials('${m['display_name'] ?? m['username']}'),
+                        color: avatarColorName(id, m['tag'] as String?),
+                        url: widget.account.avatarUrl('users', id),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+                          Line('${m['display_name'] ?? m['username']}', uiText(13, 500, t.text, line: 17)),
+                          Line('@${m['username'] ?? ''}', uiText(11.5, 400, t.muted, line: 15)),
+                        ]),
+                      ),
+                    ]),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Панель у кнопки: 372×432 над полем, правым краем по кнопке
+  Widget _emojiPopup(BuildContext context) {
+    final t = Tokens.of(context);
+    final height = min(432.0, MediaQuery.sizeOf(context).height - 140);
+    return Positioned(
+      width: 372,
+      height: height,
+      child: CompositedTransformFollower(
+        link: _pill,
+        targetAnchor: Alignment.topRight,
+        followerAnchor: Alignment.bottomRight,
+        // Правый край кнопки — в 62 точках от края ряда; панель на 4 точки правее
+        offset: const Offset(-58, -8),
+        child: TapRegion(
+          onTapOutside: (_) {
+            if (!_overButton && _popup.isShowing) setState(_popup.hide);
+          },
+          child: MouseRegion(
+            onEnter: (_) {
+              _overPopup = true;
+              _closeTimer?.cancel();
+            },
+            onExit: (_) {
+              _overPopup = false;
+              _closeSoon();
+            },
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: const Duration(milliseconds: 160),
+              curve: const Cubic(.22, 1, .36, 1),
+              builder: (context, v, child) => Opacity(
+                opacity: v,
+                child: Transform.translate(offset: Offset(0, 6 * (1 - v)), child: Transform.scale(scale: .94 + .06 * v, alignment: Alignment.bottomRight, child: child)),
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: Container(
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(22), boxShadow: t.popShadow),
+                  child: EmojiPicker(
+                    account: widget.account,
+                    searchFocus: _popupSearch,
+                    onPick: insert,
+                    onDock: widget.drawer == null
+                        ? null
+                        : () {
+                            setState(_popup.hide);
+                            widget.drawer!.set(true);
+                          },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
@@ -196,11 +576,20 @@ class _ComposerState extends State<Composer> {
             child: child,
           ),
         );
-    final bars = _bars(t);
+    final preview = _preview;
+    final bars = [..._bars(t), if (preview != null) _previewBar(t, preview)];
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
       decoration: BoxDecoration(color: t.sideBg, boxShadow: t.barShadowUp),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+      child: OverlayPortal(
+        controller: _mentions,
+        overlayChildBuilder: _mentionList,
+        child: OverlayPortal(
+          controller: _popup,
+          overlayChildBuilder: _emojiPopup,
+          child: CompositedTransformTarget(
+            link: _pill,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         square(Ic(AppIcon.attach, size: 20, color: t.text2)),
         const SizedBox(width: 8),
         Expanded(
@@ -238,6 +627,7 @@ class _ComposerState extends State<Composer> {
                         cursorColor: t.text,
                         cursorWidth: 1,
                         onChanged: _changed,
+                        // Вставка и правка из подсказки проходят через _changed сами
                         // Нажатие по ленте или меню не должно отбирать фокус у поля
                         onTapOutside: (_) {},
                         decoration: InputDecoration.collapsed(hintText: 'Сообщение…', hintStyle: style.copyWith(color: t.muted)),
@@ -247,7 +637,12 @@ class _ComposerState extends State<Composer> {
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(0, 0, 6, 6),
-                  child: IconBtn(icon: (_) => Ic(AppIcon.smile, size: 18, color: t.text2), onTap: () {}),
+                  child: MouseRegion(
+                    key: const ValueKey('smile-button'),
+                    onEnter: (_) => _hoverButton(true),
+                    onExit: (_) => _hoverButton(false),
+                    child: IconBtn(icon: (color) => Ic(AppIcon.smile, size: 18, color: color), onTap: _clickSmile),
+                  ),
                 ),
               ]),
             ]),
@@ -258,7 +653,10 @@ class _ComposerState extends State<Composer> {
         ready
             ? square(const Ic(AppIcon.send, size: 20, color: Colors.white), color: t.accentFill, onTap: _send)
             : square(Ic(AppIcon.mic, size: 20, color: t.text2)),
-      ]),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -83,7 +83,9 @@ class ChatRow extends StatelessWidget {
                             child: Line(previewText(message), preview, prefix: mine ? 'Вы: ' : null, prefixStyle: preview),
                           ),
                   ),
-                  if (unread > 0) ...[const SizedBox(width: 6), _Badge(count: unread)],
+                  // «Вас упомянули» — отдельным значком перед счётчиком
+                  if (chat.unreadMentions > 0) ...[const SizedBox(width: 6), const _Badge(label: '@')],
+                  if (unread > 0) ...[const SizedBox(width: 6), _Badge(label: '$unread')],
                 ]),
               ),
             ]),
@@ -95,9 +97,9 @@ class ChatRow extends StatelessWidget {
 }
 
 class _Badge extends StatelessWidget {
-  const _Badge({required this.count});
+  const _Badge({required this.label});
 
-  final int count;
+  final String label;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -106,7 +108,7 @@ class _Badge extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 7),
         alignment: Alignment.center,
         decoration: BoxDecoration(color: Tokens.of(context).accentFill, borderRadius: BorderRadius.circular(11)),
-        child: Text('$count', style: uiText(12, 600, Colors.white, line: 22), textScaler: TextScaler.noScaling),
+        child: Text(label, style: tabular(uiText(12, 600, Colors.white, line: 22)), textScaler: TextScaler.noScaling),
       );
 }
 

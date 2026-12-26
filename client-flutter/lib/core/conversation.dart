@@ -10,6 +10,9 @@ const groupWindowSeconds = 60;
 
 typedef Reaction = ({String emoji, int count, Set<int> users});
 
+/// Место в ленте: первое видимое сообщение и насколько его верх ниже верха ленты.
+typedef FeedPlace = ({int id, double offset});
+
 class Message {
   const Message(this.json);
 
@@ -32,6 +35,9 @@ class Message {
   Map<String, dynamic>? get attachment => json['attachment'] as Map<String, dynamic>?;
   /// От кого переслано: {user_id, name, text, attachment, is_bot}.
   Map<String, dynamic>? get forward => deleted ? null : json['forward_data'] as Map<String, dynamic>?;
+
+  /// Карточка ссылки: {url, title, site, image}.
+  Map<String, dynamic>? get linkPreview => deleted || json['sender_is_bot'] == true ? null : json['link_preview'] as Map<String, dynamic>?;
 
   /// Сколько раз сообщение переслали.
   int get forwardCount => deleted ? 0 : (json['forward_count'] as num?)?.toInt() ?? 0;
@@ -62,12 +68,15 @@ class Message {
 }
 
 class Conversation extends ChangeNotifier {
-  Conversation(this.account, this.chatId) {
+  Conversation(this.account, this.chatId, {this.restore}) {
     account.outbox.addListener(_changed);
   }
 
   final AccountSession account;
   final int chatId;
+
+  /// Вернулись туда, откуда ушли: история берётся вокруг этого места; лента сбрасывает, когда встала.
+  FeedPlace? restore;
 
   static const _page = 50;
 
@@ -183,9 +192,10 @@ class Conversation extends ChangeNotifier {
     return [for (final m in (r.map['messages'] as List).cast<Map<String, dynamic>>()) Message(m)];
   }
 
-  /// Первая загрузка; открывается на первом непрочитанном, если оно есть.
+  /// Первая загрузка: на оставленном месте, иначе на первом непрочитанном, если оно есть.
   Future<void> load() async {
-    final page = await _fetch('&anchor=unread');
+    final place = restore;
+    final page = await _fetch(place == null ? '&anchor=unread' : '&around=${place.id}');
     if (_disposed) return;
     loading = false;
     if (page != null) {
