@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -38,7 +39,62 @@ class ChatCache {
     }
   }
 
+  // ── Хвосты переписок: последние 40 сообщений 12 последних чатов (tailSave в app.js) ──
+  File get _tails => File('${dir.path}${Platform.pathSeparator}tails.json');
+  Map<String, dynamic>? _tailMemory;
+  Timer? _tailWrite;
+
+  Map<String, dynamic> _readTails(String server, int userId) {
+    var all = _tailMemory;
+    if (all == null) {
+      try {
+        all = jsonDecode(_tails.readAsStringSync()) as Map<String, dynamic>;
+      } catch (_) {
+        all = null;
+      }
+    }
+    // Кэш другого входа не показывается
+    if (all == null || all['server'] != server || all['user'] != userId) all = {'server': server, 'user': userId, 'chats': <String, dynamic>{}};
+    return _tailMemory = all;
+  }
+
+  List<Map<String, dynamic>>? tail(int chatId, {required String server, required int userId}) {
+    final entry = (_readTails(server, userId)['chats'] as Map<String, dynamic>)['$chatId'];
+    return entry is Map ? (entry['m'] as List).cast<Map<String, dynamic>>() : null;
+  }
+
+  void saveTail(int chatId, List<Map<String, dynamic>> messages, {required String server, required int userId}) {
+    if (messages.isEmpty) return;
+    final chats = _readTails(server, userId)['chats'] as Map<String, dynamic>;
+    chats['$chatId'] = {'t': DateTime.now().microsecondsSinceEpoch, 'm': messages.length > 40 ? messages.sublist(messages.length - 40) : messages};
+    final order = chats.keys.toList()..sort((a, b) => ((chats[b] as Map)['t'] as int).compareTo((chats[a] as Map)['t'] as int));
+    for (final old in order.skip(12)) {
+      chats.remove(old);
+    }
+    // Сообщения сыплются потоком — на диск не чаще раза в полторы секунды
+    _tailWrite ??= Timer(const Duration(milliseconds: 1500), flush);
+  }
+
+  /// Записать отложенное сейчас.
+  void flush() {
+    _tailWrite?.cancel();
+    _tailWrite = null;
+    final all = _tailMemory;
+    if (all == null) return;
+    try {
+      dir.createSync(recursive: true);
+      final temp = File('${_tails.path}.tmp')..writeAsStringSync(jsonEncode(all), flush: true);
+      temp.renameSync(_tails.path);
+    } on FileSystemException {
+      // кэш не обязателен
+    }
+  }
+
   void clear() {
+    _tailWrite?.cancel();
+    _tailWrite = null;
+    _tailMemory = null;
     if (_file.existsSync()) _file.deleteSync();
+    if (_tails.existsSync()) _tails.deleteSync();
   }
 }

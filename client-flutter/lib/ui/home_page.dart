@@ -1,4 +1,6 @@
 // Главное окно: боковая панель 376 и панель переписки, как в нынешнем клиенте. Размеры и отступы сняты с него.
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
@@ -8,6 +10,7 @@ import 'composer.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
+import 'dialogs.dart';
 import 'emoji_picker.dart';
 import 'sidebar.dart';
 
@@ -25,8 +28,19 @@ class _HomePageState extends State<HomePage> {
 
   AccountSession get account => widget.account;
 
+  StreamSubscription<String>? _notices;
+
+  @override
+  void initState() {
+    super.initState();
+    _notices = account.notices.listen((text) {
+      if (mounted) showActionToast(context, text);
+    });
+  }
+
   @override
   void dispose() {
+    _notices?.cancel();
     _drawer.dispose();
     super.dispose();
   }

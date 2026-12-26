@@ -19,6 +19,7 @@ import 'composer.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
+import 'chat_states.dart';
 import 'dialogs.dart';
 import 'message_menu.dart';
 import 'message_view.dart';
@@ -79,6 +80,8 @@ class _ChatViewState extends State<ChatView> {
   var _searchBusy = false;
   Timer? _searchTimer;
 
+  Timer? _trimTimer;
+
   final _bubbles = <int, GlobalKey>{};
   final _days = <DateTime, GlobalKey>{};
   List<_Entry> _list = const [];
@@ -121,6 +124,7 @@ class _ChatViewState extends State<ChatView> {
     _highlightTimer?.cancel();
     _stuckIdle?.cancel();
     _searchTimer?.cancel();
+    _trimTimer?.cancel();
     _searchText.dispose();
     _searchFocus.dispose();
     _scroll.dispose();
@@ -291,6 +295,16 @@ class _ChatViewState extends State<ChatView> {
     if (webUrl(url) == null) return;
     if (!await linkDialog(context, url)) return;
     if (!await openInBrowser(url) && mounted) showActionToast(context, 'Не удалось открыть ссылку');
+  }
+
+  Future<void> _decideDevice(int device, bool block) async {
+    final error = await account.decideDevice(device, block: block);
+    if (mounted) showActionToast(context, error ?? (block ? 'Устройство заблокировано' : 'Спасибо, устройство подтверждено'));
+  }
+
+  Future<void> _answerInvite(bool accept) async {
+    final error = await account.answerInvite(widget.chat.id, accept: accept);
+    if (error != null && mounted) showActionToast(context, error);
   }
 
   Future<void> _nextMention() async {
@@ -542,6 +556,28 @@ class _ChatViewState extends State<ChatView> {
     if (p.maxScrollExtent - p.pixels < 1400) conversation.loadNewer();
     _markVisible();
     _remember();
+    // Лента не должна расти без конца: лишнее убирается, когда прокрутка остановилась
+    if (conversation.messages.length > 320) {
+      _trimTimer?.cancel();
+      _trimTimer = Timer(const Duration(milliseconds: 500), _trim);
+    }
+  }
+
+  // Остаётся по 200 сообщений вокруг первого видимого (feedTrim)
+  void _trim() {
+    if (!mounted || !_positioned || conversation.loading || conversation.messages.length <= 320) return;
+    final messages = conversation.messages;
+    for (var i = 0; i < messages.length; i++) {
+      final top = _topOfRow(messages[i].id);
+      if (top == null || top + (_rows[messages[i].id]!.currentContext!.findRenderObject() as RenderBox).size.height <= 1) continue;
+      final from = i - 200 < 0 ? 0 : i - 200, to = i + 200;
+      // Встаём заново на то же место: часть ленты, от которой она растёт, могла выпасть
+      conversation.restore = (id: messages[i].id, offset: top);
+      _positioned = false;
+      _split = null;
+      conversation.trim(from, to);
+      return;
+    }
   }
 
   void _afterFrame() {
@@ -693,6 +729,7 @@ class _ChatViewState extends State<ChatView> {
       jump: (id) => unawaited(conversation.jumpToMessage(id)),
       link: (url) => unawaited(_openLink(url)),
       mention: (name) => _composer.currentState?.mention(name),
+      device: (device, block) => unawaited(_decideDevice(device, block)),
     );
     final mentions = _mentionColors();
     final terms = _searching ? searchTerms(_searchText.text) : const <String>[];
@@ -749,6 +786,32 @@ class _ChatViewState extends State<ChatView> {
       previous = m;
     }
     return entries;
+  }
+
+  // Низ переписки: поле ввода, а где писать нельзя — плашка или приглашение
+  Widget _bottom(Tokens t) {
+    final chat = widget.chat;
+    final note = account.composerNote(chat);
+    final Widget? locked = chat.invited
+        ? InviteBar(chat: chat, onAccept: () => unawaited(_answerInvite(true)), onDecline: () => unawaited(_answerInvite(false)))
+        : (note != null && !note.soft ? LockedBar(note.text) : null);
+    if (locked != null) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+        decoration: BoxDecoration(color: t.sideBg, boxShadow: t.barShadowUp),
+        child: locked,
+      );
+    }
+    return Composer(
+      key: _composer,
+      account: account,
+      chatId: chat.id,
+      conversation: conversation,
+      members: chat.type == 'direct' || chat.type == 'group' || chat.type == 'room' ? chat.members : const [],
+      mentions: _mentionColors(),
+      drawer: widget.drawer,
+      note: note?.text,
+    );
   }
 
   @override
@@ -814,10 +877,17 @@ class _ChatViewState extends State<ChatView> {
               ),
             ),
           ),
-        if (conversation.loading) const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))),
+        if (conversation.loading) const Positioned(left: 0, right: 0, top: _topPad, child: FeedSkeleton()),
         if (!conversation.loading && entries.isEmpty)
           Center(
-            child: Text(conversation.error ?? 'Нет сообщений', style: uiText(13.5, 400, t.text2, line: 18), textScaler: TextScaler.noScaling),
+            child: conversation.error != null
+                ? Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text('Не удалось загрузить переписку', style: uiText(13.5, 400, t.text2, line: 18), textScaler: TextScaler.noScaling),
+                    const SizedBox(height: 12),
+                    PillButton('Повторить', primary: true, onTap: () => unawaited(conversation.retry())),
+                  ])
+                : Text(widget.chat.invited ? 'Вас пригласили. Сообщения появятся после вступления.' : 'Нет сообщений',
+                    textAlign: TextAlign.center, style: uiText(13.5, 400, t.text2, line: 18), textScaler: TextScaler.noScaling),
           ),
         // Строка закреплённого лежит поверх ленты и не сдвигает её
         if (_searching)
@@ -875,15 +945,7 @@ class _ChatViewState extends State<ChatView> {
             child: SizeChangedLayoutNotifier(
               child: KeyedSubtree(
                 key: _composerKey,
-                child: Composer(
-                  key: _composer,
-                  account: account,
-                  chatId: widget.chat.id,
-                  conversation: conversation,
-                  members: widget.chat.type == 'direct' || widget.chat.type == 'group' || widget.chat.type == 'room' ? widget.chat.members : const [],
-                  mentions: _mentionColors(),
-                  drawer: widget.drawer,
-                ),
+                child: _bottom(t),
               ),
             ),
           ),

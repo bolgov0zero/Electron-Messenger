@@ -66,6 +66,19 @@ class Chat {
   bool get mirror => _flag(json['fed_mirror']);
 
   Chat copy(Map<String, dynamic> changes) => Chat({...json, ...changes});
+
+  /// Писать может только вебхук; реакции доступны.
+  bool get readOnly => _flag(json['read_only']);
+  /// Ограничение сообщений без ответа (люди из разных пространств).
+  ({int used, int max})? get dmLimit {
+    final l = json['dm_limit'];
+    return l is Map ? (used: (l['used'] as num).toInt(), max: (l['max'] as num).toInt()) : null;
+  }
+  /// Приглашение в группу другого сервера, ещё не принятое.
+  Map<String, dynamic>? get invite => json['invite'] is Map ? json['invite'] as Map<String, dynamic> : null;
+  bool get invited => _flag(json['invite']);
+  /// Связь с сервером группы-зеркала есть (для своих групп — всегда).
+  bool get serverOnline => json['fed_online'] != false && json['fed_online'] != 0;
   List<Map<String, dynamic>> get members => (json['members'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
 
   /// Собеседник личного чата.

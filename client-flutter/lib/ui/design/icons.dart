@@ -59,6 +59,7 @@ class AppIcon {
       '<g transform="translate(-.5 3.5) scale(.82)"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></g><path d="M13.5 8h3.5l-3.5 4.2H17" stroke-width="1.6"/><path d="M18 2.5h4L18 7.7h4" stroke-width="1.6"/>');
   static const ban = AppIcon('<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>');
   static const leave = AppIcon('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>');
+  static const lock = AppIcon('<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>');
   static const attach = AppIcon('<path d="M5 12h14"/><path d="M12 5v14"/>', stroke: 2.2);
   static const down = AppIcon('<path d="m6 9 6 6 6-6"/>');
   static const scrollDown = AppIcon('<path d="m6 9 6 6 6-6"/>', stroke: 2.5);

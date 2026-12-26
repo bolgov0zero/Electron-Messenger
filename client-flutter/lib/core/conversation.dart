@@ -192,6 +192,29 @@ class Conversation extends ChangeNotifier {
     return [for (final m in (r.map['messages'] as List).cast<Map<String, dynamic>>()) Message(m)];
   }
 
+  /// Показан сохранённый хвост, а не ответ сервера.
+  var stale = false;
+
+  /// Показать сохранённые сообщения, пока грузится настоящая история (чат без непрочитанного).
+  void showTail() {
+    final s = account.session;
+    if (s == null) return;
+    final saved = account.cache.tail(chatId, server: s.server, userId: s.userId);
+    if (saved == null || saved.isEmpty) return;
+    messages = [for (final m in saved) Message(m)];
+    loading = false;
+    stale = true;
+    _changed();
+  }
+
+  void _saveTail() {
+    final s = account.session;
+    if (s == null || hasMoreAfter || stale || secret) return;
+    account.cache.saveTail(chatId, [for (final m in messages.skip(messages.length > 40 ? messages.length - 40 : 0)) m.json], server: s.server, userId: s.userId);
+  }
+
+  bool get secret => account.findChat(chatId)?.secret ?? false;
+
   /// Первая загрузка: на оставленном месте, иначе на первом непрочитанном, если оно есть.
   Future<void> load() async {
     final place = restore;
@@ -200,9 +223,28 @@ class Conversation extends ChangeNotifier {
     loading = false;
     if (page != null) {
       // Сообщения, пришедшие по сокету, пока грузилась страница, не теряются
-      final live = messages.where((m) => page.isEmpty || m.id > page.last.id);
+      final live = stale ? const <Message>[] : messages.where((m) => page.isEmpty || m.id > page.last.id).toList();
+      stale = false;
       messages = [...page, if (!hasMoreAfter) ...live];
+      _saveTail();
     }
+    _changed();
+  }
+
+  /// «Повторить» после неудачной загрузки.
+  Future<void> retry() {
+    error = null;
+    loading = true;
+    _changed();
+    return load();
+  }
+
+  /// Лента выросла сверх меры — оставить [from]…[to]; выпавшее догрузится при прокрутке.
+  void trim(int from, int to) {
+    if (from <= 0 && to >= messages.length) return;
+    if (from > 0) hasMore = true;
+    if (to < messages.length) hasMoreAfter = true;
+    messages = messages.sublist(from < 0 ? 0 : from, to > messages.length ? messages.length : to);
     _changed();
   }
 
@@ -226,16 +268,36 @@ class Conversation extends ChangeNotifier {
     _changed();
   }
 
-  /// После переподключения: дочитать то, что пришло без нас.
+  /// После переподключения: привести показанное к тому, что на сервере, и дочитать пришедшее без нас.
   Future<void> catchUp() async {
-    if (loading || hasMoreAfter) return;
-    if (messages.isEmpty) return load();
+    if (loading) return;
+    // Лента из сохранённого хвоста или не загрузилась — загружаем заново
+    if (stale || messages.isEmpty) return load();
+    await _resync();
+    if (_disposed || hasMoreAfter || messages.isEmpty) return;
     final r = await account.request('GET', '/messages/chat/$chatId?limit=200&after=${messages.last.id}');
     if (_disposed || !r.ok) return;
     final fresh = [for (final m in (r.map['messages'] as List).cast<Map<String, dynamic>>()) Message(m)];
     messages = [...messages, ...fresh.where((m) => m.id > messages.last.id)];
     hasMoreAfter = r.map['hasMoreAfter'] == true;
     _changed();
+  }
+
+  // Правки, удаления, реакции и отметки, прошедшие мимо, пока связи не было (resyncOpenChat)
+  Future<void> _resync() async {
+    final first = messages.first.id, last = messages.last.id;
+    var after = first - 1;
+    for (var page = 0; page < 3; page++) {
+      final r = await account.request('GET', '/messages/chat/$chatId?limit=200&after=$after');
+      if (_disposed || !r.ok) return;
+      final fresh = [for (final m in (r.map['messages'] as List? ?? const []).cast<Map<String, dynamic>>()) Message(m)];
+      if (fresh.isEmpty) return;
+      final byId = {for (final m in fresh) m.id: m};
+      messages = [for (final m in messages) byId[m.id] ?? m];
+      _changed();
+      after = fresh.last.id;
+      if (after >= last || r.map['hasMoreAfter'] != true) return;
+    }
   }
 
   void apply(Map<String, dynamic> event) {
@@ -272,6 +334,7 @@ class Conversation extends ChangeNotifier {
       default:
         return;
     }
+    _saveTail();
     _changed();
   }
 

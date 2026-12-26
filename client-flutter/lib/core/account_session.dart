@@ -435,11 +435,63 @@ class AccountSession extends ChangeNotifier {
     conversation?.dispose();
     // С непрочитанным чат открывается на нём, а не на оставленном месте
     final unread = findChat(chatId)?.unread ?? 0;
-    conversation = Conversation(this, chatId, restore: unread > 0 ? null : places.remove(chatId));
+    final place = unread > 0 ? null : places.remove(chatId);
+    conversation = Conversation(this, chatId, restore: place);
+    // Чат без непрочитанного открывается сразу из сохранённого хвоста; настоящие сообщения заменят его
+    if (place == null && unread == 0) conversation!.showTail();
     unawaited(conversation!.load());
     _watch();
     _notify();
   }
+
+  // ── Ограничения и приглашения ──
+
+  /// Комната (или тема комнаты) только для чтения.
+  bool readOnly(Chat chat) => chat.readOnly || (chat.parentId != null && (chats.where((c) => c.id == chat.parentId).firstOrNull?.readOnly ?? false));
+
+  Chat _root(Chat chat) => chats.where((c) => c.id == chat.parentId).firstOrNull ?? chat;
+
+  /// Что написать над полем ввода: [soft] — подсказка в поле, иначе плашка вместо него (composerNote).
+  ({String text, bool soft})? composerNote(Chat chat) {
+    if (readOnly(chat)) return (text: 'Доступно только для чтения', soft: false);
+    final limit = chat.dmLimit;
+    if (limit != null && limit.used >= limit.max) {
+      return (text: 'Больше писать нельзя: собеседник не ответил и не добавил вас в контакты', soft: false);
+    }
+    final root = _root(chat);
+    if (root.mirror && !root.invited && !root.serverOnline) return (text: 'Группа на другом сервере, связи с ним нет. Писать пока нельзя', soft: false);
+    if (limit != null && limit.used > 0) {
+      return (text: 'Без ответа: ${limit.used} из ${limit.max}. Дальше нужно дождаться ответа или добавления в контакты', soft: true);
+    }
+    return null;
+  }
+
+  Future<String?> answerInvite(int chatId, {required bool accept}) async {
+    final r = await request('POST', '/chats/$chatId/invite/${accept ? 'accept' : 'decline'}');
+    if (!r.ok) return r.error ?? 'Не удалось вступить. Попробуйте позже.';
+    await loadChats();
+    return null;
+  }
+
+  /// Подтвердить или заблокировать устройство по кнопке в служебном сообщении.
+  Future<String?> decideDevice(int deviceId, {required bool block}) async {
+    final r = await request('POST', '/users/me/devices/$deviceId/${block ? 'block' : 'confirm'}');
+    return r.ok ? null : r.error ?? 'Не удалось выполнить действие';
+  }
+
+  /// Короткие уведомления от сервера, которые надо показать человеку.
+  Stream<String> get notices => _notices.stream;
+  final _notices = StreamController<String>.broadcast();
+
+  static const _rejections = {
+    'limit': 'Больше писать нельзя, пока собеседник не ответит или не добавит вас в контакты',
+    'you_blocked': 'Вы заблокировали этого человека. Разблокируйте его в настройках.',
+    'blocked': 'Сообщение не доставлено',
+    'rate': 'Сообщение не доставлено',
+    'federation_off': 'Нет связи с сервером этого человека',
+    'fed_offline': 'Нет связи с сервером этой группы. Писать пока нельзя',
+    'gif_off': 'GIF сейчас недоступны',
+  };
 
   // ── Действия над чатом ──
 
@@ -780,7 +832,20 @@ class AccountSession extends ChangeNotifier {
       }
     } else if (type == 'send_rejected') {
       final chat = (event['chat_id'] as num?)?.toInt();
-      if (chat != null) outbox.reject(chat);
+      if (chat != null) {
+        outbox.reject(chat);
+        if (event['reason'] == 'limit' && event['dm_limit'] is Map) _change(chat, {'dm_limit': event['dm_limit']});
+      }
+      _notices.add(_rejections[event['reason']] ?? 'Писать сюда нельзя');
+    } else if (type == 'chat_limit') {
+      final chat = (event['chat_id'] as num?)?.toInt();
+      if (chat != null) _change(chat, {'dm_limit': event['dm_limit']});
+    } else if (type == 'edit_rejected') {
+      if (conversation?.editing?.id == (event['message_id'] as num?)?.toInt()) conversation!.cancelEditing();
+      final minutes = editLimit ~/ 60;
+      _notices.add(event['reason'] == 'time'
+          ? 'Редактировать можно только в течение ${editLimit % 60 == 0 && minutes > 0 ? '$minutes мин.' : '$editLimit сек.'}'
+          : 'Не удалось отредактировать сообщение');
     }
     conversation?.apply(event);
     if (type == 'message') {
@@ -908,6 +973,8 @@ class AccountSession extends ChangeNotifier {
     _reload?.cancel();
     _status?.cancel();
     _events.close();
+    _notices.close();
+    cache.flush();
     super.dispose();
   }
 }

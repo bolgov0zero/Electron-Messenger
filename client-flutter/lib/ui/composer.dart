@@ -17,6 +17,7 @@ import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
+import 'chat_states.dart';
 import 'dialogs.dart';
 import 'emoji_picker.dart';
 import 'format_bar.dart';
@@ -47,7 +48,10 @@ class EmojiDrawer extends ChangeNotifier {
 }
 
 class Composer extends StatefulWidget {
-  const Composer({super.key, required this.account, required this.chatId, this.conversation, this.members = const [], this.mentions = const {}, this.drawer});
+  const Composer({super.key, required this.account, required this.chatId, this.conversation, this.members = const [], this.mentions = const {}, this.drawer, this.note});
+
+  /// Подсказка над полем: сколько сообщений без ответа уже отправлено.
+  final String? note;
 
   final AccountSession account;
   final int chatId;
@@ -677,6 +681,7 @@ class ComposerState extends State<Composer> {
         );
     final preview = _preview;
     final bars = [
+      if (widget.note != null) SoftNote(widget.note!),
       ..._bars(t),
       if (preview != null) _previewBar(t, preview),
       if (_formatting && _previewing)

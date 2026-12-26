@@ -96,7 +96,7 @@ class SystemNote extends StatelessWidget {
 
 /// Что можно сделать с сообщением мышью.
 class MessageActions {
-  const MessageActions({required this.menu, required this.reply, required this.react, required this.jump, required this.link, required this.mention});
+  const MessageActions({required this.menu, required this.reply, required this.react, required this.jump, required this.link, required this.mention, required this.device});
 
   /// Нажатие на ссылку или карточку ссылки.
   final void Function(String url) link;
@@ -109,6 +109,8 @@ class MessageActions {
   final void Function(int messageId, String emoji) react;
   /// Нажатие на цитату — переход к исходному сообщению.
   final void Function(int messageId) jump;
+  /// Кнопка об устройстве в служебном сообщении.
+  final void Function(int deviceId, bool block) device;
 }
 
 /// Данные для пузыря: своё сообщение с сервера или ещё не отправленное.
@@ -407,7 +409,8 @@ class _Bubble extends StatelessWidget {
     }
 
     final showName = group && !mine && first && !deleted;
-    final blocks = deleted ? const <Block>[] : parseMessage(cleanText(message.text));
+    final bot = message.json['sender_is_bot'] == true;
+    final blocks = deleted ? const <Block>[] : (bot ? parseBot(cleanText(message.text)) : parseMessage(cleanText(message.text)));
     final attachment = deleted ? null : message.attachment;
     final preview = message.linkPreview;
     // Код и карточка ссылки идут краями пузыря: такой пузырь собирается из полос (.bubble-comp)
@@ -443,7 +446,7 @@ class _Bubble extends StatelessWidget {
     final file = attachment == null
         ? null
         : Line((attachment['mime'] as String? ?? '').startsWith('image/') ? '🖼 ${attachment['name'] ?? 'Изображение'}' : '📎 ${attachment['name'] ?? 'Файл'}', style);
-    Widget rich(Block block, bool last) => _RichText(
+    Widget text(Block block, bool last) => _RichText(
           runs: block.runs,
           style: style,
           mine: mine,
@@ -454,6 +457,54 @@ class _Bubble extends StatelessWidget {
           search: search,
           onLink: actions?.link,
         );
+    // Цитата бота — с полосой слева
+    Widget rich(Block block, bool last) => !block.quote
+        ? text(block, last)
+        : Container(
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+            decoration: BoxDecoration(
+              color: mine ? const Color(0x2E000000) : t.accentSoft,
+              borderRadius: BorderRadius.circular(6),
+              border: Border(left: BorderSide(color: mine ? const Color(0xD9FFFFFF) : t.accent, width: 3)),
+            ),
+            child: text(block, last),
+          );
+    // Кнопки в служебном сообщении: решение принято — вместо них одна надпись (msgActionsHtml)
+    final buttons = deleted || message.json['actions'] is! List ? const <Map<String, dynamic>>[] : (message.json['actions'] as List).cast<Map<String, dynamic>>();
+    Widget? decisions() {
+      if (buttons.isEmpty) return null;
+      final done = buttons.where((a) => const ['done', 'blocked', 'confirmed'].contains(a['state'])).firstOrNull;
+      Widget pill(String label, Color background, Color color, VoidCallback? onTap) => Listener(
+            onPointerDown: (_) => claim(),
+            child: Hover(
+              onTap: onTap,
+              builder: (context, hovered) => Container(
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(999)),
+                child: Center(widthFactor: 1, child: Text(label, style: uiText(12.5, 600, color, line: 16), textScaler: TextScaler.noScaling)),
+              ),
+            ),
+          );
+      return Padding(
+        padding: const EdgeInsets.only(top: 10, bottom: 4),
+        child: Wrap(spacing: 8, runSpacing: 8, children: [
+          if (done != null)
+            pill(done['state'] == 'confirmed' ? 'Подтверждено' : 'Заблокировано', t.hover, t.muted, null)
+          else
+            for (final a in buttons)
+              pill(
+                '${a['label'] ?? 'Действие'}',
+                a['id'] == 'confirm_device' ? t.accentSoft : t.danger.withValues(alpha: .12),
+                a['id'] == 'confirm_device' ? t.accentInk : t.danger,
+                actions == null || !const ['confirm_device', 'block_device'].contains(a['id'])
+                    ? null
+                    : () => actions!.device((a['device'] as num?)?.toInt() ?? 0, a['id'] == 'block_device'),
+              ),
+        ]),
+      );
+    }
+
 
     final Widget body;
     if (compound) {
@@ -506,6 +557,7 @@ class _Bubble extends StatelessWidget {
             padding: EdgeInsets.only(bottom: reactions.isNotEmpty && i == blocks.length - 1 ? 0 : 2.54),
             child: rich(block, i == blocks.length - 1),
           ),
+        ?decisions(),
         if (reactions.isNotEmpty) Padding(padding: EdgeInsets.fromLTRB(0, 1, _reserve, 3), child: chips()),
       ]);
     }
@@ -1105,6 +1157,7 @@ class _RichTextState extends State<_RichText> {
       var style = widget.style;
       if (run.bold) style = style.copyWith(fontWeight: FontWeight.w700, fontVariations: const [FontVariation('wght', 700)]);
       if (run.italic) style = style.copyWith(fontStyle: FontStyle.italic);
+      if (run.underline) style = style.copyWith(decoration: TextDecoration.underline, decorationColor: style.color);
       if (run.code) {
         spans.add(WidgetSpan(
           alignment: PlaceholderAlignment.baseline,

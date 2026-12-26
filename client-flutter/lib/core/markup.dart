@@ -5,10 +5,10 @@ import 'rich_text.dart';
 export 'rich_text.dart' show trimUrl;
 
 class Run {
-  const Run(this.text, {this.bold = false, this.italic = false, this.code = false, this.secret = false, this.link});
+  const Run(this.text, {this.bold = false, this.italic = false, this.code = false, this.secret = false, this.link, this.underline = false});
 
   final String text;
-  final bool bold, italic, code, secret;
+  final bool bold, italic, code, secret, underline;
   final String? link;
 
   @override
@@ -18,8 +18,13 @@ class Run {
 
 /// Часть сообщения: обычный текст (отрезки [runs]) или блок кода ([code]).
 class Block {
-  const Block.text(this.runs) : code = null;
-  const Block.code(String this.code) : runs = const [];
+  const Block.text(this.runs, {this.quote = false}) : code = null;
+  const Block.code(String this.code)
+      : runs = const [],
+        quote = false;
+
+  /// Цитата из разметки бота.
+  final bool quote;
 
   final List<Run> runs;
   final String? code;
@@ -65,6 +70,65 @@ List<Run> _runs(String text) {
     from = i;
   }
   return out;
+}
+
+const _entities = {'&amp;': '&', '&quot;': '"', '&#39;': "'", '&lt;': '<', '&gt;': '>'};
+final _entity = RegExp(r'&(?:amp|quot|#39|lt|gt);');
+final _tag = RegExp(r'<(/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>');
+final _href = RegExp(r'''\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))''', caseSensitive: false);
+
+/// Разметка сообщений ботов и вебхуков (botHtml в fmt.js): белый список тегов без атрибутов — b, i, u, code,
+/// blockquote, br — и ссылка с адресом http(s). Остальные теги выбрасываются, текст остаётся.
+List<Block> parseBot(String html) {
+  String decode(String s) => s.replaceAllMapped(_entity, (m) => _entities[m[0]]!);
+  final blocks = <Block>[];
+  var runs = <Run>[];
+  var bold = 0, italic = 0, under = 0, code = 0, quote = 0;
+  String? link;
+  void flush() {
+    // Пустые строки на стыке с цитатой не нужны
+    if (runs.any((r) => r.text.trim().isNotEmpty)) blocks.add(Block.text(runs, quote: quote > 0));
+    runs = <Run>[];
+  }
+
+  void text(String s) {
+    if (s.isEmpty) return;
+    runs.add(Run(decode(s), bold: bold > 0, italic: italic > 0, underline: under > 0, code: code > 0, link: link));
+  }
+
+  var last = 0;
+  for (final m in _tag.allMatches(html)) {
+    text(html.substring(last, m.start));
+    last = m.end;
+    final close = m[1] == '/';
+    int step(int n) => close ? (n > 0 ? n - 1 : 0) : n + 1;
+    switch (m[2]!.toLowerCase()) {
+      case 'b':
+        bold = step(bold);
+      case 'i':
+        italic = step(italic);
+      case 'u':
+        under = step(under);
+      case 'code':
+        code = step(code);
+      case 'br':
+        if (!close) text('\n');
+      case 'blockquote':
+        flush();
+        quote = step(quote);
+      case 'a':
+        if (close) {
+          link = null;
+        } else {
+          final found = _href.firstMatch(m[3]!);
+          final url = decode(found?[1] ?? found?[2] ?? found?[3] ?? '').trim();
+          if (link == null && RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) link = url;
+        }
+    }
+  }
+  text(html.substring(last));
+  flush();
+  return blocks;
 }
 
 /// Только эмодзи (до 12 знаков): такое сообщение крупно и без пузыря (isEmojiOnly).
