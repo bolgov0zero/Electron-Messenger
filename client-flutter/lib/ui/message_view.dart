@@ -1064,7 +1064,8 @@ class _RichText extends StatefulWidget {
       required this.onSelection,
       required this.mentions,
       this.search,
-      this.onLink});
+      this.onLink,
+      this.chipRadius = 6});
 
   final Map<String, String> mentions;
   final ({List<String> terms, bool current})? search;
@@ -1074,6 +1075,7 @@ class _RichText extends StatefulWidget {
   final TextStyle style;
   final bool mine;
   final double reserve;
+  final double chipRadius;
 
   @override
   State<_RichText> createState() => _RichTextState();
@@ -1110,7 +1112,7 @@ class _RichTextState extends State<_RichText> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 5),
             decoration: BoxDecoration(
-                color: widget.mine ? const Color(0x33FFFFFF) : t.accent.withValues(alpha: .12), borderRadius: BorderRadius.circular(6)),
+                color: widget.mine ? const Color(0x33FFFFFF) : t.accent.withValues(alpha: .12), borderRadius: BorderRadius.circular(widget.chipRadius)),
             child: Text(run.text, style: monoText(12.76, widget.style.color!, line: 19), textScaler: TextScaler.noScaling),
           ),
         ));
@@ -1167,6 +1169,47 @@ class _RichTextState extends State<_RichText> {
           strutStyle: StrutStyle.fromTextStyle(widget.style, forceStrutHeight: true),
           textScaler: TextScaler.noScaling,
         ),
+      ),
+    );
+  }
+}
+
+/// Набранное так, как его увидят получатели (.fmt-prev-bubble): пузырь без имени, времени и хвостика.
+class PreviewBubble extends StatelessWidget {
+  const PreviewBubble({super.key, required this.account, required this.text, this.linkPreview, this.mentions = const {}});
+
+  final AccountSession account;
+  /// Разметка сообщения.
+  final String text;
+  final Map<String, dynamic>? linkPreview;
+  final Map<String, String> mentions;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final blocks = parseMessage(text);
+    final style = uiText(14.4998, 400, t.text, line: 20.59);
+    final body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      if (linkPreview != null)
+        _LinkCard(account: account, data: linkPreview!, mine: false, top: false, tail: false, radius: BorderRadius.circular(16), claim: () {}),
+      for (final (i, block) in blocks.indexed)
+        if (block.code != null)
+          _CodeBlock(code: block.code!, footer: i == blocks.length - 1, claim: () {})
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 9, 14, 11.54),
+            child: _RichText(runs: block.runs, style: style, mine: false, reserve: 0, onSelection: (_) {}, mentions: mentions, chipRadius: 9),
+          ),
+    ]);
+    // Ширина — по содержимому, но не уже 260; с карточкой ссылки — 300
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        width: linkPreview != null ? 300 : null,
+        constraints: const BoxConstraints(minWidth: 260),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(color: t.bubbleBg, borderRadius: BorderRadius.circular(16)),
+        child: linkPreview != null ? body : IntrinsicWidth(child: body),
       ),
     );
   }

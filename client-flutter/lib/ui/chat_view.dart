@@ -173,6 +173,16 @@ class _ChatViewState extends State<ChatView> {
         return widget.drawer?.set(true);
       case 'mention':
         return composer?.insert('@');
+      case 'fmtlink':
+        composer?.smokeFormat('fmtlink');
+        return composer?.smokeLink({
+          'url': article,
+          'title': 'Как мы переписывали клиент и что из этого вышло',
+          'site': 'example.com',
+          'image': '/lp/a1b2c3d4e5f60718293a4b5c6d7e8f90.jpg',
+        }, 'Просто **жирный** текст\nвторая строка с ||секретом|| и $article ');
+      case 'upmenu' || 'upmenuon' || 'fmtbar' || 'fmttext' || 'fmtprev' || 'fmtempty' || 'fmtplain' || 'fmtstate':
+        return composer?.smokeFormat(parts.first);
       case 'search':
         _toggleSearch();
         _searchText.text = parts.last;
@@ -438,11 +448,7 @@ class _ChatViewState extends State<ChatView> {
         first: series.first,
         tail: series.tail,
         group: chat.type != 'direct',
-        mentions: {
-          for (final m in chat.members)
-            for (final name in [m['display_name'], m['username']])
-              if (name is String && name.isNotEmpty) name: avatarColorName((m['id'] as num?)?.toInt() ?? 0, m['tag'] as String?),
-        },
+        mentions: _mentionColors(),
       ),
       actions: [
         item('Ответить', AppIcon.reply, () => conversation.setReply(message)),
@@ -646,6 +652,18 @@ class _ChatViewState extends State<ChatView> {
     }
   }
 
+  // Имя или логин участника → цвет, которым он подсвечивается
+  Map<String, String> _mentionColors() {
+    final out = <String, String>{};
+    for (final m in widget.chat.members) {
+      final color = avatarColorName((m['id'] as num?)?.toInt() ?? 0, m['tag'] as String?);
+      for (final name in [m['display_name'], m['username']]) {
+        if (name is String && name.isNotEmpty) out.putIfAbsent(name, () => color);
+      }
+    }
+    return out;
+  }
+
   List<_Entry> _entries() {
     final group = widget.chat.type != 'direct';
     final myId = account.userId;
@@ -675,14 +693,7 @@ class _ChatViewState extends State<ChatView> {
       link: (url) => unawaited(_openLink(url)),
       mention: (name) => _composer.currentState?.mention(name),
     );
-    // Имя или логин участника → цвет, которым он подсвечивается
-    final mentions = <String, String>{};
-    for (final m in widget.chat.members) {
-      final color = avatarColorName((m['id'] as num?)?.toInt() ?? 0, m['tag'] as String?);
-      for (final name in [m['display_name'], m['username']]) {
-        if (name is String && name.isNotEmpty) mentions.putIfAbsent(name, () => color);
-      }
-    }
+    final mentions = _mentionColors();
     final terms = _searching ? searchTerms(_searchText.text) : const <String>[];
     for (var i = 0; i < all.length; i++) {
       final m = all[i];
@@ -863,6 +874,7 @@ class _ChatViewState extends State<ChatView> {
                   chatId: widget.chat.id,
                   conversation: conversation,
                   members: widget.chat.type == 'direct' || widget.chat.type == 'group' || widget.chat.type == 'room' ? widget.chat.members : const [],
+                  mentions: _mentionColors(),
                   drawer: widget.drawer,
                 ),
               ),

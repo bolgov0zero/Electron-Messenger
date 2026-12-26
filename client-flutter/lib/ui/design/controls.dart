@@ -30,7 +30,10 @@ class _HoverState extends State<Hover> {
 
 /// Кнопка без фона 36×36 с радиусом 12.
 class IconBtn extends StatelessWidget {
-  const IconBtn({super.key, required this.icon, required this.onTap, this.tooltip});
+  const IconBtn({super.key, required this.icon, required this.onTap, this.tooltip, this.quiet = false});
+
+  /// Значок приглушён, пока над кнопкой нет мыши (кнопки в поле ввода).
+  final bool quiet;
 
   final Widget Function(Color color) icon;
   final VoidCallback onTap;
@@ -47,7 +50,7 @@ class IconBtn extends StatelessWidget {
         height: 36,
         alignment: Alignment.center,
         decoration: BoxDecoration(color: hovered ? t.hover : t.hover.withAlpha(0), borderRadius: BorderRadius.circular(12)),
-        child: icon(t.text),
+        child: icon(quiet && !hovered ? t.text2 : t.text),
       ),
     );
     return tooltip == null ? button : Tooltip(message: tooltip, child: button);

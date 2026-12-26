@@ -1,6 +1,6 @@
 // Поле ввода (#input-wrap): «+», поле с эмодзи и кнопка отправки. Enter отправляет, Shift+Enter переносит строку.
 // Над полем — плашки «ответ», «пересылка», «редактирование», «карточка ссылки» (.composer-slot). Здесь же
-// панель смайлов у кнопки, подсказка @упоминаний и слежение за набранной ссылкой.
+// панель смайлов у кнопки, подсказка @упоминаний, слежение за набранной ссылкой, меню «+» и форматирование.
 import 'dart:async';
 import 'dart:math';
 
@@ -11,6 +11,7 @@ import '../core/account_session.dart';
 import '../core/conversation.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
+import '../core/rich_text.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
@@ -18,6 +19,9 @@ import 'design/icons.dart';
 import 'design/tokens.dart';
 import 'dialogs.dart';
 import 'emoji_picker.dart';
+import 'format_bar.dart';
+import 'message_view.dart' show PreviewBubble;
+import 'rich_input.dart';
 
 /// Текст сообщения для плашек и цитат; у вложения без подписи — его название.
 String messageSnippet(Message message) {
@@ -43,13 +47,15 @@ class EmojiDrawer extends ChangeNotifier {
 }
 
 class Composer extends StatefulWidget {
-  const Composer({super.key, required this.account, required this.chatId, this.conversation, this.members = const [], this.drawer});
+  const Composer({super.key, required this.account, required this.chatId, this.conversation, this.members = const [], this.mentions = const {}, this.drawer});
 
   final AccountSession account;
   final int chatId;
   final Conversation? conversation;
   /// Участники чата — для подсказки упоминаний.
   final List<Map<String, dynamic>> members;
+  /// Имя или логин участника → цвет подсветки: для превью.
+  final Map<String, String> mentions;
   final EmojiDrawer? drawer;
 
   @override
@@ -57,8 +63,16 @@ class Composer extends StatefulWidget {
 }
 
 class ComposerState extends State<Composer> {
-  late final _text = TextEditingController(text: widget.account.drafts[widget.chatId] ?? '');
-  late final _focus = FocusNode(onKeyEvent: _key);
+  late final _doc = RichDocument(onKey: _key);
+  var _markup = '';
+
+  // Меню «+», панель форматирования и превью; в другой чат не переходят
+  final _upMenu = OverlayPortalController();
+  final _plus = LayerLink();
+  var _formatting = false, _previewing = false;
+  // Две строки и больше: отступы поля меньше
+  final _field = GlobalKey();
+  var _multi = false;
   int? _editingId;
   Message? _replying;
   Map<String, dynamic>? _forwarding;
@@ -85,10 +99,12 @@ class ComposerState extends State<Composer> {
   @override
   void initState() {
     super.initState();
-    _focus.requestFocus();
+    _doc.load(widget.account.drafts[widget.chatId] ?? '');
+    _markup = _doc.markup;
+    _doc.addListener(_typed);
+    _doc.focus();
     conversation?.addListener(_modeChanged);
     widget.drawer?.insert = insert;
-    _text.addListener(_suggest);
     _modeChanged();
     _watchLink();
   }
@@ -101,8 +117,7 @@ class ComposerState extends State<Composer> {
     _closeTimer?.cancel();
     _previewTimer?.cancel();
     _popupSearch.dispose();
-    _text.dispose();
-    _focus.dispose();
+    _doc.dispose();
     super.dispose();
   }
 
@@ -110,19 +125,41 @@ class ComposerState extends State<Composer> {
   void smokePopup() => setState(_popup.show);
 
   void smokeLink(Map<String, dynamic> preview, String text) {
-    _text.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    _doc.load(text);
     setState(() => _setPreview(preview, text));
   }
 
-  /// Escape закрывает по одному: подсказку, панель смайлов. true — что-то закрыли.
+  void smokeFormat(String what) {
+    if (what == 'upmenu' || what == 'upmenuon') {
+      setState(() => _formatting = what == 'upmenuon');
+      return _upMenu.show();
+    }
+    setState(() {
+      _formatting = true;
+      _previewing = what == 'fmtprev' || what == 'fmtempty' || what == 'fmtlink' || what == 'fmtplain';
+    });
+    const sample = 'Привет, **жирный**, __курсив__, `код` и ||секрет||\n```\nconst a = 1;\nreturn a;\n```\nпосле блока';
+    if (what == 'fmttext' || what == 'fmtprev') _doc.load(sample);
+    if (what == 'fmtplain') _doc.load('Просто **жирный** текст\nвторая строка');
+    if (what == 'fmtstate') {
+      _doc.load('**жирный** под курсором');
+      _doc.current.text.selection = const TextSelection.collapsed(offset: 2);
+    }
+  }
+
+  /// Escape закрывает по одному: меню «+», подсказку, панель смайлов. true — что-то закрыли.
   bool escape() {
+    if (_upMenu.isShowing) {
+      setState(_upMenu.hide);
+      return true;
+    }
     if (_mentions.isShowing) {
       setState(_mentions.hide);
       return true;
     }
     if (_popup.isShowing) {
       setState(_popup.hide);
-      _focus.requestFocus();
+      _doc.focus();
       return true;
     }
     if (widget.drawer?.open ?? false) {
@@ -134,29 +171,19 @@ class ComposerState extends State<Composer> {
 
   /// Вставить в место курсора.
   void insert(String value) {
-    final selection = _text.selection;
-    final at = selection.isValid ? selection : TextSelection.collapsed(offset: _text.text.length);
-    _text.value = TextEditingValue(
-      text: _text.text.replaceRange(at.start, at.end, value),
-      selection: TextSelection.collapsed(offset: at.start + value.length),
-    );
-    _changed(_text.text);
-    _focus.requestFocus();
+    _doc.insert(value);
+    _doc.focus();
   }
 
   /// Нажали на имя автора: «@Имя » в поле.
   void mention(String name) {
-    final before = _text.text.substring(0, _text.selection.isValid ? _text.selection.start : _text.text.length);
+    final before = _doc.textBeforeCaret;
     insert('${before.isNotEmpty && !RegExp(r'\s$').hasMatch(before) ? ' ' : ''}@$name ');
   }
 
   // ── Упоминания ──
 
-  Match? _mentionQuery() {
-    final selection = _text.selection;
-    if (!selection.isValid || !selection.isCollapsed) return null;
-    return RegExp(r'@(\S*)$').firstMatch(_text.text.substring(0, selection.start));
-  }
+  Match? _mentionQuery() => _doc.selection.isCollapsed ? RegExp(r'@(\S*)$').firstMatch(_doc.textBeforeCaret) : null;
 
   void _suggest() {
     final query = _mentionQuery()?.group(1)?.toLowerCase();
@@ -185,19 +212,15 @@ class ComposerState extends State<Composer> {
     final match = _mentionQuery();
     if (match == null) return;
     final name = '@${member['display_name'] ?? member['username']} ';
-    _text.value = TextEditingValue(
-      text: _text.text.replaceRange(match.start, _text.selection.start, name),
-      selection: TextSelection.collapsed(offset: match.start + name.length),
-    );
+    _doc.replace(match.start, _doc.selection.start, name);
     setState(_mentions.hide);
-    _changed(_text.text);
-    _focus.requestFocus();
+    _doc.focus();
   }
 
   // ── Карточка ссылки ──
 
   void _watchLink() {
-    final url = firstUrl(_text.text);
+    final url = firstUrl(_doc.markup);
     if (url == _lastUrl) return;
     _lastUrl = url;
     final serial = ++_previewSerial;
@@ -205,8 +228,8 @@ class ComposerState extends State<Composer> {
     if (_preview != null) setState(() => _preview = null);
     // Адрес ещё набирается: нужен домен с зоной, а без пробела после — пауза подольше
     if (url == null || url == _dismissedUrl || !RegExp(r'^https?://[^\s/?#]+\.[^\s/?#.]{2,}').hasMatch(url)) return;
-    final end = _text.text.indexOf(url) + url.length;
-    final closed = end < _text.text.length && RegExp(r'\s').hasMatch(_text.text[end]);
+    final text = _doc.plain, end = text.indexOf(url) + url.length;
+    final closed = end >= url.length && end < text.length && RegExp(r'\s').hasMatch(text[end]);
     _previewTimer = Timer(Duration(milliseconds: closed ? 350 : 800), () async {
       final preview = await widget.account.linkPreview(url);
       if (mounted && serial == _previewSerial && preview != null) setState(() => _preview = preview);
@@ -267,24 +290,26 @@ class ComposerState extends State<Composer> {
     if (editing?.id != _editingId) {
       _editingId = editing?.id;
       final value = editing?.text ?? widget.account.drafts[widget.chatId] ?? '';
-      _text.value = TextEditingValue(text: value, selection: TextSelection.collapsed(offset: value.length));
+      // Разметка ставится раньше, чем слушатель примет это за набор
+      _markup = toMarkup(fromMarkup(value));
+      _doc.load(value);
       // У правимого сообщения своя карточка — не спрашиваем её заново
       _setPreview(editing?.linkPreview, value);
       if (editing == null) {
         _lastUrl = null;
         _watchLink();
       }
-      _focus.requestFocus();
+      _doc.focus();
     }
     if (c.replyTo != _replying || c.forward != _forwarding) {
       _replying = c.replyTo;
       _forwarding = c.forward;
-      if (_replying != null || _forwarding != null) _focus.requestFocus();
+      if (_replying != null || _forwarding != null) _doc.focus();
     }
     if (mounted) setState(() {});
   }
 
-  KeyEventResult _key(FocusNode node, KeyEvent event) {
+  KeyEventResult _key(KeyEvent event) {
     final enter = event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter;
     if (_mentions.isShowing && event is! KeyUpEvent) {
       final step = event.logicalKey == LogicalKeyboardKey.arrowDown ? 1 : (event.logicalKey == LogicalKeyboardKey.arrowUp ? -1 : 0);
@@ -297,24 +322,48 @@ class ComposerState extends State<Composer> {
         return KeyEventResult.handled;
       }
     }
-    // Пока идёт набор с IME, Enter принадлежит ему
-    if (event is! KeyDownEvent || !enter || HardwareKeyboard.instance.isShiftPressed || !_text.value.composing.isCollapsed) {
-      return KeyEventResult.ignored;
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    final mod = keyboard.isControlPressed || keyboard.isMetaPressed;
+    if (mod && !keyboard.isAltPressed) {
+      // В русской раскладке у клавиши другая буква — смотрим и на само место на клавиатуре
+      bool pressed(LogicalKeyboardKey logical, PhysicalKeyboardKey physical) =>
+          event.logicalKey == logical || (event.logicalKey.keyId > 0x7f && event.physicalKey == physical);
+      final bit = keyboard.isShiftPressed
+          ? (pressed(LogicalKeyboardKey.keyS, PhysicalKeyboardKey.keyS) ? Mark.secret : null)
+          : pressed(LogicalKeyboardKey.keyB, PhysicalKeyboardKey.keyB)
+              ? Mark.bold
+              : pressed(LogicalKeyboardKey.keyI, PhysicalKeyboardKey.keyI)
+                  ? Mark.italic
+                  : pressed(LogicalKeyboardKey.keyE, PhysicalKeyboardKey.keyE)
+                      ? Mark.code
+                      : null;
+      if (bit != null) {
+        _doc.toggle(bit);
+        return KeyEventResult.handled;
+      }
     }
+    // Пока идёт набор с IME, Enter принадлежит ему
+    if (!enter || !_doc.current.text.value.composing.isCollapsed) return KeyEventResult.ignored;
+    // В блоке кода Enter переносит строку, а на пустой последней выводит из блока
+    if (_doc.current.code && !mod) return _doc.leaveBlock() ? KeyEventResult.handled : KeyEventResult.ignored;
+    if (keyboard.isShiftPressed && !mod) return KeyEventResult.ignored;
     _send();
     return KeyEventResult.handled;
   }
 
   void _send() {
     final account = widget.account, c = conversation;
-    final text = cleanText(_text.text);
+    final text = cleanText(_doc.markup);
     if (c?.editing != null) {
       // Пустой текст — правка отменяется (submitEdit)
-      final changed = text != c!.editing!.text || _preview?['url'] != c.editing!.linkPreview?['url'];
+      // Сравниваем с тем, как поле само записало бы прежний текст: без правок «изменено» не появляется
+      final changed = text != cleanText(toMarkup(fromMarkup(c!.editing!.text))) || _preview?['url'] != c.editing!.linkPreview?['url'];
       if (text.isNotEmpty && changed && !account.editMessage(c.editing!.id, text, linkPreview: _preview, setPreview: true)) {
         showActionToast(context, 'Нет связи с сервером');
         return;
       }
+      setState(() => _formatting = _previewing = false);
       c.cancelEditing();
       return;
     }
@@ -334,8 +383,10 @@ class ComposerState extends State<Composer> {
     }
     if (forward != null) extra['forward_data'] = forward;
     if (_preview != null) extra['link_preview'] = _preview;
-    _text.clear();
+    _markup = '';
+    _doc.load('');
     _setPreview(null, '');
+    _formatting = _previewing = false;
     if (_popup.isShowing) _popup.hide();
     account.sendText(widget.chatId, text, extra: extra, view: view);
     c?.cancelReply();
@@ -343,21 +394,64 @@ class ComposerState extends State<Composer> {
     // Ушли вглубь истории — после отправки возвращаемся к последним
     if (c?.hasMoreAfter ?? false) c!.loadLatest();
     setState(() {});
-    _focus.requestFocus();
+    _doc.focus();
   }
 
-  void _changed(String value) {
-    if (conversation?.editing == null) {
-      if (value.isEmpty) {
-        widget.account.drafts.remove(widget.chatId);
-      } else {
-        widget.account.drafts[widget.chatId] = value;
-        widget.account.sendTyping(widget.chatId);
+  // Изменилось что-то в поле: текст, оформление или место курсора
+  void _typed() {
+    final markup = _doc.markup;
+    if (markup != _markup) {
+      _markup = markup;
+      if (conversation?.editing == null) {
+        if (markup.isEmpty) {
+          widget.account.drafts.remove(widget.chatId);
+        } else {
+          widget.account.drafts[widget.chatId] = markup;
+          widget.account.sendTyping(widget.chatId);
+        }
       }
+      _watchLink();
     }
-    _watchLink();
+    _suggest();
     setState(() {});
   }
+
+  void _command(int? bit) {
+    if (bit == null) {
+      _doc.toggleBlock();
+    } else {
+      _doc.toggle(bit);
+    }
+    _doc.focus();
+  }
+
+  Widget _upMenuOverlay(BuildContext context) => Positioned(
+        width: 230,
+        child: CompositedTransformFollower(
+          link: _plus,
+          targetAnchor: Alignment.bottomLeft,
+          followerAnchor: Alignment.bottomLeft,
+          offset: const Offset(0, -64),
+          child: TapRegion(
+            groupId: _upMenu,
+            onTapOutside: (_) => setState(_upMenu.hide),
+            child: UpMenu(
+              formatting: _formatting,
+              onAttach: () {
+                setState(_upMenu.hide);
+                showActionToast(context, 'Вложения в новом клиенте пока не отправляются');
+              },
+              onFormat: () {
+                setState(() {
+                  _upMenu.hide();
+                  _formatting = !_formatting;
+                });
+                if (_formatting) _doc.focus();
+              },
+            ),
+          ),
+        ),
+      );
 
   List<Widget> _bars(Tokens t) {
     final c = conversation;
@@ -564,7 +658,12 @@ class ComposerState extends State<Composer> {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
-    final ready = _text.text.trim().isNotEmpty || conversation?.forward != null;
+    final ready = cleanText(_markup).isNotEmpty || conversation?.forward != null;
+    // Высота набранного известна только после раскладки
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final multi = (_field.currentContext?.size?.height ?? 0) > 24;
+      if (mounted && multi != _multi) setState(() => _multi = multi);
+    });
     final style = uiText(15, 400, t.text, line: 20);
     Widget square(Widget child, {Color? color, VoidCallback? onTap}) => Hover(
           onTap: onTap ?? () {},
@@ -577,7 +676,27 @@ class ComposerState extends State<Composer> {
           ),
         );
     final preview = _preview;
-    final bars = [..._bars(t), if (preview != null) _previewBar(t, preview)];
+    final bars = [
+      ..._bars(t),
+      if (preview != null) _previewBar(t, preview),
+      if (_formatting && _previewing)
+        FormatPreview(
+          bubble: cleanText(_markup).isEmpty
+              ? null
+              : PreviewBubble(account: widget.account, text: cleanText(_markup), linkPreview: preview, mentions: widget.mentions),
+        ),
+      if (_formatting)
+        FormatBar(
+          document: _doc,
+          preview: _previewing,
+          onCommand: _command,
+          onPreview: () => setState(() => _previewing = !_previewing),
+          onClose: () {
+            setState(() => _formatting = false);
+            _doc.focus();
+          },
+        ),
+    ];
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
       decoration: BoxDecoration(color: t.sideBg, boxShadow: t.barShadowUp),
@@ -590,7 +709,29 @@ class ComposerState extends State<Composer> {
           child: CompositedTransformTarget(
             link: _pill,
             child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        square(Ic(AppIcon.attach, size: 20, color: t.text2)),
+        OverlayPortal(
+          controller: _upMenu,
+          overlayChildBuilder: _upMenuOverlay,
+          child: CompositedTransformTarget(
+            link: _plus,
+            child: TapRegion(
+              groupId: _upMenu,
+              child: KeyedSubtree(
+                key: const ValueKey('plus-button'),
+                child: square(
+                  // Пока меню открыто, плюс повёрнут в крестик
+                  AnimatedRotation(
+                    turns: _upMenu.isShowing ? 3 / 8 : 0,
+                    duration: const Duration(milliseconds: 450),
+                    curve: Curves.easeOutBack,
+                    child: Ic(AppIcon.attach, size: 20, color: t.text),
+                  ),
+                  onTap: () => setState(_upMenu.toggle),
+                ),
+              ),
+            ),
+          ),
+        ),
         const SizedBox(width: 8),
         Expanded(
           child: Container(
@@ -610,38 +751,23 @@ class ComposerState extends State<Composer> {
                         ]),
                       ),
               ),
-              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Row(children: [
                 Expanded(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 148),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 14, 0, 14),
-                      child: TextField(
-                        controller: _text,
-                        focusNode: _focus,
-                        minLines: 1,
-                        maxLines: 6,
-                        keyboardType: TextInputType.multiline,
-                        style: style.copyWith(fontFamilyFallback: [...uiFontFallback, ...emojiFamilies]),
-                        strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
-                        cursorColor: t.text,
-                        cursorWidth: 1,
-                        onChanged: _changed,
-                        // Вставка и правка из подсказки проходят через _changed сами
-                        // Нажатие по ленте или меню не должно отбирать фокус у поля
-                        onTapOutside: (_) {},
-                        decoration: InputDecoration.collapsed(hintText: 'Сообщение…', hintStyle: style.copyWith(color: t.muted)),
-                      ),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(20, _multi ? 11 : 14, 4, _multi ? 11 : 14),
+                    child: KeyedSubtree(
+                      key: _field,
+                      child: RichInput(document: _doc, style: style.copyWith(fontFamilyFallback: [...uiFontFallback, ...emojiFamilies]), hint: 'Сообщение…'),
                     ),
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(0, 0, 6, 6),
+                  padding: const EdgeInsets.only(right: 6),
                   child: MouseRegion(
                     key: const ValueKey('smile-button'),
                     onEnter: (_) => _hoverButton(true),
                     onExit: (_) => _hoverButton(false),
-                    child: IconBtn(icon: (color) => Ic(AppIcon.smile, size: 18, color: color), onTap: _clickSmile),
+                    child: IconBtn(quiet: true, icon: (color) => Ic(AppIcon.smile, size: 18, color: color), onTap: _clickSmile),
                   ),
                 ),
               ]),

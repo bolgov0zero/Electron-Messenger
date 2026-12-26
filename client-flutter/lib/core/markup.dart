@@ -1,5 +1,8 @@
 // Разбор разметки сообщения — те же правила, что в client/src/fmt.js: ```блок кода```, `код`, **жирный**,
 // __курсив__, ||секрет||, ссылки.
+import 'rich_text.dart';
+
+export 'rich_text.dart' show trimUrl;
 
 class Run {
   const Run(this.text, {this.bold = false, this.italic = false, this.code = false, this.secret = false, this.link});
@@ -22,13 +25,6 @@ class Block {
   final String? code;
 }
 
-final _fence = RegExp(r'(`{3,})\n?([\s\S]*?)\n?\1(?!`)');
-final _inlineCode = RegExp(r'`([^`\n]+)`');
-final _secret = RegExp(r'\|\|(?! )([^|\n]*[^|\n ])\|\|');
-final _bold = RegExp(r'\*\*([^*\n]+)\*\*');
-final _italic = RegExp(r'(?<![\p{L}\p{N}_])__([^_\n]+)__(?![\p{L}\p{N}_])', unicode: true);
-final _url = RegExp(r'https?://[^\s<>"]+');
-
 // Сообщение из одних невидимых знаков (нулевой пробел, брайлевский пробел, hangul filler) считается пустым
 final _blank = RegExp(r'^[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]*$');
 
@@ -36,26 +32,6 @@ final _blank = RegExp(r'^[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u1
 String cleanText(String text) {
   final t = text.replaceFirst(RegExp(r'^(?:[^\S\n]*\n)+'), '').trimRight();
   return _blank.hasMatch(t) ? '' : t;
-}
-
-/// Конец ссылки: знаки препинания, скобка без пары и маркеры разметки в адрес не входят (splitUrl).
-String trimUrl(String url) {
-  var u = url;
-  while (u.isNotEmpty) {
-    final m = RegExp(r'''(?:_{2,}|[.,;:!?»”'*|])$''').firstMatch(u);
-    if (m != null) {
-      u = u.substring(0, m.start);
-      continue;
-    }
-    final c = u[u.length - 1];
-    final open = c == ')' ? '(' : c == ']' ? '[' : null;
-    if (open != null && c.allMatches(u).length > open.allMatches(u).length) {
-      u = u.substring(0, u.length - 1);
-      continue;
-    }
-    break;
-  }
-  return u;
 }
 
 List<Block> parseMessage(String text) {
@@ -66,7 +42,7 @@ List<Block> parseMessage(String text) {
     out.add(Block.text(_runs(part.replaceAll(RegExp(r'^\n+|\n+$'), ''))));
   }
 
-  for (final m in _fence.allMatches(text)) {
+  for (final m in fencePattern.allMatches(text)) {
     if (m.start > last) addText(text.substring(last, m.start));
     out.add(Block.code(m[2]!));
     last = m.end;
@@ -75,43 +51,20 @@ List<Block> parseMessage(String text) {
   return out;
 }
 
-typedef _Style = ({bool bold, bool italic, bool secret});
-
+// Отрезки с одинаковыми признаками
 List<Run> _runs(String text) {
+  final parsed = parseInline(text);
   final out = <Run>[];
-  var last = 0;
-  // Внутри `кода` разметка не действует
-  for (final m in _inlineCode.allMatches(text)) {
-    _marked(text.substring(last, m.start), (bold: false, italic: false, secret: false), out);
-    out.add(Run(m[1]!, code: true));
-    last = m.end;
+  var from = 0;
+  String? linkAt(int i) => parsed.links.where((l) => i >= l.start && i < l.end).firstOrNull?.url;
+  for (var i = 1; i <= parsed.text.length; i++) {
+    final marks = parsed.marks[from], link = linkAt(from);
+    if (i < parsed.text.length && parsed.marks[i] == marks && linkAt(i) == link) continue;
+    out.add(Run(parsed.text.substring(from, i),
+        bold: marks & Mark.bold != 0, italic: marks & Mark.italic != 0, code: marks & Mark.code != 0, secret: marks & Mark.secret != 0, link: link));
+    from = i;
   }
-  _marked(text.substring(last), (bold: false, italic: false, secret: false), out);
   return out;
-}
-
-void _marked(String text, _Style style, List<Run> out) {
-  if (text.isEmpty) return;
-  for (final (pattern, next) in <(RegExp, _Style Function(_Style))>[
-    (_secret, (s) => (bold: s.bold, italic: s.italic, secret: true)),
-    (_bold, (s) => (bold: true, italic: s.italic, secret: s.secret)),
-    (_italic, (s) => (bold: s.bold, italic: true, secret: s.secret)),
-  ]) {
-    final m = pattern.firstMatch(text);
-    if (m == null) continue;
-    _marked(text.substring(0, m.start), style, out);
-    _marked(m[1]!, next(style), out);
-    _marked(text.substring(m.end), style, out);
-    return;
-  }
-  var last = 0;
-  for (final m in _url.allMatches(text)) {
-    final url = trimUrl(m[0]!);
-    if (m.start > last) out.add(Run(text.substring(last, m.start), bold: style.bold, italic: style.italic, secret: style.secret));
-    out.add(Run(url, bold: style.bold, italic: style.italic, secret: style.secret, link: url));
-    last = m.start + url.length;
-  }
-  if (last < text.length) out.add(Run(text.substring(last), bold: style.bold, italic: style.italic, secret: style.secret));
 }
 
 /// Только эмодзи (до 12 знаков): такое сообщение крупно и без пузыря (isEmojiOnly).
@@ -206,6 +159,6 @@ List<({String text, bool found})> splitTerms(String text, List<String> terms) {
 
 /// Первая ссылка в тексте, кроме тех, что внутри кода (firstUrl в fmt.js).
 String? firstUrl(String text) {
-  final m = _url.firstMatch(text.replaceAll(_fence, ' ').replaceAll(_inlineCode, ' '));
+  final m = urlPattern.firstMatch(text.replaceAll(fencePattern, ' ').replaceAll(inlineCodePattern, ' '));
   return m == null ? null : trimUrl(m[0]!);
 }

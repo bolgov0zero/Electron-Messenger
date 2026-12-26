@@ -37,7 +37,8 @@ void main() {
     await tester.enterText(field, 'первая\nвторая  ');
     await tester.pumpWidget(app(const ValueKey(2)));
     await tester.pump();
-    expect(text(), 'первая\nвторая  ');
+    // Черновик хранится разметкой: пробелы в конце, как и в нынешнем клиенте, в неё не входят
+    expect(text(), 'первая\nвторая');
     // Фокус вернулся без щелчка мышью (после вставки смайла, начала правки): набранное не выделяется,
     // иначе следующая буква стёрла бы его
     TextSelection selection() => tester.widget<TextField>(field).controller!.selection;
