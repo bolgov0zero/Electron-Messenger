@@ -31,6 +31,7 @@ class AccountSession extends ChangeNotifier {
     this.refreshEvery = const Duration(hours: 24),
     this.pingEvery = const Duration(seconds: 20),
     this.retryStep = const Duration(seconds: 1),
+    this.awayDelay = const Duration(seconds: 5),
     this.log,
   }) : api = api ?? ApiClient();
 
@@ -39,6 +40,10 @@ class AccountSession extends ChangeNotifier {
   final SystemInfo system;
   final ApiClient api;
   final Duration refreshEvery, pingEvery, retryStep;
+  /// Через сколько после потери фокуса собеседники увидят «отошёл».
+  final Duration awayDelay;
+  /// Вышли по кнопке (до показа окна входа): при нескольких записях эта убирается.
+  void Function()? onLeft;
   final void Function(String message)? log;
 
   Phase phase = Phase.loading;
@@ -97,7 +102,8 @@ class AccountSession extends ChangeNotifier {
   ChatSocket? _socket;
   Timer? _refresh, _reload, _status;
   Future<bool>? _keyOperation;
-  var _viewing = true;
+  var _viewing = true, _shownAway = false;
+  Timer? _away;
   var _epoch = 0; // растёт при выходе: ответы прежнего входа не применяются
   var _disposed = false;
 
@@ -371,6 +377,22 @@ class AccountSession extends ChangeNotifier {
     _notify();
   }
 
+  /// Название сервера и пространства могли поменять уже после входа.
+  Future<void> loadMe() async {
+    final r = await request('GET', '/auth/me');
+    final s = session;
+    if (!r.ok || s == null || r.map['id'] != s.userId) return;
+    final next = {
+      ...s.user,
+      for (final key in const ['server_name', 'server_id', 'workspaces', 'workspace_id', 'workspace_name'])
+        if (r.map.containsKey(key)) key: r.map[key],
+    };
+    if (jsonEncode(next) == jsonEncode(s.user)) return;
+    session = s.copyWith(user: next);
+    await _saveSession();
+    _notify();
+  }
+
   Future<void> _loadAvatars() async {
     final r = await request('GET', '/users/avatars/index');
     if (!r.ok) return;
@@ -385,6 +407,7 @@ class AccountSession extends ChangeNotifier {
 
   void _onOpen() {
     unawaited(loadChats());
+    unawaited(loadMe());
     unawaited(loadBlocks());
     unawaited(loadPushPrefs());
     unawaited(loadModules());
@@ -411,7 +434,20 @@ class AccountSession extends ChangeNotifier {
     });
   }
 
-  void _sendStatus() => _socket?.send({'type': 'set_status', 'status': _viewing ? 'online' : 'away'});
+  void _sendStatus() {
+    _shownAway = !_viewing;
+    _socket?.send({'type': 'set_status', 'status': _viewing ? 'online' : 'away'});
+    _notify();
+  }
+
+  /// Свой статус, каким его видят другие: online | away | offline.
+  String get ownStatus => link != LinkState.online ? 'offline' : (_shownAway ? 'away' : 'online');
+
+  /// Непрочитанное по всем чатам — счётчик записи.
+  int get unreadTotal => chats.fold(0, (n, c) => n + unreadOf(c).unread);
+
+  /// Меняется вместе с фото: полосе записей нужно перерисовать аватарку.
+  int get avatarVersion => session == null ? 0 : avatars['u$userId'] ?? 0;
 
   /// Человек смотрит в окно или нет.
   bool get viewing => _viewing;
@@ -1081,8 +1117,14 @@ class AccountSession extends ChangeNotifier {
   set viewing(bool value) {
     if (_viewing == value) return;
     _viewing = value;
-    _sendStatus();
-    if (value) _socket?.retryNow();
+    _away?.cancel();
+    // «В сети» сразу, «отошёл» через несколько секунд: переключение между окнами не должно мигать статусом
+    if (value) {
+      _sendStatus();
+      _socket?.retryNow();
+    } else {
+      _away = Timer(awayDelay, _sendStatus);
+    }
   }
 
   bool send(Map<String, dynamic> message) => _socket?.send(message) ?? false;
@@ -1255,6 +1297,7 @@ class AccountSession extends ChangeNotifier {
     await store.delete('device_key');
     await store.delete('session');
     cache.clear();
+    if (intentional) onLeft?.call();
     _show(Phase.signedOut);
     if (intentional && key is String) await api.send(server, 'POST', '/auth/device-logout', body: {'key': key});
   }
@@ -1277,6 +1320,7 @@ class AccountSession extends ChangeNotifier {
     _refresh?.cancel();
     _reload?.cancel();
     _status?.cancel();
+    _away?.cancel();
     _events.close();
     _notices.close();
     cache.flush();

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/account_session.dart';
+import 'core/accounts.dart';
 import 'core/appearance.dart';
 import 'core/chat_cache.dart';
 import 'core/secret_store.dart';
@@ -34,23 +35,21 @@ Future<void> main() async {
   _lock = lock;
   final diag = Diag(dir);
   appearance = Appearance(File('${dir.path}${Platform.pathSeparator}appearance.json'));
-  final account = AccountSession(
-    store: FileSecretStore(
-        dir,
-        smokeEnabled && Platform.environment['CHAT_SMOKE_PLAIN_KEY'] == '1'
-            ? PlainFileVault(File('${dir.path}${Platform.pathSeparator}vault.key'))
-            : platformKeyVault(dir, log: diag.call),
-        log: diag.call),
-    cache: ChatCache(dir),
-    system: SystemInfo.current(),
+  final vault = SharedVault(smokeEnabled && Platform.environment['CHAT_SMOKE_PLAIN_KEY'] == '1'
+      ? PlainFileVault(File('${dir.path}${Platform.pathSeparator}vault.key'))
+      : platformKeyVault(dir, log: diag.call));
+  final system = SystemInfo.current();
+  final accounts = Accounts(
+    dir: dir,
+    create: (folder) => AccountSession(store: FileSecretStore(folder, vault, log: diag.call), cache: ChatCache(folder), system: system, log: diag.call),
     log: diag.call,
   );
   await loadEmoji();
   final shot = GlobalKey();
-  final app = ChatApp(account: account, themeMode: smokeEnabled ? smokeTheme : ThemeMode.system);
+  await accounts.load();
+  final app = ChatApp(accounts: accounts, themeMode: smokeEnabled ? smokeTheme : ThemeMode.system);
   // Пока снимается экран для сверки, мышь не действует: окно проверки появляется поверх работы человека
   final capturing = smokeEnabled && Platform.environment.containsKey('CHAT_SMOKE_SHOT') && !Platform.environment.containsKey('CHAT_SMOKE_MOUSE');
   runApp(RepaintBoundary(key: shot, child: capturing ? AbsorbPointer(child: app) : app));
-  if (smokeEnabled) runSmoke(account, shot);
-  unawaited(account.start());
+  if (smokeEnabled) runSmoke(accounts, shot);
 }

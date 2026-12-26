@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
+import '../core/accounts.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
@@ -37,26 +38,49 @@ String _spaceInitials(String name) {
 }
 
 /// Нужна ли полоса слева: есть папки или включённые пространства.
-bool railShown(AccountSession account) => account.folders.isNotEmpty || account.spacesShown;
+bool railShown(AccountSession account, [Accounts? accounts]) => (accounts?.listed.length ?? 0) > 1 || account.folders.isNotEmpty || account.spacesShown;
 
 /// Полоса слева: папки, пространства и своя аватарка внизу.
 class SideRail extends StatelessWidget {
-  const SideRail({super.key, required this.account, required this.onProfile});
+  const SideRail({super.key, required this.account, required this.onProfile, this.accounts});
 
   final AccountSession account;
+  final Accounts? accounts;
   final VoidCallback onProfile;
 
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     return ListenableBuilder(
-      listenable: account,
+      listenable: Listenable.merge([account, accounts]),
       builder: (context, _) {
         final folder = account.folder, space = account.space;
         final me = account.userId;
         final user = account.session?.user ?? const {};
         final buttons = <Widget>[
+          if (account.spacesShown) ...[
+            _RailButton(
+              tip: 'Общий вид',
+              sub: 'Все пространства',
+              active: space == null,
+              color: t.accent,
+              badge: account.unreadIn((_) => true),
+              onTap: () => account.selectSpace(null),
+              child: Ic(_allSpacesIcon, size: 22, color: t.accent),
+            ),
+            for (final (i, s) in account.spaces.indexed)
+              _RailButton(
+                tip: '${s['name']}',
+                sub: _spaceAbout(s),
+                active: space == (s['id'] as num).toInt(),
+                color: Color(spaceColors[i % spaceColors.length]),
+                badge: account.unreadIn((c) => account.chatInSpace(c, (s['id'] as num).toInt())),
+                onTap: () => account.selectSpace((s['id'] as num).toInt()),
+                child: Text(_spaceInitials('${s['name']}'), style: uiText(14, 700, Color(spaceColors[i % spaceColors.length]), line: 18), textScaler: TextScaler.noScaling),
+              ),
+          ],
           if (account.folders.isNotEmpty) ...[
+            if (account.spacesShown) Container(width: 28, height: 1, color: t.line.withValues(alpha: .1)),
             _RailButton(
               tip: 'Все чаты',
               sub: chatsLabel(account.chats.length),
@@ -78,28 +102,6 @@ class SideRail extends StatelessWidget {
                 child: Ic(folderIcon(f), size: 22, color: Color(folderColor(f))),
               ),
           ],
-          if (account.spacesShown) ...[
-            if (account.folders.isNotEmpty) Container(width: 28, height: 1, color: t.line.withValues(alpha: .1)),
-            _RailButton(
-              tip: 'Общий вид',
-              sub: 'Все пространства',
-              active: space == null,
-              color: t.accent,
-              badge: account.unreadIn((_) => true),
-              onTap: () => account.selectSpace(null),
-              child: Ic(_allSpacesIcon, size: 22, color: t.accent),
-            ),
-            for (final (i, s) in account.spaces.indexed)
-              _RailButton(
-                tip: '${s['name']}',
-                sub: _spaceAbout(s),
-                active: space == (s['id'] as num).toInt(),
-                color: Color(spaceColors[i % spaceColors.length]),
-                badge: account.unreadIn((c) => account.chatInSpace(c, (s['id'] as num).toInt())),
-                onTap: () => account.selectSpace((s['id'] as num).toInt()),
-                child: Text(_spaceInitials('${s['name']}'), style: uiText(14, 700, Color(spaceColors[i % spaceColors.length]), line: 18), textScaler: TextScaler.noScaling),
-              ),
-          ],
         ];
         return Padding(
           padding: const EdgeInsets.only(top: 56, bottom: 14),
@@ -113,6 +115,10 @@ class SideRail extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
+            if ((accounts?.listed.length ?? 0) > 1)
+              for (final (i, e) in accounts!.listed.indexed)
+                Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 10), child: _AccountButton(accounts: accounts!, entry: e, onProfile: onProfile))
+            else
             Hover(
               onTap: onProfile,
               builder: (context, hovered) => SizedBox(
@@ -135,6 +141,85 @@ class SideRail extends StatelessWidget {
           ]),
         );
       },
+    );
+  }
+}
+
+/// Учётная запись внизу полосы: аватарка со своим статусом; открытая показывает профиль, другая переключает.
+class _AccountButton extends StatelessWidget {
+  const _AccountButton({required this.accounts, required this.entry, required this.onProfile});
+
+  final Accounts accounts;
+  final AccountEntry entry;
+  final VoidCallback onProfile;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final meta = entry.meta, s = entry.session;
+    final active = identical(entry, accounts.current);
+    final userId = (meta?['userId'] as num?)?.toInt() ?? 0;
+    final name = '${meta?['name'] ?? 'Вход не выполнен'}', server = '${meta?['server'] ?? ''}', system = '${meta?['serverName'] ?? ''}';
+    final unread = active ? 0 : s.unreadTotal;
+    final status = s.ownStatus;
+    return Tooltip(
+      richMessage: TextSpan(children: [
+        if (system.isNotEmpty) TextSpan(text: '${system.toUpperCase()}\n', style: uiText(10.5, 700, t.accentInk, line: 16, spacing: .5)),
+        TextSpan(text: name, style: uiText(12.5, 600, t.text, line: 17)),
+        if (server.isNotEmpty) TextSpan(text: '\n$server', style: uiText(11.5, 400, t.muted, line: 15)),
+      ]),
+      decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(10), boxShadow: t.popShadow),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      positionDelegate: (c) => Offset(c.target.dx + 38, c.target.dy - c.tooltipSize.height / 2),
+      child: Hover(
+        onTap: () => active ? onProfile() : accounts.select(entry.id),
+        builder: (context, hovered) => SizedBox(
+          width: 46,
+          height: 46,
+          child: Stack(clipBehavior: Clip.none, children: [
+            // Отметка открытой записи у левого края полосы — та же, что у папки
+            if (active)
+              Positioned(left: -12, top: 14, child: Container(width: 2, height: 20, decoration: BoxDecoration(color: t.accent, borderRadius: const BorderRadius.horizontal(right: Radius.circular(2))))),
+            Positioned(
+              left: 5,
+              top: 5,
+              child: AnimatedScale(
+                scale: hovered ? 1.06 : 1,
+                duration: const Duration(milliseconds: 160),
+                child: Avatar(
+                  size: 36,
+                  fontSize: 13,
+                  letters: meta == null ? '?' : initials(name),
+                  color: meta == null ? 'av-default' : avatarColorName(userId, meta['tag'] as String?),
+                  url: s.session == null ? null : s.avatarUrl('users', userId),
+                ),
+              ),
+            ),
+            if (status != 'offline')
+              Positioned(
+                right: 2,
+                bottom: 2,
+                child: Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(color: status == 'away' ? const Color(0xFFFF9F0A) : const Color(0xFF34C759), shape: BoxShape.circle, boxShadow: [BoxShadow(color: t.sideBg, spreadRadius: 2)]),
+                ),
+              ),
+            if (unread > 0)
+              Positioned(
+                top: -2,
+                left: 16,
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 20),
+                  height: 20,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  decoration: BoxDecoration(color: t.accentFill, borderRadius: BorderRadius.circular(10), border: Border.all(color: t.sideBg, width: 2)),
+                  child: Center(widthFactor: 1, child: Text(unread > 99 ? '99+' : '$unread', style: uiText(11, 600, Colors.white, line: 11), textScaler: TextScaler.noScaling)),
+                ),
+              ),
+          ]),
+        ),
+      ),
     );
   }
 }

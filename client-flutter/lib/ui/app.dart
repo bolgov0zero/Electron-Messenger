@@ -2,17 +2,19 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../core/account_session.dart';
+import '../core/accounts.dart';
 import '../core/appearance.dart';
 import 'design/controls.dart';
+import 'design/icons.dart';
 import 'design/tokens.dart';
 import 'home_page.dart';
 import 'login_page.dart';
 import 'password_page.dart';
 
 class ChatApp extends StatefulWidget {
-  const ChatApp({super.key, required this.account, this.themeMode = ThemeMode.system});
+  const ChatApp({super.key, required this.accounts, this.themeMode = ThemeMode.system});
 
-  final AccountSession account;
+  final Accounts accounts;
   final ThemeMode themeMode;
 
   @override
@@ -22,7 +24,7 @@ class ChatApp extends StatefulWidget {
 class _ChatAppState extends State<ChatApp> {
   // Фокус окна: собеседники видят «в сети» или «отошёл»
   late final _lifecycle = AppLifecycleListener(
-    onStateChange: (state) => widget.account.viewing = state == AppLifecycleState.resumed,
+    onStateChange: (state) => widget.accounts.focused = state == AppLifecycleState.resumed,
   );
 
   // macOS: мышь у верхнего края — выезжает полоса шапки со светофором (tb-strip в нынешнем клиенте)
@@ -101,14 +103,61 @@ class _ChatAppState extends State<ChatApp> {
         },
         home: Scaffold(
           body: ListenableBuilder(
-            listenable: widget.account,
-            builder: (context, _) => switch (widget.account.phase) {
-              Phase.loading => const SizedBox.shrink(),
-              Phase.signedOut => LoginPage(account: widget.account),
-              Phase.passwordChange => PasswordPage(account: widget.account),
-              Phase.signedIn => HomePage(account: widget.account),
-            },
+            listenable: widget.accounts,
+            // Все записи остаются собранными: при переключении на месте и открытый чат, и прокрутка, и набранное
+            builder: (context, _) => Stack(children: [
+              for (final e in widget.accounts.entries)
+                Positioned.fill(
+                  key: ValueKey(e.id),
+                  child: Visibility(
+                    visible: identical(e, widget.accounts.current),
+                    maintainState: true,
+                    child: ExcludeFocus(excluding: !identical(e, widget.accounts.current), child: _account(e)),
+                  ),
+                ),
+            ]),
           ),
         ),
       );
+
+  Widget _account(AccountEntry e) => ListenableBuilder(
+        listenable: e.session,
+        builder: (context, _) {
+          final page = switch (e.session.phase) {
+            Phase.loading => const SizedBox.shrink(),
+            Phase.signedOut => LoginPage(account: e.session),
+            Phase.passwordChange => PasswordPage(account: e.session),
+            Phase.signedIn => HomePage(account: e.session, accounts: widget.accounts),
+          };
+          if (!e.pending) return page;
+          return Stack(children: [
+            Positioned.fill(child: page),
+            Positioned(top: 14, right: 14, child: _CloseLogin(onTap: widget.accounts.cancelAdd)),
+          ]);
+        },
+      );
+}
+
+/// Крестик на окне входа новой записи: вернуться к прежней.
+class _CloseLogin extends StatelessWidget {
+  const _CloseLogin({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    return Tooltip(
+      message: 'Закрыть',
+      child: Hover(
+        onTap: onTap,
+        builder: (context, hovered) => Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(color: hovered ? t.sel : t.surf2, borderRadius: BorderRadius.circular(12)),
+          child: Center(child: Ic(AppIcon.close, size: 16, color: hovered ? t.text : t.text2)),
+        ),
+      ),
+    );
+  }
 }

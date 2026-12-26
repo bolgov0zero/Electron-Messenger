@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
+import '../core/accounts.dart';
 import '../core/socket.dart';
 import '../smoke.dart';
 import 'chat_view.dart';
@@ -22,9 +23,11 @@ import 'settings/panes.dart';
 import 'sidebar.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.account});
+  const HomePage({super.key, required this.account, this.accounts});
 
   final AccountSession account;
+  /// Все учётные записи этого компьютера; null — одна (проверки).
+  final Accounts? accounts;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -49,6 +52,8 @@ class _HomePageState extends State<HomePage> {
 
   // Действие, заказанное проверкой без человека (CHAT_SMOKE_DO)
   void _smoke() {
+    // Команда относится к записи на экране
+    if (widget.accounts != null && !identical(widget.accounts!.current.session, account)) return;
     final parts = (smokeCommand.value ?? '').split(':');
     if (parts.first == 'settings') {
       _nav.settings(SettingsSection.values.asNameMap()[parts.last] ?? SettingsSection.profile);
@@ -101,7 +106,7 @@ class _HomePageState extends State<HomePage> {
             child: ListenableBuilder(
               listenable: _nav,
               builder: (context, _) => _nav.tab == SideTab.settings
-                  ? _Panel(child: SettingsPane(account: account, section: _nav.section))
+                  ? _Panel(child: SettingsPane(account: account, section: _nav.section, addAccount: widget.accounts?.add))
                   : _chatWithDrawer(t),
             ),
           ),
@@ -114,17 +119,17 @@ class _HomePageState extends State<HomePage> {
 
   // Список чатов; с папками или пространствами слева встаёт полоса в той же ширине
   Widget _side(Tokens t) => ListenableBuilder(
-        listenable: account,
+        listenable: Listenable.merge([account, widget.accounts]),
         builder: (context, _) {
           final list = ListenableBuilder(listenable: _nav, builder: (context, _) => Sidebar(account: account, nav: _nav));
-          if (!railShown(account)) return _Panel(child: list);
+          if (!railShown(account, widget.accounts)) return _Panel(child: list);
           return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Container(
               width: 73,
               decoration: BoxDecoration(color: t.surf2, borderRadius: const BorderRadius.horizontal(left: Radius.circular(22)), boxShadow: t.panelShadow),
               child: Material(
                 type: MaterialType.transparency,
-                child: SideRail(account: account, onProfile: () => unawaited(profileDialog(context, account, account.userId, _nav))),
+                child: SideRail(account: account, accounts: widget.accounts, onProfile: () => unawaited(profileDialog(context, account, account.userId, _nav))),
               ),
             ),
             Expanded(child: _Panel(squareLeft: true, child: list)),

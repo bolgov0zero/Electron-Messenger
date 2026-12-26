@@ -132,7 +132,14 @@ class _LoginPageState extends State<LoginPage> {
       AuthError(_error),
       const SizedBox(height: 6),
       Text.rich(
-        TextSpan(children: emojiSpans('w/ ❤️ by bolgov0zero · v$clientVersion', copy)),
+        // Отступы вокруг сердца — как у .cp-h в нынешнем клиенте
+        TextSpan(style: copy, children: [
+          const TextSpan(text: 'w/'),
+          const WidgetSpan(child: SizedBox(width: 5)),
+          ...emojiSpans('❤️', copy),
+          const WidgetSpan(child: SizedBox(width: 5)),
+          const TextSpan(text: 'by bolgov0zero · v$clientVersion'),
+        ]),
         textAlign: TextAlign.center,
         textScaler: TextScaler.noScaling,
       ),

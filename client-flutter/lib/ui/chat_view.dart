@@ -154,6 +154,8 @@ class _ChatViewState extends State<ChatView> {
   // Escape разбирает открытое по одному уровню: меню, правка, сам чат
   bool _escape(KeyEvent event) {
     if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape || !(ModalRoute.of(context)?.isCurrent ?? false)) return false;
+    // Переписка другой учётной записи не на экране
+    if (!Visibility.of(context)) return false;
     if (_menu != null) {
       _menuKey.currentState?.close();
     } else if (_composer.currentState?.escape() ?? false) {

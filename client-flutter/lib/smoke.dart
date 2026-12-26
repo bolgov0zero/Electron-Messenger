@@ -10,6 +10,7 @@
 //                |win:окно[:номер] — addcontact, newchat, newperson, newgroup, chatkind, profile, group, foldernew
 //                |ctxfolder:чат|folder:номер — меню «В папку», выбор папки
 //                |popup|banner|headmenu|win:announce|win:anpick|win:anpopupkind — объявления
+//                |acc:add|acc:номер — несколько учётных записей (новая входит по CHAT_SMOKE_ADD_USER/PASSWORD)
 //   CHAT_SMOKE_MOUSE=1 — не отключать мышь (нужно для hover)
 //   CHAT_SMOKE_OPEN=название или номер — открыть этот чат; CHAT_SMOKE_SEND=текст — отправить в него сообщение
 import 'dart:async';
@@ -20,6 +21,7 @@ import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/account_session.dart';
+import 'core/accounts.dart';
 
 const smokeEnabled = bool.fromEnvironment('SMOKE');
 
@@ -32,8 +34,25 @@ ThemeMode get smokeTheme => switch (Platform.environment['CHAT_SMOKE_THEME']) {
       _ => ThemeMode.system,
     };
 
-void runSmoke(AccountSession account, GlobalKey shot) {
+void runSmoke(Accounts accounts, GlobalKey shot) {
   final env = Platform.environment;
+  final account = accounts.current.session;
+  // «acc:add», «acc:номер» — добавить запись, переключиться; в новую входит CHAT_SMOKE_ADD_USER/PASSWORD
+  var added = false;
+  smokeCommand.addListener(() {
+    final parts = (smokeCommand.value ?? '').split(':');
+    if (parts.first != 'acc') return;
+    if (parts.last != 'add') return accounts.select(accounts.entries[int.parse(parts.last)].id);
+    accounts.add();
+    final next = accounts.current.session;
+    next.addListener(() {
+      if (next.phase != Phase.signedOut || added || env['CHAT_SMOKE_ADD_USER'] == null) return;
+      added = true;
+      unawaited(next.login(env['CHAT_SMOKE_SERVER'] ?? '', env['CHAT_SMOKE_ADD_USER']!, env['CHAT_SMOKE_ADD_PASSWORD'] ?? '').then((error) {
+        if (error != null) stdout.writeln('SMOKE ошибка входа второй записи: $error');
+      }));
+    });
+  });
   var last = '';
   var tried = false;
   var opened = false;
