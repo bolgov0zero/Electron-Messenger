@@ -51,7 +51,7 @@ html, body { background: var(--gl-base); }
 .bub.dl { font-style: italic; opacity: .65; }
 .bub .t .fwd { display: inline-flex; align-items: center; gap: 2px; font-weight: 600; margin-right: 2px; cursor: pointer; }
 .bub .t .dv .i { color: currentColor; opacity: .6; }
-.mrow.out .bub .t .dv .i { color: rgba(255, 255, 255, .7); opacity: 1; }
+.mrow.out .bub .t .dv .i { color: rgba(255, 255, 255, .85); opacity: 1; }
 /* Прочитали не все: первая галочка синяя, вторая как у «доставлено» */
 .bub .t .dv.part .i, .mrow.out .bub .t .dv.part .i { opacity: 1; }
 .bub .t .dv.part .i path:first-child { stroke: var(--read); }
@@ -488,7 +488,7 @@ html, body { background: var(--gl-base); }
 .bub > .react button { height: 24px; padding: 0 8px; border-radius: 12px; font-size: 12.5px; font-weight: 700; gap: 3px; border: 0; box-shadow: none;
   background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-ink); }
 .bub > .react button.mine { background: var(--accent-fill); color: #fff; }
-.mrow.out .bub > .react button { background: rgba(255, 255, 255, .2); color: #fff; }
+.mrow.out .bub > .react button { background: rgba(0, 0, 0, .18); color: #fff; }
 .mrow.out .bub > .react button.mine { background: #fff; color: var(--tg-out); }
 .bub > .react .t { float: none; margin: 0 0 0 auto; padding-left: 10px; }
 

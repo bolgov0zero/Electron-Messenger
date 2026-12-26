@@ -11,9 +11,8 @@
     "build:win": "electron-builder --win",
     "build:linux": "electron-builder --linux --x64"
   },
-  "dependencies": {},
   "devDependencies": {
-    "electron": "^29.1.0",
+    "electron": "^45.8.2",
     "electron-builder": "^24.13.3"
   },
   "build": {
@@ -27,6 +26,7 @@
         ]
       }
     ],
+    "afterPack": "build/afterPack.js",
     "files": [
       "main.js",
       "winupdater.js",

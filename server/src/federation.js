@@ -455,7 +455,7 @@ async function onRelay(hopSess, f) {
     if (!(f.ttl > 0) || !(await spacesMod().mayRelay(from, to))) return;
     const hop = await nextHopPeer(to), hs = hop && sessions.get(hop.id);
     if (!hs || hs === hopSess) return;
-    sendFrame(hs, { t: 'rl', to, from, ttl: f.ttl - 1, ...(f.hs ? { hs: f.hs } : { d: f.d }) });
+    sendFrame(hs, { t: 'rl', to, from, ttl: Math.min(f.ttl, RELAY_TTL) - 1, ...(f.hs ? { hs: f.hs } : { d: f.d }) });
     return;
   }
   const peer = await peerByInstance(from);
@@ -517,7 +517,8 @@ async function onFrame(sess, raw, isBinary) {
     case 'ack':
       // Сосед принял номера выше всех, что выдавали мы: после переноса или восстановления базы счётчик очереди у нас
       // сбросился, а наши события он принимал за повторы. Поднимаем счётчик и отправляем очередь под новыми номерами
-      if (Number(f.have) > 0 && Number(f.have) > (await dal.seq('fed_outbox'))) { await rebaseOutbox(sess.peerId, Number(f.have)); return; }
+      // Предел — чтобы сосед не увёл общий счётчик очереди за пределы точных чисел
+      if (Number(f.have) > 0 && Number(f.have) < 1e12 && Number(f.have) > (await dal.seq('fed_outbox'))) { await rebaseOutbox(sess.peerId, Number(f.have)); return; }
       await dal.run('DELETE FROM fed_outbox WHERE peer_id = ? AND id <= ?', sess.peerId, Number(f.seq) || 0);
       return;
     case 'req': { const peer = await activePeer(sess); if (peer) handleReq(peer, sess, f).catch(e => sendFrame(sess, { t: 'res', rid: f.rid, ok: false, err: e.message || 'error' })); return; }
@@ -975,7 +976,8 @@ async function recvMessage(peer, ev) {
   const login = str(ev.from, 64), uid = str(ev.uid, 80);
   const local = await findLocalUser(str(ev.to, 64));
   if (!login || !uid || !local) return await reject(peer, ev, 'no_user');
-  if ((await dal.get('SELECT 1 FROM messages WHERE fed_uid = ?', uid))) return;   // повтор после обрыва
+  if (!uid.startsWith(peer.instance_id + ':')) return;   // чужой номер занял бы место настоящего сообщения
+  if ((await dal.get("SELECT 1 FROM messages m JOIN chats c ON c.id = m.chat_id WHERE m.fed_uid = ? AND c.type = 'direct'", uid))) return;   // повтор после обрыва
   const shadow = await ensureShadow(peer, login, str(ev.name, 80), ev.av === undefined ? undefined : str(ev.av, 40));
   if (!shadow) return await reject(peer, ev, 'no_user');
   if ((await spaces.isBlocked(local.id, shadow.id))) return await reject(peer, ev, 'blocked');
@@ -1214,7 +1216,10 @@ async function recvProfile(peer, ev) {
 async function recvReject(peer, ev) {
   const m = await dal.get('SELECT m.*, u.is_bot AS su FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.fed_uid = ? AND m.deleted = 0', str(ev.uid, 80));
   const mirror = m && (await dal.get('SELECT 1 FROM chats WHERE id = ? AND fed_instance = ?', m.chat_id, peer.instance_id));
-  if (!m || m.su === spaces.FED || !(mirror || (await chatWithPeer(m.chat_id, peer)))) return;
+  // Отклонить может хозяин группы, у которого мы участники, или собеседник в личном чате. Участник нашей группы
+  // этим событием удалил бы у всех любое сообщение
+  const direct = m && (await dal.get("SELECT 1 FROM chats WHERE id = ? AND type = 'direct'", m.chat_id));
+  if (!m || m.su === spaces.FED || !(mirror || (direct && (await chatWithPeer(m.chat_id, peer))))) return;
   await dal.run("UPDATE messages SET deleted = 1, text = '', attachment = NULL WHERE id = ?", m.id);
   const w = wsm();
   await w.broadcast(m.chat_id, { type: 'message_deleted', message_id: m.id, chat_id: m.chat_id });

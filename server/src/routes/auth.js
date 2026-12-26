@@ -12,7 +12,7 @@ const wsInfo = async id => ({
   workspaces: (await dal.all('SELECT w.id, w.name FROM user_workspaces m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.id', id)),
   server_name: (await serverName()), server_id: (await serverId()),
 });
-const { signToken, authMiddleware, signChallengeToken, verifyChallengeToken } = require('../auth');
+const { signToken, authMiddleware, resolveUser, signChallengeToken, verifyChallengeToken } = require('../auth');
 const totp = require('../totp');
 const { logAudit } = require('../audit');
 const devices = require('../devices');
@@ -69,7 +69,9 @@ router.post('/login', async (req, res) => {
   if (!username || !password) return res.status(400).json({ error: 'Missing fields' });
 
   const user = await dal.get('SELECT * FROM users WHERE username = ?', username);
-  if (!user || !bcrypt.compareSync(password, user.password_hash))
+  const DUMMY = '$2a$10$8GTrx7Ijg45GUwk0Lbv7veM.oiMv3W3Mxt8DuTEPxfsu5RCOnj6i.';   // пароль не подойдёт никогда
+  const passOk = bcrypt.compareSync(String(password), user ? user.password_hash : DUMMY);
+  if (!user || !passOk)
     return res.status(401).json({ error: 'Invalid credentials' });
   // Заблокированный отсекается здесь, а не позже: раньше вход «удавался»,
   // а дальше каждый запрос падал с 401 — человек видел сломанное приложение
@@ -101,7 +103,7 @@ router.post('/login', async (req, res) => {
       keys = { device_key: d.key, ...(p ? { profile_key: p.key } : {}), dk: d.id };
     } catch (e) { console.warn('[Ключи устройств] выдача:', e.message); }
   }
-  const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, ...(keys ? { dk: keys.dk } : {}) });
+  const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, pv: user.pw_version || 0, ...(keys ? { dk: keys.dk } : {}) });
   const reply = await sessionReply(user, token);
   if (keys) { reply.device_key = keys.device_key; if (keys.profile_key) reply.profile_key = keys.profile_key; }
   res.json(reply);
@@ -147,7 +149,7 @@ router.post('/device-login', async (req, res) => {
     return res.status(c.status || 401).json({ code: c.code, error: c.error || KEY_TEXT[c.code] || 'Ключ не принят' });
   }
   await dal.run('UPDATE device_keys SET name = ?, os_user = ?, os = COALESCE(NULLIF(?, \'\'), os), last_ip = ? WHERE id = ?', dev.name, dev.os_user, dev.os, devices.cleanIp(req.ip), c.row.id);
-  const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, dk: c.row.id });
+  const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, pv: user.pw_version || 0, dk: c.row.id });
   res.json({ ...(await sessionReply(user, token)), device_key: c.key });
 });
 
@@ -165,7 +167,7 @@ router.post('/device-register', async (req, res) => {
   const d = await devices.issueDevice(user.id, dev, f.row.id, req.ip);
   if (d.created) notify.newDevice(user.id, { id: d.id, name: dev.name }, devices.cleanIp(req.ip)).catch(e => console.warn('[Electron] уведомление:', e.message));
   await devices.touch(f.row.id);
-  const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, dk: d.id });
+  const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, pv: user.pw_version || 0, dk: d.id });
   res.json({ ...(await sessionReply(user, token)), device_key: d.key });
 });
 
@@ -178,7 +180,7 @@ router.post('/device-keys', authMiddleware, async (req, res) => {
   let dk = req.user.dk || null;
   if (req.body.device_key !== false) { const d = await devices.issueDevice(req.user.id, dev, null, req.ip); out.device_key = d.key; dk = d.id; }
   if (req.body.profile && req.body.device.ha) { const p = await devices.issueProfile(req.user.id, dev.os_user); if (p) out.profile_key = p.key; }
-  if (out.device_key) out.token = signToken({ id: req.user.id, username: req.user.username, display_name: req.user.display_name, is_admin: req.user.is_admin, dk });
+  if (out.device_key) out.token = signToken({ id: req.user.id, username: req.user.username, display_name: req.user.display_name, is_admin: req.user.is_admin, pv: req.user.pw_version, dk, ...(req.user.mfa ? { mfa: true } : {}) });
   res.json(out);
 });
 
@@ -220,7 +222,7 @@ router.post('/totp/confirm', async (req, res) => {
     return res.status(401).json({ error: 'Неверный код' });
   await dal.run('UPDATE users SET totp_secret = ?, totp_pending_secret = NULL WHERE id = ?', user.totp_pending_secret, user.id);
   logAudit({ user: { id: user.id }, ip: req.ip }, 'security', 'Настройка 2FA', user.display_name);
-  const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin });
+  const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, pv: user.pw_version || 0, mfa: true });
   res.json({ token, user: { id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, is_manager: !user.is_admin && !!user.is_manager, tag: user.tag || null, must_change_password: !!user.must_change_password, can_announce: !!user.can_announce, can_call_links: !!(user.is_admin || user.can_call_links), ...(await wsInfo(user.id)) } });
 });
 
@@ -234,12 +236,12 @@ router.post('/totp/verify', async (req, res) => {
   if (!user || !user.totp_secret) return res.status(400).json({ error: '2FA не настроена' });
   if (!totp.verifyTotp(user.totp_secret, req.body.code))
     return res.status(401).json({ error: 'Неверный код' });
-  const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin });
+  const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, pv: user.pw_version || 0, mfa: true });
   res.json({ token, user: { id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, is_manager: !user.is_admin && !!user.is_manager, tag: user.tag || null, must_change_password: !!user.must_change_password, can_announce: !!user.can_announce, can_call_links: !!(user.is_admin || user.can_call_links), ...(await wsInfo(user.id)) } });
 });
 
 router.get('/refresh', authMiddleware, (req, res) => {
-  const token = signToken({ id: req.user.id, username: req.user.username, display_name: req.user.display_name, is_admin: req.user.is_admin, ...(req.user.dk ? { dk: req.user.dk } : {}) });
+  const token = signToken({ id: req.user.id, username: req.user.username, display_name: req.user.display_name, is_admin: req.user.is_admin, pv: req.user.pw_version, ...(req.user.dk ? { dk: req.user.dk } : {}), ...(req.user.mfa ? { mfa: true } : {}) });
   res.json({ token, must_change_password: !!req.user.must_change_password });
 });
 
@@ -247,11 +249,10 @@ router.get('/me', async (req, res) => {
   const auth = req.headers.authorization?.split(' ')[1];
   if (!auth) return res.status(401).json({ error: 'No token' });
   try {
-    const { verifyToken } = require('../auth');
-    const payload = verifyToken(auth);
-    const user = await dal.get('SELECT id, username, display_name, is_admin, is_manager, tag, must_change_password, can_announce, can_call_links, is_bot FROM users WHERE id = ?', payload.id);
-    if (!user || user.is_bot === 3) return res.status(401).json({ error: 'User not found' });   // гость входит только через /api/guest
-    res.json({ ...user, is_admin: !!user.is_admin, is_manager: !user.is_admin && !!user.is_manager, must_change_password: !!user.must_change_password, can_announce: !!user.can_announce, can_call_links: !!(user.is_admin || user.can_call_links), can_call_links: !!(user.is_admin || user.can_call_links), ...(await wsInfo(user.id)) });
+    const me = await resolveUser(auth);   // подпись, блокировка, отзыв — как у остальных запросов
+    if (me.is_guest) return res.status(401).json({ error: 'User not found' });   // гость входит только через /api/guest
+    const user = await dal.get('SELECT id, username, display_name, is_admin, is_manager, tag, must_change_password, can_announce, can_call_links FROM users WHERE id = ?', me.id);
+    res.json({ ...user, is_admin: !!user.is_admin, is_manager: !user.is_admin && !!user.is_manager, must_change_password: !!user.must_change_password, can_announce: !!user.can_announce, can_call_links: !!(user.is_admin || user.can_call_links), ...(await wsInfo(user.id)) });
   } catch { res.status(401).json({ error: 'Invalid token' }); }
 });
 

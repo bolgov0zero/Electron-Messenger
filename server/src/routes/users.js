@@ -3,7 +3,7 @@ const bcrypt = require('bcryptjs');
 const path2 = require('path');
 const fs = require('fs');
 const dal = require('../dal');
-const { authMiddleware, staffMiddleware } = require('../auth');
+const { authMiddleware, staffMiddleware, tokenHash } = require('../auth');
 const { getStatus, getMobile, sendTo, broadcastAll } = require('../ws');
 const spaces = require('../spaces');
 const service = require('../service');
@@ -233,8 +233,10 @@ router.patch('/:id/password', authMiddleware, staffMiddleware, async (req, res) 
   if (!password) return res.status(400).json({ error: 'Missing password' });
   if (String(password).length < MIN_PASSWORD_LEN)
     return res.status(400).json({ error: `Пароль должен быть не короче ${MIN_PASSWORD_LEN} символов` });
-  await dal.run('UPDATE users SET password_hash = ? WHERE id = ?', bcrypt.hashSync(password, 10), req.params.id);
+  // Старые токены и открытые соединения закрываются: пароль меняют и тогда, когда его узнал кто-то другой
+  await dal.run('UPDATE users SET password_hash = ?, pw_version = COALESCE(pw_version, 0) + 1, pw_keep = NULL WHERE id = ?', bcrypt.hashSync(password, 10), req.params.id);
   await require('../devices').wipe(Number(req.params.id));   // ключи устройств выданы под старый пароль
+  require('../ws').dropSessions(Number(req.params.id));
   const pu = await dal.get('SELECT display_name, username FROM users WHERE id = ?', req.params.id);
   logAudit(req, 'security', 'Администратор задал новый пароль', pu ? `${pu.display_name} (@${pu.username})` : `id ${req.params.id}`);
   res.json({ ok: true });
@@ -275,8 +277,10 @@ router.post('/me/password', authMiddleware, async (req, res) => {
     return res.status(400).json({ error: 'Текущий пароль неверен' });
   if (bcrypt.compareSync(new_password, row.password_hash))
     return res.status(400).json({ error: 'Новый пароль совпадает со старым' });
-  await dal.run('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?', bcrypt.hashSync(new_password, 10), req.user.id);
+  const token = String(req.headers.authorization || '').replace('Bearer ', '');
+  await dal.run('UPDATE users SET password_hash = ?, must_change_password = 0, pw_version = COALESCE(pw_version, 0) + 1, pw_keep = ? WHERE id = ?', bcrypt.hashSync(new_password, 10), tokenHash(token), req.user.id);
   await require('../devices').wipe(req.user.id, req.user.dk);   // остальные ключи сбрасываются; ключ этого устройства остаётся: его токен продолжает действовать
+  require('../ws').dropSessions(req.user.id, req.user.dk);
   res.json({ ok: true });
 });
 

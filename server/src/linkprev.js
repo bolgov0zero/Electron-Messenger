@@ -16,20 +16,15 @@ fs.mkdirSync(DIR, { recursive: true });
 let sharp = null;
 try { sharp = require('sharp'); } catch {}
 
-// Частные, служебные и локальные адреса
+// Частные, служебные и локальные адреса. BlockList сверяет IPv4-mapped (::ffff:7f00:1) с правилами IPv4 в любой записи
+const PRIVATE = new net.BlockList();
+for (const [a, n] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+  ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]]) PRIVATE.addSubnet(a, n, 'ipv4');
+// Локальные, служебные и «туннельные» диапазоны IPv6: через NAT64, 6to4 и Teredo можно попасть на внутренний IPv4
+for (const [a, n] of [['::', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]]) PRIVATE.addSubnet(a, n, 'ipv6');
 function isPrivateIp(ip) {
-  if (net.isIPv6(ip)) {
-    const v = ip.toLowerCase();
-    if (v === '::1' || v === '::') return true;
-    const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
-    if (m) return isPrivateIp(m[1]);
-    return /^(fc|fd|fe[89ab])/.test(v) || v.startsWith('ff');
-  }
-  const p = ip.split('.').map(Number);
-  if (p.length !== 4 || p.some(n => !(n >= 0 && n <= 255))) return true;
-  const [a, b] = p;
-  return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19));
+  const family = net.isIP(ip);
+  return !family || PRIVATE.check(ip, family === 6 ? 'ipv6' : 'ipv4');
 }
 
 // Проверка адреса в момент соединения: соединяемся только с тем, что проверили
@@ -165,4 +160,4 @@ function sanitize(p) {
   return { url, title, site, image };
 }
 
-module.exports = { fetchPreview, sanitize, DIR, isPrivateIp };
+module.exports = { fetchPreview, sanitize, DIR, isPrivateIp, safeLookup };

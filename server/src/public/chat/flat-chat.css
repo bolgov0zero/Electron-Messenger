@@ -54,8 +54,8 @@
 .msg-bubble > .reactions .reaction-btn { height: 24px; border-radius: 10px; background: color-mix(in srgb, var(--text) 8%, var(--bubble-bg)); color: var(--text); }
 .msg-bubble > .reactions .reaction-btn:hover { background: color-mix(in srgb, var(--text) 14%, var(--bubble-bg)); }
 .msg-bubble > .reactions .reaction-btn.mine { background: var(--accent-fill); color: #fff; }
-.irc-msg[data-mine] .msg-bubble > .reactions .reaction-btn { background: rgba(255, 255, 255, .2); color: #fff; }
-.irc-msg[data-mine] .msg-bubble > .reactions .reaction-btn:hover { background: rgba(255, 255, 255, .3); }
+.irc-msg[data-mine] .msg-bubble > .reactions .reaction-btn { background: rgba(0, 0, 0, .18); color: #fff; }
+.irc-msg[data-mine] .msg-bubble > .reactions .reaction-btn:hover { background: rgba(0, 0, 0, .3); }
 .irc-msg[data-mine] .msg-bubble > .reactions .reaction-btn.mine { background: #fff; color: var(--accent-fill); }
 /* Реакции вне пузыря (смайл без пузыря, под фото): белая карточка с тенью пузыря */
 .irc-content > .reactions .reaction-btn, .irc-content > .bubble-row ~ .reactions .reaction-btn { background: var(--bubble-bg); box-shadow: var(--bub-sh); color: var(--text); }
@@ -215,3 +215,23 @@ body::before { content: none; }
   opacity: var(--chat-pattern-alpha, 0);
 }
 .chat-main:has(> .cs-pane)::before, .chat-main:has(> .empty-state)::before { opacity: 0; }
+
+/* ───── Читаемость (WCAG AA) ─────
+   Акцент как цвет текста на светлом фоне слишком бледный — берём --accent-ink. Упоминания по тегу красятся
+   цветами темы (--tag-N), а не аватарочными (--tag-N-av): те в тёмной теме на пузыре не читаются. */
+.irc-msg:not([data-mine]) .msg-link, .mention { color: var(--accent-ink); }
+.chat-item:has(.unread-badge) .ci-time { color: var(--accent-ink); }
+.mention.mtag-tag-1 { color: rgb(var(--tag-1)); }
+.mention.mtag-tag-2 { color: rgb(var(--tag-2)); }
+.mention.mtag-tag-3 { color: rgb(var(--tag-3)); }
+.mention.mtag-tag-4 { color: rgb(var(--tag-4)); }
+.mention.mtag-tag-5 { color: rgb(var(--tag-5)); }
+.mention.mtag-tag-6 { color: rgb(var(--tag-6)); }
+.mention.mtag-tag-7 { color: rgb(var(--tag-7)); }
+.mention.mtag-tag-8 { color: rgb(var(--tag-8)); }
+.mention.mtag-tag-9 { color: rgb(var(--tag-9)); }
+.mention.mtag-tag-10 { color: rgb(var(--tag-10)); }
+.mention.mtag-tag-11 { color: rgb(var(--tag-11)); }
+.mention.mtag-tag-12 { color: rgb(var(--tag-12)); }
+.mention.mtag-tag-13 { color: rgb(var(--tag-13)); }
+.mention.mtag-tag-14 { color: rgb(var(--tag-14)); }

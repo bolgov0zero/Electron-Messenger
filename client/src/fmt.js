@@ -656,6 +656,49 @@
     if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
   }
 
-  g.Fmt = { spl, esc, parts, hasCode, noCode, plain, firstUrl, codeBlock, copyClick, previewCard, toEditor, serialize, setValue, init, cmd, state, keydown,
+  // Разметка ботовых сообщений — единственное, что вставляется в страницу без экранирования. Пропускаем только
+  // белый список тегов без атрибутов (у ссылки — href http/https): сервер делает то же (server/src/sanitize.js),
+  // но клиент не должен на это полагаться — иначе через data-on-* можно вызвать любую функцию приложения
+  const ENTITIES = { '&amp;': '&', '&quot;': '"', '&#39;': "'", '&lt;': '<', '&gt;': '>' };
+  function botHtml(input) {
+    const kept = [];
+    let links = 0;
+    const hold = s => '\x00' + (kept.push(s) - 1) + '\x00';
+    const out = String(input == null ? '' : input).replace(/\x00/g, '')
+      .replace(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g, (_, slash, tag, attrs) => {
+        const t = tag.toLowerCase();
+        if (t === 'a') {
+          if (slash) { if (!links) return ''; links--; return hold('</a>'); }
+          const m = attrs.match(/\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i);
+          const href = (m ? (m[1] ?? m[2] ?? m[3] ?? '') : '').replace(/&(?:amp|quot|#39|lt|gt);/g, e => ENTITIES[e]).trim();
+          if (links || !/^https?:\/\//i.test(href)) return '';
+          links++;
+          return hold('<a href="' + esc(href).replace(/'/g, '&#39;') + '" target="_blank" rel="noopener noreferrer">');
+        }
+        if (!/^(b|i|u|blockquote|br|code)$/.test(t)) return '';
+        return hold(slash ? '</' + t + '>' : '<' + t + '>');
+      })
+      .replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/\x00(\d+)\x00/g, (_, i) => kept[+i] ?? '');
+    return out + '</a>'.repeat(links);
+  }
+
+  // Поля вложения, которые клиент вставляет в разметку: сервер их проверяет (attach.js), но полагаться только
+  // на него нельзя — по той же причине, что и с разметкой ботов
+  const FILE_URL = /^\/files\/(?!.*\.\.)[^"'<>`\\\s?#\/]+$/;
+  function safeAttachment(att) {
+    if (!att || typeof att !== 'object') return att;
+    const o = { ...att };
+    for (const k of ['url', 'thumb']) if (o[k] != null && !(typeof o[k] === 'string' && FILE_URL.test(o[k]))) delete o[k];
+    for (const k of ['size', 'width', 'height']) if (o[k] != null && !Number.isFinite(o[k])) delete o[k];
+    if (o.more != null) o.more = (Array.isArray(o.more) ? o.more : []).map(safeAttachment).filter(x => x && (x.url || x.expired || x.unavailable));
+    return o;
+  }
+
+  // Тип расшифрованного файла объявляет отправитель. Открытый по blob-адресу документ (HTML, SVG) получил бы доступ
+  // к странице, поэтому остаются только картинки, звук, видео и PDF
+  const safeBlobType = t => (/^(image\/(jpeg|png|gif|webp|avif|bmp|heic)|audio\/[\w.+-]+|video\/[\w.+-]+|application\/pdf)$/i.test(String(t || '')) ? String(t) : 'application/octet-stream');
+
+  g.Fmt = { safeBlobType, safeAttachment, botHtml, spl, esc, parts, hasCode, noCode, plain, firstUrl, codeBlock, copyClick, previewCard, toEditor, serialize, setValue, init, cmd, state, keydown,
     insertText, insertQuiet, backspaceQuiet, textBeforeCaret, replaceBefore, focusEnd, barHtml, linkWatch, inline, rich, isBlank, clean };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -244,6 +244,8 @@ async function recvMsg(peer, ev) {
   const at = await locate(peer, ev), uid = str(ev.uid, 80);
   if (!at || !uid) return;
   const { chat, home } = at;
+  // Участник шлёт хозяину только свои сообщения — и номера только из своего пространства
+  if (home && !uid.startsWith(peer.instance_id + ':')) return;
   const seq = !home && Math.floor(Number(ev.seq)) > 0 ? Math.floor(Number(ev.seq)) : null;
   if ((await dal.get('SELECT 1 FROM messages WHERE fed_uid = ? AND chat_id = ?', uid, chat.id))) {   // повтор после обрыва; номер у хозяина запоминаем
     if (seq) await dal.run('UPDATE messages SET fed_seq = ? WHERE fed_uid = ? AND chat_id = ? AND fed_seq IS NULL', seq, uid, chat.id);

@@ -56,15 +56,15 @@ body.sidebar-hidden .sidebar { left: 12px; top: 12px; bottom: 12px; }
 .irc-msg.emoji-msg .msg-bubble:hover { background: var(--gl-in); border-color: var(--gl-edge); }
 .irc-msg.emoji-msg[data-mine] .msg-bubble:hover { background: var(--accent-fill); border-color: rgba(255,255,255,.22); }
 .msg-bubble.bubble-photo { border: 0; }
-.irc-msg[data-mine] .irc-text, .irc-msg[data-mine] .irc-time, .irc-msg[data-mine] .fwd-mark, .irc-msg[data-mine] .edited-tag { color: rgba(255, 255, 255, .92); }
-.irc-msg[data-mine] .irc-time, .irc-msg[data-mine] .fwd-mark, .irc-msg[data-mine] .edited-tag { color: rgba(255, 255, 255, .8); }
-.irc-msg[data-mine] .irc-meta .status-sent, .irc-msg[data-mine] .irc-meta .status-delivered, .irc-msg[data-mine] .irc-meta .status-part { color: rgba(255, 255, 255, .75); }
+.irc-msg[data-mine] .irc-text, .irc-msg[data-mine] .irc-time, .irc-msg[data-mine] .fwd-mark, .irc-msg[data-mine] .edited-tag { color: #fff; }
+.irc-msg[data-mine] .irc-time, .irc-msg[data-mine] .fwd-mark, .irc-msg[data-mine] .edited-tag { color: rgba(255, 255, 255, .92); }
+.irc-msg[data-mine] .irc-meta .status-sent, .irc-msg[data-mine] .irc-meta .status-delivered, .irc-msg[data-mine] .irc-meta .status-part { color: rgba(255, 255, 255, .85); }
 .irc-msg[data-mine] .irc-meta .status-read, .irc-msg[data-mine] .status-part .tk1 { color: #3ea6ff; stroke: #3ea6ff; }
 .irc-msg[data-mine] .irc-meta .status-read svg, .irc-msg[data-mine] .irc-meta .status-read path { stroke: #3ea6ff; }
 .irc-msg[data-mine] .msg-link, .irc-msg[data-mine] .mention, .irc-msg[data-mine] .mention[class*="mtag-"] { color: #fff; }
 .irc-msg[data-mine] .md-code { background: rgba(255, 255, 255, .2); }
-.irc-msg[data-mine] .irc-text blockquote { background: rgba(255, 255, 255, .16); border-left-color: rgba(255, 255, 255, .85); }
-.irc-msg[data-mine] .irc-reply, .irc-msg[data-mine] .irc-reply[class*="reply-"] { --rc: #fff; background: rgba(255, 255, 255, .16); }
+.irc-msg[data-mine] .irc-text blockquote { background: rgba(0, 0, 0, .18); border-left-color: rgba(255, 255, 255, .85); }
+.irc-msg[data-mine] .irc-reply, .irc-msg[data-mine] .irc-reply[class*="reply-"] { --rc: #fff; background: rgba(0, 0, 0, .18); }
 .irc-msg[data-mine] .irc-reply-text, .irc-msg[data-mine] .irc-reply-name { color: rgba(255, 255, 255, .92); }
 .irc-msg[data-mine] .bubble-file-size, .irc-msg[data-mine] .lc-d { color: rgba(255, 255, 255, .75); }
 .irc-msg[data-mine] .lcard .lc-t, .irc-msg[data-mine] .lcard:hover .lc-t { color: #fff; }
@@ -488,7 +488,7 @@ html.dark { --gl-hov: rgba(255, 255, 255, .08); }
 .cs-sn[aria-current="page"] .cs-sn-ic::before { opacity:1; }
 .cs-sn { transition:background .2s,color .35s var(--gl-ease); }
 .cs-sn-tx b { font-size:13.5px; font-weight:600; }
-.cs-sn-tx small { font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cs-sn-tx small { font-size:11.5px; color:var(--text2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .cs-sn .cs-dot { width:8px; height:8px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
 .cs-copy { margin-top:auto; display:flex; align-items:center; justify-content:center; gap:5px; padding:14px 0 6px; font-size:11.5px; color:var(--muted); }
 .cs-head { padding:16px 8px 10px; }
@@ -714,7 +714,7 @@ html.dark { --gl-hov: rgba(255, 255, 255, .08); }
 .msg-bubble > .reactions .ra-count { font-size: 12.5px; font-weight: 700; }
 .irc-msg[data-mine] .msg-bubble > .reactions .reaction-btn:hover { background: rgba(255, 255, 255, .3); }
 .irc-msg .msg-bubble.bubble-comp.ends-code:has(> .reactions) > .irc-meta .irc-time { color: var(--text2); }
-.irc-msg[data-mine] .msg-bubble.bubble-comp.ends-code:has(> .reactions) > .irc-meta .irc-time { color: rgba(255, 255, 255, .8); }
+.irc-msg[data-mine] .msg-bubble.bubble-comp.ends-code:has(> .reactions) > .irc-meta .irc-time { color: rgba(255, 255, 255, .92); }
 /* Реакции на кадре, ролике и GIF без подписи: плашки слева внизу прямо на картинке, время справа (как у голого кадра).
    Тройной .irc-msg нужен, чтобы перебить общие цвета кнопок реакций (и в копии при подъёме сообщения, где нет #messages) */
 .irc-msg .msg-bubble.bubble-photo > .reactions { position: absolute; left: 8px; bottom: 8px; z-index: 2; margin: 0; padding: 0; gap: 4px; flex-wrap: wrap; align-content: flex-end; max-width: calc(100% - 90px); }

@@ -6,6 +6,15 @@
   var BUBBLE = ['click', 'input', 'change', 'keydown', 'submit', 'mousemove', 'dragstart', 'dragover', 'dragleave', 'drop', 'contextmenu', 'mousedown', 'pointerdown', 'dblclick'];
   var NO_BUBBLE = ['error', 'blur', 'focus', 'scroll', 'mouseenter', 'mouseleave'];
 
+  // Выполняются только обработчики, которые есть в коде приложения, и для того же события (act-allow.js строит
+  // scripts/build-act-allow.js). Разметка, попавшая на страницу извне, не может вызвать произвольную функцию, а без
+  // действия человека (error, focus, scroll…) — только то немногое, что вешает на эти события само приложение
+  var ALLOW = Object.create(null);
+  var listed = window.ACT_ALLOW || {};
+  Object.keys(listed).forEach(function (type) { ALLOW[type] = new Set(listed[type]); });
+  // Вычисляемое имя код регистрирует сам: actName('click', fn). Из разметки эту функцию не вызвать — её нет в списке
+  Object.defineProperty(window, 'actName', { value: function (type, name) { (ALLOW[type] || (ALLOW[type] = new Set())).add(name); return name; } });
+
   function token(t, el, ev) {
     if (t === '__this') return el;
     if (t === '__event') return ev;
@@ -16,6 +25,7 @@
 
   function run(el, type, ev) {
     var name = el.getAttribute('data-on-' + type);
+    if (!ALLOW[type] || !ALLOW[type].has(name)) { console.error('[act] обработчика нет в списке', type, name); return; }
     var raw = el.getAttribute('data-a-' + type) || el.getAttribute('data-a');
     var args = [];
     if (raw) {

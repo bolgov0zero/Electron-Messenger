@@ -61,7 +61,7 @@ async function saveConfig({ enabled, url, key, secret, public: pub, certFp }) {
 function signToken(cfg, { identity, name, room, admin, kill, micOnly, roomAdmin, ttl = TOKEN_TTL }) {
   const video = room
     ? { roomJoin: true, room, canPublish: true, canSubscribe: true, canPublishData: true, ...(micOnly ? { canPublishSources: ['microphone'] } : {}) }
-    : roomAdmin ? { roomAdmin: true, room: roomAdmin } : kill ? { roomCreate: true } : admin ? { roomList: true } : {};
+    : roomAdmin ? { roomAdmin: true, roomList: true, room: roomAdmin } : kill ? { roomCreate: true } : admin ? { roomList: true } : {};
   return jwt.sign({ name, video }, cfg.secret, { algorithm: 'HS256', issuer: cfg.key, subject: identity, expiresIn: ttl });
 }
 
@@ -481,7 +481,7 @@ async function confInvite(cf, from, t, cfg) {
     }
   } else {
     if (!(await spaces().canSee(from.id, t.id)) && !fromShadow) throw new CallError('bad_user', 'Этот человек вам недоступен', 403);
-    if (!fromShadow && (await spaces().isBlocked(t.id, from.id) || await spaces().isBlocked(from.id, t.id))) throw new CallError('blocked', 'Этого человека добавить нельзя', 403);
+    if (await spaces().isBlocked(t.id, from.id) || await spaces().isBlocked(from.id, t.id)) throw new CallError('blocked', 'Этого человека добавить нельзя', 403);
     const pb = prefBlock(await getPrefs(t.id), cf.video);
     if (pb) throw new CallError('prefs_peer', pb === 'all' ? 'Он не принимает звонки' : pb === 'video' ? 'Он не принимает видеозвонки' : 'Он не принимает аудиозвонки', 403);
     if (fromShadow && !(await getPrefs(t.id)).fed) throw new CallError('prefs_fed', FED_ERR.prefs_fed[0], 403);
@@ -607,7 +607,13 @@ async function fedConfInvite(peer, f) {
   if (!X) throw new Error('not_found');
   const fr = f.from || {}, here = !!fr.here;
   let fromId, fromName = String(fr.name || '').slice(0, 80);
-  if (here) { const l = await fedMod().findLocalUser(String(fr.login || '')); if (!l) throw new Error('not_found'); fromId = l.id; fromName = l.display_name; }
+  if (here) {
+    // Сервер-хозяин говорит, что зовёт наш человек: верим, только если он сейчас в этом звонке
+    const l = await fedMod().findLocalUser(String(fr.login || ''));
+    if (!l || !remoteConfs.get(cid)?.locals.has(l.id)) throw new Error('not_found');
+    if (await spaces().isBlocked(X.id, l.id) || await spaces().isBlocked(l.id, X.id)) throw new Error('blocked');
+    fromId = l.id; fromName = l.display_name;
+  }
   else {
     const sh = await fedMod().ensureShadow(peer, String(fr.login || '').slice(0, 64), fromName); if (!sh) throw new Error('not_found');
     if (await spaces().isBlocked(X.id, sh.id) || await spaces().isBlocked(sh.id, X.id)) throw new Error('blocked');
@@ -655,6 +661,16 @@ async function fedConfAdd(peer, f) {
   catch (e) { await confRevert(cf); throw new Error(e instanceof CallError ? ({ prefs_peer: 'prefs', fed_offline: 'offline_link' }[e.code] || e.code) : e.message); }
   return { ok: true };
 }
+const person = p => ({ id: Number(p?.id) || 0, name: String(p?.name || '').slice(0, 80) });
+function confBody(raw) {
+  const b = raw && typeof raw === 'object' ? raw : {};
+  const out = { event: String(b.event || '').slice(0, 20), mix: !!b.mix };
+  if (Array.isArray(b.participants)) out.participants = b.participants.slice(0, 64).map(Number).filter(Number.isFinite);
+  if (Array.isArray(b.pending)) out.pending = b.pending.slice(0, 64).map(person);
+  if (b.user) out.user = person(b.user);
+  if (b.reason) out.reason = String(b.reason).slice(0, 20);
+  return out;
+}
 // События между серверами про общий звонок
 async function recvConfEvent(peer, ev) {
   const e = String(ev.ev), cid = String(ev.cid || '');
@@ -669,7 +685,9 @@ async function recvConfEvent(peer, ev) {
   const rc = remoteConfs.get(cid);
   if (rc && rc.peerId === peer.id) {
     if (e === 'conf_ev') {
-      const body = ev.payload && typeof ev.payload === 'object' ? ev.payload : {};
+      // Событие прислал другой сервер: берём только ожидаемые поля. Целиком оно подменяло бы тип сообщения,
+      // и чужой сервер слал бы нашим людям любые команды (выход, обновление, объявление)
+      const body = confBody(ev.payload);
       for (const u of rc.locals) ws().sendTo(u, { type: 'call_conf', call_id: cid, ...body });
       if (body.event === 'ended') rcFinish(rc, 'ended');
       else if (body.event === 'downgraded' && rc.c0 && !rc.pending.size && remoteConfs.delete(cid)) calls.set(cid, rc.c0);
@@ -829,6 +847,56 @@ async function removeParticipant(room, identity) {
     await lkPost(httpBase(cfg.url) + '/twirp/livekit.RoomService/RemoveParticipant', { 'Content-Type': 'application/json', Authorization: 'Bearer ' + signToken(cfg, { identity: 'server', roomAdmin: room, ttl: 60 }) }, JSON.stringify({ room, identity }), cfg.certFp);
   } catch (e) { console.warn('[Звонки] участник не отключён:', e.message); }
 }
+// ── Кто сейчас в комнатах ──
+// Свой сервер LiveKit не отзывает токен при исключении (это есть только в их облаке): убранный из группы или заблокированный
+// вернулся бы в комнату с прежним. Поэтому пока звонок идёт, раз в несколько секунд сверяем участников комнаты с тем,
+// кому там быть можно, и отключаем остальных. Заодно это срабатывает при любом способе исключения
+const GUARD_MS = Number(process.env.CALL_GUARD_MS) || 5000;
+const inGoodStanding = async id => !!(await dal.get('SELECT 1 AS x FROM users WHERE id = ? AND COALESCE(banned, 0) = 0', id));
+const isChatMember = async (chatId, id) => !!(await dal.get('SELECT 1 AS x FROM chat_members WHERE chat_id = ? AND user_id = ?', chatId, id));
+function guardedRooms() {
+  const rooms = [];
+  // Группа: участник чата, не заблокированный
+  for (const g of groupCalls.values()) rooms.push({ room: g.room, group: g, allow: async (kind, id) => kind === 'u' && (await inGoodStanding(id)) && (await isChatMember(g.chatId, id)) });
+  // Звонок двоих в нашей комнате: только они
+  for (const c of calls.values()) if (!c.fed || c.fed.role === c.fed.host) rooms.push({ room: c.room, allow: async (kind, id) => kind === 'u' && (id === c.callerId || id === c.calleeId) && (await inGoodStanding(id)) });
+  // Общий звонок: принявшие приглашение или ещё звенящие
+  for (const cf of confs.values()) rooms.push({ room: cf.room, allow: async (kind, id) => kind === 'u' && (cf.participants.has(id) || cf.pending.has(id)) && (await inGoodStanding(id)) });
+  return rooms.concat(require('./calllinks').guardedRooms());
+}
+async function roomIdentities(cfg, room) {
+  const r = await lkPost(httpBase(cfg.url) + '/twirp/livekit.RoomService/ListParticipants', { 'Content-Type': 'application/json', Authorization: 'Bearer ' + signToken(cfg, { identity: 'server', roomAdmin: room, ttl: 60 }) }, JSON.stringify({ room }), cfg.certFp);
+  return r.status === 200 && Array.isArray(r.json.participants) ? r.json.participants.map(p => String(p.identity || '')) : [];
+}
+let guarding = false;
+async function guard() {
+  if (guarding) return;   // LiveKit отвечает медленно: не копим обходы
+  guarding = true;
+  try {
+    // Убранный из группы перестаёт числиться в её звонке, даже если не подключён к комнате
+    for (const g of [...groupCalls.values()]) {
+      for (const uid of [...g.participants]) {
+        if ((await inGoodStanding(uid)) && (await isChatMember(g.chatId, uid))) continue;
+        ws().sendTo(uid, { type: 'call_ended', call_id: g.id, chat_id: g.chatId, video: g.video, reason: 'kicked', duration: 0 });
+        await removeParticipant(g.room, 'u' + uid);
+        await groupLeave(uid, g.id);
+      }
+    }
+    const rooms = guardedRooms();
+    if (!rooms.length) return;
+    const cfg = await getConfig();
+    if (!(cfg.url && cfg.key && cfg.secret)) return;
+    for (const r of rooms) {
+      try {
+        for (const identity of await roomIdentities(cfg, r.room)) {
+          const m = /^([ug])(\d+)$/.exec(identity);
+          if (m && !(await r.allow(m[1], Number(m[2])))) await removeParticipant(r.room, identity);
+        }
+      } catch (e) { console.warn('[Звонки] проверка комнаты не удалась:', e.message); }
+    }
+  } finally { guarding = false; }
+}
+
 // Администратор завершает звонок. Участникам приходит причина «admin» (клиенты пишут «Звонок завершён администратором»)
 async function adminEnd(id) {
   const c = calls.get(id);
@@ -1081,7 +1149,10 @@ async function logList({ period, kind, q, limit, offset }) {
 // Сводка в шапке — всегда за сутки; график и список людей — за выбранный период (сутки, неделя, месяц)
 const LOG_KEEP_DAYS = 365;
 const cleanup = () => dal.run('DELETE FROM call_log WHERE started_at < unixepoch() - ?', LOG_KEEP_DAYS * 86400).catch(e => console.warn('[Звонки] очистка журнала:', e.message));
-function init() { cleanup(); setInterval(cleanup, 24 * 3600 * 1000).unref(); }
+function init() {
+  cleanup(); setInterval(cleanup, 24 * 3600 * 1000).unref();
+  setInterval(() => guard().catch(e => console.warn('[Звонки] проверка комнат:', e.message)), GUARD_MS).unref();
+}
 
 const memo = new Map();
 async function stats(period) {

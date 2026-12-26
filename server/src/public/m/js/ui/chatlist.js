@@ -5,10 +5,9 @@ B.ui.chatlist = (function () {
   var v, scroller, dyn, bar, input;
   var q = '', results = null, searchT = 0, renderT = 0;
 
-  function tagInk(t) {   // цвет тега человека: тот же хэш, что в веб клиенте, пять оттенков из токенов
-    t = (t || '').trim().toLowerCase(); if (!t) return '';
-    var h = 2166136261; for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
-    return 'color:rgb(var(--tag-' + (h % 5 + 1) + '))';
+  function tagInk(t) {   // цвет тега человека: те же оттенки, что в веб клиенте
+    var n = AvColor.tagIndex(t);
+    return n ? 'color:rgb(var(--tag-' + n + '))' : '';
   }
   B.tagInk = tagInk;
 

@@ -2,13 +2,28 @@
 // Значки: точка «в сети» (.dot), группа (.type), другой сервер (глобус). Инициалы лежат в <b class="ini">, чтобы фото их заменяло, а значки оставались.
 B.avatar = {
   _cache: new Map(),
+  // Тег человека для цвета: свой из профиля, у остальных — из списка людей или участников чатов
+  tagOf: function (id) {
+    if (B.S.user && id === B.S.user.id) return B.S.user.tag || '';
+    var u = (B.S.users || []).find(function (x) { return x.id === id; });
+    for (var i = 0; !u && i < B.S.chats.length; i++) u = (B.S.chats[i].members || []).find(function (x) { return x.id === id; });
+    return (u && u.tag) || '';
+  },
+  // Цвет как в десктопе и веб клиенте: личный чат — по собеседнику, комната и тема — оранжевый, группа — зелёный
+  color: function (o) {
+    var c = o.chat ? B.find(o.chat) : null;
+    if (c && c.type !== 'direct') return c.type === 'room' || c.parent_id ? AvColor.room : AvColor.group;
+    if (!c && o.sq) return AvColor.room;
+    var id = (c && B.peerId(c)) || o.id || 0;
+    return AvColor.person(id, B.avatar.tagOf(id));
+  },
   // o = { id (для цвета), chat | user (что подгружать), text (инициалы), dot (id для точки «в сети»), type, sq, fed }
   html: function (o, size) {
-    var c = AVC[(o.id || 0) % AVC.length], attr = '';
+    var bg = B.avatar.color(o), attr = '';
     if (o.chat) attr = ' data-av-chat="' + o.chat + '"'; else if (o.user) attr = ' data-av-user="' + o.user + '"';
     var st = o.dot ? (B.S.presence[o.dot] || 'offline') : 'offline';
     var sz = size ? ';width:' + size + 'px;height:' + size + 'px;font-size:' + Math.round(size * 0.34) + 'px' : '';
-    return '<span class="av' + (o.sq ? ' sq' : '') + (o.cls ? ' ' + o.cls : '') + '"' + attr + ' style="background:linear-gradient(135deg,' + c[0] + ',' + c[1] + ')' + sz + '"><span class="ini">' + B.esc(o.text || '') + '</span>' +
+    return '<span class="av' + (o.sq ? ' sq' : '') + (o.cls ? ' ' + o.cls : '') + '"' + attr + ' style="background:' + bg + sz + '"><span class="ini">' + B.esc(o.text || '') + '</span>' +
       (o.dot && st !== 'offline' ? '<i class="dot' + (st === 'away' ? ' away' : '') + (st === 'online' && B.S.presenceMobile && B.S.presenceMobile[o.dot] ? ' mob' : '') + '"></i>' : '') +
       (o.folder ? '<i class="type fb" style="--fc:' + B.esc(o.folder.color) + '">' + I(o.folder.icon || 'folder') + '</i>' : o.type ? '<i class="type">' + I('users') + '</i>' : '') + (o.fed ? '<i class="type">' + I('globe') + '</i>' : '') + '</span>';
   },

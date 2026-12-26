@@ -341,7 +341,7 @@ html:not(.dark) .edge.t{--ea:.46}
 /* Галочки «прочитано» всегда синие: не зависят ни от темы, ни от цвета акцента */
 :root{--read:#3ea6ff}
 .st.rd,.st.rd .i,.mrow .bub .t .i{color:var(--read)}
-.mrow.out .bub .t{opacity:1;color:rgba(255,255,255,.78)}
+.mrow.out .bub .t{opacity:1;color:rgba(255,255,255,.92)}
 
 /* Панель смайлов и GIF (как в /m): поиск, вкладки групп, сетка, переключатель «Смайлы / GIF», удаление символа */
 .epanel{position:absolute;left:0;right:0;bottom:0;height:0;z-index:30;overflow:hidden;display:flex;flex-direction:column;transition:height .35s var(--gl-ease);background:color-mix(in srgb,var(--side-bg) 78%,transparent);border-top:1px solid var(--gl-edge)}

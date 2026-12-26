@@ -1,12 +1,14 @@
 const { WebSocketServer } = require('ws');
 const { filterAsync } = require('./aiter.js');
 const dal = require('./dal');
+const netutil = require('./netutil');
 const maintenance = require('./maintenance');
 const spaces = require('./spaces');
 const unreadCounts = require('./unread');
 const statusMarks = require('./statusmarks');
 const gifLib = require('./gif');
 const linkPrev = require('./linkprev');
+const { sanitizeHtml, safeMessage } = require('./sanitize');
 const attach = require('./attach');
 const guestLib = require('./guest');
 // Требуем лениво, как и sendPushToUser ниже: push.js при загрузке генерирует
@@ -66,6 +68,8 @@ function deleteAttachmentFile(attachment) {
 
 // «пользователь:client_id» -> { id сообщения, время }: защита от дублей при повторной отправке (15 минут)
 const recentSends = new Map();
+const sending = new Set();          // отправки, которые выполняются прямо сейчас (user:client_id)
+const reactionNoted = new Map();    // когда автору уже сообщали о реакции этого человека на это сообщение
 
 // userId -> Set<ws>
 const clients = new Map();
@@ -253,6 +257,8 @@ async function getMessageWithStatus(msgId, viewerId) {
   if (msg.link_preview) try { msg.link_preview = JSON.parse(msg.link_preview); } catch { msg.link_preview = null; }
   if (msg.actions) try { msg.actions = JSON.parse(msg.actions); } catch { msg.actions = null; }   // кнопки сообщения (notify.js)
 
+  safeMessage(msg);   // разметка из бот-сообщений и пересылок — только по белому списку (sanitize.js)
+
   // Статус по отметкам участников: прочитал позднее — прочитал и раннее (msgstatus.js)
   const status = await require('./msgstatus').statusOf(msg.chat_id, { id: msg.id, sender_id: msg.sender_id });
   // Реакции — чтобы WS-payload совпадал по форме с REST /api/messages
@@ -367,13 +373,32 @@ function setup(server) {
     }
 
     const connId = ++connCounter;
-    const clientIp = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress || '—';
+    const clientIp = netutil.clientIp(req) || '—';
     connMeta.set(connId, { ws, userId: user.id, username: user.username, displayName: user.display_name, hostname: '—', clientVersion: '—', osPlatform: '—', osRelease: '—', installScope: null, connectedAt: Date.now(), clientIp });
     ws._connId = connId;
 
+    // Изменения переписки от одного соединения выполняются по очереди: иначе на PostgreSQL второе сообщение могло
+    // записаться раньше первого, а пачка одинаковых — пройти проверки одновременно
+    let order = Promise.resolve();
+    const ORDERED = new Set(['message', 'edit_message', 'delete_message', 'react', 'pin_message', 'unpin_message']);
     setHandler(async raw => {
       let data; try { data = JSON.parse(raw); } catch { return; }
       if (!data || typeof data !== 'object') return;
+      if (!ORDERED.has(data.type)) return await handle(data);
+      const done = order.then(() => handle(data));
+      order = done.then(() => {}, () => {});
+      return await done;
+    });
+
+    async function handle(data) {
+
+      // Реакции и закрепы расходятся всему чату, а реакция ещё и шлёт уведомление: потоку есть предел
+      if (data.type === 'react' || data.type === 'pin_message' || data.type === 'unpin_message') {
+        const t = Date.now();
+        ws._actTimes = (ws._actTimes || []).filter(x => t - x < 10_000);
+        if (ws._actTimes.length >= 40) return;
+        ws._actTimes.push(t);
+      }
 
       // Гость: короткий список событий (запрет по умолчанию); порог истории применяется ниже, где читаются сообщения
       if (user.is_guest && !guestLib.WS_ALLOW.has(data.type)) return;
@@ -396,11 +421,14 @@ function setup(server) {
         // Повторная отправка после обрыва связи: сообщение с тем же client_id второй раз не создаём, отдаём уже созданное
         const clientId = typeof data.client_id === 'string' && /^[\w.\-]{1,40}$/.test(data.client_id) ? data.client_id : null;
         const sendKey = clientId ? user.id + ':' + clientId : null;
+        if (sendKey && sending.has(sendKey)) return;   // эхо получат все соединения человека, когда первая закончится
         if (sendKey && recentSends.has(sendKey)) {
           const prev = await getMessageWithStatus(recentSends.get(sendKey).id, user.id);
           if (prev && !prev.deleted) { prev.client_id = clientId; ws.send(JSON.stringify({ type: 'message', message: prev })); }
           return;
         }
+        if (sendKey) sending.add(sendKey);
+        try {
         const chatRow = await dal.get('SELECT c.is_secret, c.read_only, (SELECT p.read_only FROM chats p WHERE p.id = c.parent_id) AS parent_read_only FROM chats c WHERE c.id = ?', chat_id);
         // Комната «только для чтения» (и её темы) — писать может только вебхук; реакции остаются
         if (chatRow?.read_only || chatRow?.parent_read_only) {
@@ -462,19 +490,27 @@ function setup(server) {
         }
 
         const attJson = attachment ? JSON.stringify(attachment) : null;
-        const fdJson = (forward_data && typeof forward_data === 'object' && forward_data.user_id)
-          ? JSON.stringify({ user_id: forward_data.user_id, name: forward_data.name || '',
-              text: (forward_data.text || '').slice(0, 4096),
+        const fd = (forward_data && typeof forward_data === 'object' && forward_data.user_id)
+          ? { user_id: forward_data.user_id, name: forward_data.name || '',
+              text: String(forward_data.text || '').slice(0, 4096),
               attachment: (forward_data.attachment && forward_data.attachment.gif !== undefined) ? gifLib.sanitize(forward_data.attachment) : attach.sanitize(forward_data.attachment || null),
-              is_bot: !!forward_data.is_bot })
+              is_bot: false }   // «ботовая» разметка — только если это подтверждает исходное сообщение (ниже)
           : null;
 
         // Пересылка: запоминаем исходное сообщение (при пересылке пересланного — самое первое), если отправитель его видит
         let fwdSrc = null;
-        if (fdJson && !isSecret && !user.is_guest && Number(forward_data.src) > 0) {
-          const sr = await dal.get('SELECT m.id, m.fwd_src FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ? JOIN chats c ON c.id = m.chat_id AND c.is_secret = 0 WHERE m.id = ? AND m.deleted = 0', user.id, Number(forward_data.src));
-          if (sr) fwdSrc = sr.fwd_src || sr.id;
+        if (fd && !isSecret && !user.is_guest && Number(forward_data.src) > 0) {
+          const sr = await dal.get('SELECT m.id, m.fwd_src, m.forward_data, u.is_bot, u.username FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ? JOIN chats c ON c.id = m.chat_id AND c.is_secret = 0 LEFT JOIN users u ON u.id = m.sender_id WHERE m.id = ? AND m.deleted = 0', user.id, Number(forward_data.src));
+          if (sr) {
+            fwdSrc = sr.fwd_src || sr.id;
+            // Ботовое исходное сообщение (или пересылка ботового): текст берём из базы, а не из запроса
+            let prev = null; try { prev = sr.forward_data ? JSON.parse(sr.forward_data) : null; } catch {}
+            const botText = prev ? (prev.is_bot ? prev.text : null)
+              : (sr.is_bot === 1 && sr.username !== '__system__') ? (await dal.get('SELECT text FROM messages WHERE id = ?', sr.id)).text : null;
+            if (botText != null) { fd.is_bot = true; fd.text = sanitizeHtml(botText); }
+          }
         }
+        const fdJson = fd ? JSON.stringify(fd) : null;
 
         // Превью ссылки: только проверенное (картинка — наша), в секретных чатах не бывает
         const lpObj = isSecret ? null : linkPrev.sanitize(data.link_preview);
@@ -525,6 +561,7 @@ function setup(server) {
         if (dm && (await spaces.isFed(dm.user_id))) await fed().onLocalMessage(msgId);
         // Группа с участниками или хозяином на другом сервере
         if (!dm && !isSecret) await fed().onGroupMessage(msgId);
+        } finally { if (sendKey) sending.delete(sendKey); }
       }
 
       if (data.type === 'delivered') {
@@ -596,6 +633,7 @@ function setup(server) {
         if (!text) return;
         const msg = await dal.get('SELECT * FROM messages WHERE id = ? AND deleted = 0', message_id);
         if (!msg || msg.sender_id !== user.id) return;
+        if (!(await dal.get('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?', msg.chat_id, user.id))) return;   // вышел или исключён
         // Редактирование в секретных чатах не поддерживается (не шифруется)
         if ((await dal.get('SELECT is_secret FROM chats WHERE id = ?', msg.chat_id))?.is_secret) return;
         if (Date.now() / 1000 - msg.sent_at > (await getEditTimeLimit())) {
@@ -620,6 +658,7 @@ function setup(server) {
         const { message_id } = data;
         const msg = await dal.get('SELECT * FROM messages WHERE id = ? AND deleted = 0', message_id);
         if (!msg || msg.sender_id !== user.id) return;
+        if (!(await dal.get('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?', msg.chat_id, user.id))) return;
         // Удаляем файл только если на него нет ссылок из других сообщений (в т.ч. пересланных)
         const attObj = msg.attachment ? (() => { try { return JSON.parse(msg.attachment); } catch { return null; } })() : null;
         if (attObj?.url) {
@@ -671,7 +710,10 @@ function setup(server) {
         // Уведомление автору сообщения о новой реакции — только при добавлении
         // (не при снятии) и не самому себе. Только пуш/нативное уведомление,
         // счётчики непрочитанного не трогаем.
-        if (isAdd && msg.sender_id !== user.id) {
+        const noteKey = `${user.id}:${message_id}`;
+        if (isAdd && msg.sender_id !== user.id && Date.now() - (reactionNoted.get(noteKey) || 0) > 60_000) {
+          reactionNoted.set(noteKey, Date.now());
+          if (reactionNoted.size > 2000) { const old = Date.now() - 60_000; for (const [k, t] of reactionNoted) if (t < old) reactionNoted.delete(k); }
           const chatMeta = await dal.get('SELECT parent_id FROM chats WHERE id = ?', msg.chat_id);
           const parentId = chatMeta?.parent_id || msg.chat_id;
           const muted = await dal.get('SELECT 1 FROM muted_chats WHERE user_id = ? AND (chat_id = ? OR chat_id = ?) AND (until IS NULL OR until > unixepoch())', msg.sender_id, msg.chat_id, parentId);
@@ -713,7 +755,7 @@ function setup(server) {
         const { chat_id } = data;
         // Троттлинг: не чаще раза в 2 сек на чат, иначе каждый keystroke уходит всем участникам
         const now = Date.now();
-        if (!ws._typingAt) ws._typingAt = new Map();
+        if (!ws._typingAt || ws._typingAt.size > 500) ws._typingAt = new Map();   // номера чатов присылает клиент
         if (now - (ws._typingAt.get(chat_id) || 0) < 2000) return;
         ws._typingAt.set(chat_id, now);
         if (!(await dal.get('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?', chat_id, user.id))) return;
@@ -746,7 +788,8 @@ function setup(server) {
       }
 
       if (data.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
-    });
+
+    }
 
     ws.on('close', async () => {
       try { groups().unwatch(ws); } catch {}
@@ -835,8 +878,14 @@ function kickDevice(userId, dk) {
   getConn(userId).forEach(ws => { if (ws._dk === dk) { try { ws.send(JSON.stringify({ type: 'force_logout' })); ws.close(4001, 'device_revoked'); } catch {} } });
 }
 
+// Пароль сменили: соединения закрываются, кроме этого устройства. Клиент подключается заново, и сервер пускает только тех,
+// чья сессия ещё действует
+function dropSessions(userId, keepDk) {
+  getConn(userId).forEach(ws => { if (!keepDk || ws._dk !== keepDk) { try { ws.close(4001, 'password_changed'); } catch {} } });
+}
+
 function kick(userId) {
   getConn(userId).forEach(ws => { try { ws.close(4001, 'guest_ended'); } catch {} });
 }
 
-module.exports = { hasFocusedMobile, setup, kick, kickDevice, finishMessage, getMessageWithStatus, setRemoteStatus, hasOpenConnection, onlineUserCount, getPins, broadcast, broadcastAll, sendTo, getStatus, getMobile, isConnected, getClients, sendToConn, getConnCount, getConnMeta, initUpdateProgress, getUpdateProgress, clearUpdateProgress, getMessageWithStatus };
+module.exports = { hasFocusedMobile, setup, kick, dropSessions, kickDevice, finishMessage, getMessageWithStatus, setRemoteStatus, hasOpenConnection, onlineUserCount, getPins, broadcast, broadcastAll, sendTo, getStatus, getMobile, isConnected, getClients, sendToConn, getConnCount, getConnMeta, initUpdateProgress, getUpdateProgress, clearUpdateProgress, getMessageWithStatus };

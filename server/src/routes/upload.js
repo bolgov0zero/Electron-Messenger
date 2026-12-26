@@ -207,7 +207,8 @@ router.delete('/', authMiddleware, async (req, res) => {
   // любой авторизованный пользователь мог бы стереть чужое вложение, просто
   // угадав его URL
   for (const t of targets) {
-    const used = await dal.get("SELECT 1 FROM messages WHERE attachment LIKE '%' || ? || '%' LIMIT 1", t.name);
+    // Пересланное вложение живёт только в forward_data: его тоже нельзя стирать
+    const used = await dal.get("SELECT 1 FROM messages WHERE attachment LIKE '%' || ? || '%' OR forward_data LIKE '%' || ? || '%' LIMIT 1", t.name, t.name);
     if (used) return res.status(409).json({ error: 'Файл уже используется в сообщении' });
   }
   for (const t of targets) fs.unlink(t.filePath, () => {});
@@ -255,7 +256,14 @@ router.post('/',
     // поэтому ни расширение, ни миниатюры не проверяем. Имя с префиксом enc_ —
     // такие файлы отдаются только участникам чата (см. index.js)
     if (req.query.enc === '1') {
-      const encName = 'enc_' + req.file.filename;
+      const refuse = (code, msg) => { fs.unlink(req.file.path, () => {}); return res.status(code).json({ error: msg }); };
+      if (req.user.is_guest) return refuse(403, 'Недоступно гостю');   // секретных чатов у гостя нет
+      // Тип зашифрованного файла не проверить, но размер — можно: наибольший из разрешённых плюс метка шифра
+      const limits = await getUploadSettings();
+      const maxMb = Math.max(limits.image.maxSizeMb, limits.video.maxSizeMb, limits.file.maxSizeMb);
+      if (req.file.size > maxMb * 1024 * 1024 + 1024) return refuse(400, `Файл превышает лимит ${maxMb} МБ`);
+      // Расширение не сохраняем: содержимое зашифровано, тип браузеру знать незачем
+      const encName = 'enc_' + req.file.filename.replace(/\.[^.]*$/, '');
       try {
         fs.renameSync(req.file.path, path.join(FILES_DIR, encName));
       } catch { return res.status(500).json({ error: 'Не удалось сохранить файл' }); }

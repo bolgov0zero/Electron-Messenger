@@ -3,7 +3,20 @@
 const router = require('express').Router();
 const webpush = require('web-push');
 const dal = require('../dal');
-const { authMiddleware } = require('../auth');
+const { authMiddleware, mfaMissing } = require('../auth');
+
+// Адрес подписки присылает клиент, а запрос по нему шлёт сервер: только https и только наружу
+const https = require('https');
+const net = require('net');
+const { isPrivateIp, safeLookup } = require('../linkprev');
+const pushAgent = new https.Agent({ lookup: safeLookup });   // имя проверяется при каждом соединении
+function outsideEndpoint(endpoint) {
+  try {
+    const u = new URL(endpoint), host = u.hostname.replace(/^\[|\]$/g, '');
+    return u.protocol === 'https:' && !u.username && !u.password && host !== 'localhost' && !(net.isIP(host) && isPrivateIp(host));
+  } catch { return false; }
+}
+const push = (sub, payload) => (outsideEndpoint(sub.endpoint) ? webpush.sendNotification(sub, payload, { agent: pushAgent }) : Promise.reject(new Error('адрес подписки не подходит')));
 
 // ── VAPID ключи: генерируем один раз, храним в settings ──
 async function getOrCreateVapidKeys() {
@@ -83,7 +96,7 @@ async function sendPushToUser(userId, payload) {
   const subs = await dal.all('SELECT endpoint, keys, app_url FROM push_subscriptions WHERE user_id = ?', userId);
   subs.forEach(row => {
     const sub = { endpoint: row.endpoint, keys: JSON.parse(row.keys) };
-    webpush.sendNotification(sub, JSON.stringify(buildPayload(row.app_url, payload))).catch(async err => {
+    push(sub, JSON.stringify(buildPayload(row.app_url, payload))).catch(async err => {
       if (err.statusCode === 410 || err.statusCode === 404) {
         // Подписка истекла на стороне браузера — удаляем
         await dal.run('DELETE FROM push_subscriptions WHERE endpoint = ?', row.endpoint);
@@ -107,7 +120,7 @@ router.use(authMiddleware);
 // Сохранить подписку
 router.post('/subscribe', async (req, res) => {
   const { endpoint, keys } = req.body;
-  if (!endpoint || !keys?.p256dh || !keys?.auth) {
+  if (!endpoint || !keys?.p256dh || !keys?.auth || !outsideEndpoint(String(endpoint))) {
     return res.status(400).json({ error: 'Invalid subscription' });
   }
   // Адрес приложения (мобильная версия /m/): по нему строится адрес для открытия чата в декларативном пуше
@@ -152,6 +165,7 @@ router.delete('/subscribe', async (req, res) => {
 // Список всех подписок (только для администраторов)
 router.get('/subscriptions', async (req, res) => {
   if (!req.user.is_admin) return res.status(403).json({ error: 'Forbidden' });
+  if (mfaMissing(req, res)) return;
   const rows = await dal.all(`
     SELECT ps.id, ps.user_id, ps.endpoint, ps.created_at,
       u.username, u.display_name
@@ -165,6 +179,7 @@ router.get('/subscriptions', async (req, res) => {
 // Удаление подписки администратором по id
 router.delete('/subscriptions/:id', async (req, res) => {
   if (!req.user.is_admin) return res.status(403).json({ error: 'Forbidden' });
+  if (mfaMissing(req, res)) return;
   await dal.run('DELETE FROM push_subscriptions WHERE id = ?', req.params.id);
   res.json({ ok: true });
 });
@@ -172,6 +187,7 @@ router.delete('/subscriptions/:id', async (req, res) => {
 // Диагностика: тестовый push конкретному пользователю (только для администраторов)
 router.post('/test/:userId', async (req, res) => {
   if (!req.user.is_admin) return res.status(403).json({ error: 'Forbidden' });
+  if (mfaMissing(req, res)) return;
   const targetId = Number(req.params.userId);
   const subs = await dal.all('SELECT endpoint, keys, app_url FROM push_subscriptions WHERE user_id = ?', targetId);
   if (!subs.length) return res.status(404).json({ error: 'Нет подписок для этого пользователя' });
@@ -180,7 +196,7 @@ router.post('/test/:userId', async (req, res) => {
     const sub = { endpoint: row.endpoint, keys: JSON.parse(row.keys) };
     const service = (() => { try { return new URL(row.endpoint).hostname; } catch { return row.endpoint.slice(0,40); } })();
     try {
-      await webpush.sendNotification(sub, JSON.stringify(buildPayload(row.app_url, {
+      await push(sub, JSON.stringify(buildPayload(row.app_url, {
         title: 'Тест уведомлений',
         body: 'Push-уведомления работают корректно.',
         chatId: null,

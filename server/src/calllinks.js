@@ -182,6 +182,19 @@ function activeRows() {
   return [...live.values()].map(c => ({ id: c.id, kind: 'conf', state: 'active', video: true, since: c.startedAt, link: true, title: c.title || '', people: people(c).map(p => p.name + (p.guest ? ' (гость)' : '')) }));
 }
 
+// Комнаты идущих звонков по ссылке для проверки участников (calls.js): исключённый и отклонённый не возвращаются
+// с прежним токеном. Комната у ссылки постоянная, поэтому статус гостя смотрим в базе
+function guardedRooms() {
+  return [...live.values()].map(c => ({
+    room: c.room,
+    allow: async (kind, id) => {
+      if (kind === 'u') return !c.banned.has(id) && !!(await dal.get('SELECT 1 AS x FROM users WHERE id = ? AND COALESCE(banned, 0) = 0', id));
+      const g = await dal.get('SELECT status FROM call_link_guests WHERE id = ? AND link_id = ?', id, c.linkId);
+      return !!g && g.status !== 'kicked' && g.status !== 'rejected';
+    },
+  }));
+}
+
 function beat(userId) { const c = byUser(userId); if (c && c.page.has(userId)) c.page.set(userId, Date.now()); }
 
 // Состояние для администратора: кто ждёт и кто в звонке (страница звонка опрашивает его)
@@ -342,4 +355,4 @@ function startScheduler() {
   timer.unref();
 }
 
-module.exports = { beat, ownerState, canCreate, create, list, remove, endByOwner, joinEmployee, leave, has, admit, reject, kick, peek, guestJoin, guestStatus, guestEnter, guestLeave, activeRows, adminEnd, endAll, startScheduler, waitingOf, ownedLink, MAX_TTL, DEF_TTL };
+module.exports = { guardedRooms, beat, ownerState, canCreate, create, list, remove, endByOwner, joinEmployee, leave, has, admit, reject, kick, peek, guestJoin, guestStatus, guestEnter, guestLeave, activeRows, adminEnd, endAll, startScheduler, waitingOf, ownedLink, MAX_TTL, DEF_TTL };

@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <script src="boot.js?v=2"></script>
-<script src="/shared/act.js?v=1"></script>
+<script src="act-allow.js?v=1"></script>
+<script src="/shared/act.js?v=2"></script>
 <script src="actions.js?v=2"></script>
 <meta name="theme-color" content="#0a0e13">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -17,11 +18,11 @@
 <link rel="stylesheet" href="/shared/fonts/medeo-sans/medeo-sans.css?v=1">
 <link rel="stylesheet" href="/shared/fonts/medeo-mono/medeo-mono.css?v=1">
 <link rel="stylesheet" href="emoji-font.css?v=1.2.172">
-<link rel="stylesheet" href="style.css?v=1.2.175">
-<link rel="stylesheet" href="flat-base.css?v=11">
-<link rel="stylesheet" href="flat.css?v=4">
+<link rel="stylesheet" href="style.css?v=1.2.176">
+<link rel="stylesheet" href="flat-base.css?v=12">
+<link rel="stylesheet" href="flat.css?v=5">
 <link rel="stylesheet" href="flat-frame.css?v=3">
-<link rel="stylesheet" href="flat-chat.css?v=3">
+<link rel="stylesheet" href="flat-chat.css?v=4">
 <link rel="stylesheet" href="flat-menus.css?v=3">
 <link rel="stylesheet" href="flat-misc.css?v=3">
 <link rel="stylesheet" href="/shared/emoji-panel.css?v=3">
@@ -41,7 +42,7 @@
       </div>
     </div>
     <h1 class="login-wordmark"><span>ELECTRON</span><span>MESSENGER</span></h1>
-    <p class="login-sub">Эта версия сделана для компьютера — на телефоне пользуйтесь мобильной версией.</p>
+    <p class="login-sub">Этой версии нужен широкий экран. Расширьте окно, а на телефоне или планшете откройте мобильную версию.</p>
     <a class="btn-login" style="display:block;text-align:center;text-decoration:none" href="/m/">Перейти на мобильную версию</a>
   </div>
 </div>
@@ -143,7 +144,7 @@
         <div class="search-wrap" id="chats-search-wrap">
           <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           <input id="search" placeholder="Поиск" data-on-input="filterChats">
-          <button class="search-clear" id="search-clear" data-on-click="clearSearch" style="display:none">
+          <button aria-label="Очистить поиск" class="search-clear" id="search-clear" data-on-click="clearSearch" style="display:none">
             <svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
           </button>
         </div>
@@ -313,7 +314,7 @@
   <div class="modal nc-modal">
     <div class="modal-hdr">
       <span id="sc-sync-title" style="flex:1">Секретный чат — синхронизация</span>
-      <button class="icon-btn" data-on-click="scCancelSyncModal">
+      <button aria-label="Закрыть" class="icon-btn" data-on-click="scCancelSyncModal">
         <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
     </div>
@@ -326,7 +327,7 @@
   <div class="modal nc-modal">
     <div class="modal-hdr">
       <span style="flex:1" id="fe-title">Новая папка</span>
-      <button class="icon-btn" data-on-click="closeModal" data-a-click='["modal-folder"]'>
+      <button aria-label="Закрыть" class="icon-btn" data-on-click="closeModal" data-a-click='["modal-folder"]'>
         <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
     </div>
@@ -338,7 +339,7 @@
   <div class="modal nc-modal">
     <div class="modal-hdr">
       <span style="flex:1">Добавить контакт</span>
-      <button class="icon-btn" data-on-click="closeModal" data-a-click='["modal-addcontact"]'>
+      <button aria-label="Закрыть" class="icon-btn" data-on-click="closeModal" data-a-click='["modal-addcontact"]'>
         <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
     </div>
@@ -369,7 +370,7 @@
       </button>
       <span id="nc-title" style="flex:1">Новый чат</span>
       <span class="nc-step" id="nc-step"></span>
-      <button class="icon-btn" data-on-click="closeNewChat">
+      <button aria-label="Закрыть" class="icon-btn" data-on-click="closeNewChat">
         <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
     </div>
@@ -380,7 +381,7 @@
   <div class="modal" style="width:380px;max-height:80vh;display:flex;flex-direction:column">
     <div class="modal-hdr">
       <span>Переслать в...</span>
-      <button class="icon-btn" data-on-click="closeForwardModal">
+      <button aria-label="Закрыть" class="icon-btn" data-on-click="closeForwardModal">
         <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
     </div>
@@ -399,20 +400,22 @@
 <script src="emoji-data.js?v=1.2.165"></script>
 <script src="/shared/emoji-panel.js?v=3"></script>
 <script src="/shared/msglift.js?v=2"></script>
-<script src="/shared/secret-core.js?v=1"></script>
+<script src="/shared/secret-core.js?v=2"></script>
 <script src="/shared/modules.js?v=1"></script>
 <script src="/shared/gif-klipy.js?v=1"></script>
-<script src="/shared/fmt.js?v=4"></script>
+<script src="/shared/fmt.js?v=5"></script>
 <script src="/shared/devicekey.js?v=1"></script>
 <script src="/shared/slidesel.js?v=4"></script>
-<script src="/shared/voice.js?v=7"></script>
-<script src="app.js?v=1.2.176"></script>
+<script src="/shared/voice.js?v=8"></script>
+<script src="app.js?v=1.2.177"></script>
 <script src="/shared/guestlinks.js?v=2"></script>
 <script src="/shared/calllinks.js?v=4"></script>
 <script src="flat-select.js?v=1"></script>
+<script src="/shared/a11y.js?v=1"></script>
+<script src="/shared/daypill.js?v=1"></script>
 <script src="/shared/folders.js?v=2"></script>
 <script src="/shared/spaces.js?v=1"></script>
-<script src="announce.js?v=3"></script>
+<script src="announce.js?v=4"></script>
 <script src="/shared/calls.js?v=33"></script>
 </body>
 </html>

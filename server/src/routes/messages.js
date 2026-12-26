@@ -5,6 +5,7 @@ const unreadCounts = require('../unread');
 const { authMiddleware } = require('../auth');
 const { getPins } = require('../ws');
 const guestLib = require('../guest');
+const { safeMessage } = require('../sanitize');
 
 
 // Общий SELECT сообщения с данными отправителя и цитаты
@@ -146,49 +147,59 @@ router.get('/chat/:chatId', authMiddleware, async (req, res) => {
   // Уведомление о входе скрыто от самого нового устройства (messages.hide_dk, notify.js): ключ устройства берётся из его токена
   const FL = (gfloor ? ` AND m.id > ${Number(gfloor)}` : '') + (req.user.dk ? ` AND (m.hide_dk IS NULL OR m.hide_dk != ${Number(req.user.dk)})` : '');
   const limit = Math.min(Math.max(parseInt(req.query.limit) || 50, 1), 200);
-  const before = req.query.before ? parseInt(req.query.before) : null;
-  const after  = req.query.after  ? parseInt(req.query.after)  : null;
+  const num = v => Number.isInteger(parseInt(v)) ? parseInt(v) : null;
+  const before = num(req.query.before);
+  const after  = num(req.query.after);
   const around = req.query.around ? parseInt(req.query.around) : null;
 
   // Первое непрочитанное считаем на сервере: у клиента счётчик мог разойтись,
   // часть могла быть прочитана с другого устройства, а при большом числе новых
   // сообщений нужного просто нет в последней странице.
-  let firstUnreadId = await unreadCounts.firstUnreadId(req.user.id, chatId);
+  // Догрузкам вверх и вниз оно не нужно; окно вокруг сообщения ставит по нему плашку «Новые сообщения»
+  let firstUnreadId = before !== null || after !== null ? null : await unreadCounts.firstUnreadId(req.user.id, chatId);
   if (gfloor && firstUnreadId && firstUnreadId <= gfloor) firstUnreadId = null;
 
   let messages, hasMore = false, hasMoreAfter = false;
 
+  // Лишняя строка в запросе показывает, есть ли что-то дальше: совпадение с лимитом само по себе этого не значит
+  const older = async (cond, n, ...args) => {
+    const rows = await dal.all(`${MSG_SELECT} WHERE m.chat_id = ?${FL}${cond} ORDER BY m.id DESC LIMIT ?`, chatId, ...args, n + 1);
+    const more = rows.length > n;
+    if (more) rows.pop();
+    return { rows: rows.reverse(), more };
+  };
+  const newer = async (cond, n, ...args) => {
+    const rows = await dal.all(`${MSG_SELECT} WHERE m.chat_id = ?${FL}${cond} ORDER BY m.id ASC LIMIT ?`, chatId, ...args, n + 1);
+    const more = rows.length > n;
+    if (more) rows.pop();
+    return { rows, more };
+  };
+
   if (req.query.anchor === 'unread' && firstUnreadId) {
     // Окно, открывающееся на первом непрочитанном: немного переписки выше для
     // контекста, остальное место отдаём новым сообщениям
-    const ctx = Math.min(20, limit);
-    const beforeRows = await dal.all(`${MSG_SELECT} WHERE m.chat_id = ?${FL} AND m.id < ? ORDER BY m.id DESC LIMIT ?`, chatId, firstUnreadId, ctx);
-    const afterRows = await dal.all(`${MSG_SELECT} WHERE m.chat_id = ?${FL} AND m.id >= ? ORDER BY m.id ASC LIMIT ?`, chatId, firstUnreadId, limit + 1);
-    hasMore = beforeRows.length === ctx;
-    hasMoreAfter = afterRows.length === limit + 1;
-    if (hasMoreAfter) afterRows.pop();
-    messages = beforeRows.reverse().concat(afterRows);
+    const up = await older(' AND m.id < ?', Math.min(20, Math.floor(limit / 2)), firstUnreadId);
+    const down = await newer(' AND m.id >= ?', limit - up.rows.length, firstUnreadId);
+    hasMore = up.more;
+    hasMoreAfter = down.more;
+    messages = up.rows.concat(down.rows);
   } else if (around) {
     // Окно вокруг сообщения: для перехода из поиска или к цитате
-    const half = Math.floor(limit / 2);
-    const beforeRows = await dal.all(`${MSG_SELECT} WHERE m.chat_id = ?${FL} AND m.id < ? ORDER BY m.id DESC LIMIT ?`, chatId, around, half);
-    const afterRows = await dal.all(`${MSG_SELECT} WHERE m.chat_id = ?${FL} AND m.id >= ? ORDER BY m.id ASC LIMIT ?`, chatId, around, half + 2);
-    hasMore = beforeRows.length === half;
-    hasMoreAfter = afterRows.length === half + 2;
-    if (hasMoreAfter) afterRows.pop();
-    messages = beforeRows.reverse().concat(afterRows);
-  } else if (after) {
+    const up = await older(' AND m.id < ?', Math.floor(limit / 2), around);
+    const down = await newer(' AND m.id >= ?', limit - Math.floor(limit / 2), around);
+    hasMore = up.more;
+    hasMoreAfter = down.more;
+    messages = up.rows.concat(down.rows);
+  } else if (after !== null) {
     // Догрузка вниз (после перехода вглубь истории)
-    const rows = await dal.all(`${MSG_SELECT} WHERE m.chat_id = ?${FL} AND m.id > ? ORDER BY m.id ASC LIMIT ?`, chatId, after, limit);
-    hasMoreAfter = rows.length === limit;
-    messages = rows;
+    const down = await newer(' AND m.id > ?', limit, after);
+    hasMoreAfter = down.more;
+    messages = down.rows;
   } else {
     // Обычная загрузка: последние limit или страница выше before
-    const rows = before
-      ? (await dal.all(`${MSG_SELECT} WHERE m.chat_id = ?${FL} AND m.id < ? ORDER BY m.id DESC LIMIT ?`, chatId, before, limit))
-      : (await dal.all(`${MSG_SELECT} WHERE m.chat_id = ?${FL} ORDER BY m.id DESC LIMIT ?`, chatId, limit));
-    hasMore = rows.length === limit;
-    messages = rows.reverse();
+    const up = before !== null ? await older(' AND m.id < ?', limit, before) : await older('', limit);
+    hasMore = up.more;
+    messages = up.rows;
   }
 
 
@@ -221,11 +232,11 @@ router.get('/chat/:chatId', authMiddleware, async (req, res) => {
     if (m.link_preview) { try { link_preview = JSON.parse(m.link_preview); } catch {} }
     let actions = null;
     if (m.actions) { try { actions = JSON.parse(m.actions); } catch {} }   // кнопки сообщения (notify.js)
-    return {
+    return safeMessage({
       ...m, attachment, mentions, reply_attachment, forward_data, link_preview, actions,
       status: stMap.get(m.id) || { delivered: 0, read: 0, total: 0 },
       reactions: reactionsMap.get(m.id) || [],
-    };
+    });
   })));
 
   // Закреплённые отдаём вместе с историей — отдельный запрос при каждом

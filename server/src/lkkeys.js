@@ -34,7 +34,8 @@ async function seal(txt) {
 }
 async function unseal(s) {
   const [iv, tag, b] = String(s).split('.').map(x => Buffer.from(x, 'base64'));
-  const d = crypto.createDecipheriv('aes-256-gcm', await encKey(), iv); d.setAuthTag(tag);
+  // длина метки фиксирована: укороченную подделать намного проще
+  const d = crypto.createDecipheriv('aes-256-gcm', await encKey(), iv, { authTagLength: 16 }); d.setAuthTag(tag);
   return Buffer.concat([d.update(b), d.final()]).toString('utf8');
 }
 const json = async (k, d) => { try { return JSON.parse((await getS(k)) || 'null') ?? d; } catch { return d; } };

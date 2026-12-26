@@ -36,7 +36,8 @@ B.msgs = {
   // opts.bottom — открыть на последних сообщениях, а не на первом непрочитанном (кнопка «вниз» из глубины истории)
   open: async function (chatId, aroundId, opts) {
     var M = B.msgs, S = B.S, bottom = !!(opts && opts.bottom);
-    M.chatId = chatId; S.activeChatId = chatId; M.cache = []; M.pins = []; M.hasMoreOlder = false; M.hasMoreNewer = false; M.loadingNewer = false; M._applied = {}; M.unreadFromId = null; M.unreadAtOpen = 0;
+    var run = M._run = (M._run || 0) + 1;   // ответы прошлых открытий (и догрузок из них) отбрасываются
+    M.chatId = chatId; S.activeChatId = chatId; M.cache = []; M.pins = []; M.hasMoreOlder = false; M.hasMoreNewer = false; M.loadingNewer = false; M.loadingOlder = false; M._buf = null; M._applied = {}; M.unreadFromId = null; M.unreadAtOpen = 0;
     var chat = B.find(chatId); if (!chat) return;
     // Приглашение в группу с другого сервера: сообщений до вступления нет, историю не запрашиваем
     if (chat.invite) { M.cache = []; M._preview = false; M.watch(chat); B.bus.emit('msgs:opened', { chatId: chatId }); return; }
@@ -45,14 +46,20 @@ B.msgs = {
     var tl = !aroundId && !bottom && !B.S.secretChatIds.has(chatId) && M.tail(chatId);
     if (tl && tl.m && tl.m.length) { M.cache = tl.m.slice(-M.PREV_N); M._preview = true; B.bus.emit('msgs:preview', { chatId: chatId }); } else M._preview = false;
     // Без around лента открывается на первом непрочитанном (anchor=unread): немного переписки выше и всё новое ниже
+    M._buf = [];   // события, пришедшие, пока грузимся: в ответе сервера их может не оказаться
     var data = await B.api('GET', '/messages/chat/' + chatId + '?limit=' + M.PAGE + (aroundId ? '&around=' + aroundId : bottom ? '' : '&anchor=unread'));
-    if (!data && M.chatId === chatId && tl && tl.m && tl.m.length) {
+    if (M._run !== run || M.chatId !== chatId) return;
+    var buf = M._buf || []; M._buf = null;
+    var failed = !data || !data.messages;
+    M._stale = failed;   // из сохранённого хвоста или не загрузилась: при появлении связи открыть заново
+    if (failed && tl && tl.m && tl.m.length && !(data && data.error)) {
       // Связи нет: показываем сохранённый хвост переписки и неотправленное
       M.cache = tl.m.slice(); M._preview = false; M.hasMoreOlder = false; M.restoreOutbox(chatId);
       B.bus.emit('msgs:opened', { chatId: chatId }); return;
     }
-    if (!data || M.chatId !== chatId) return;
-    M.cache = data.messages || []; M.pins = data.pins || []; M.hasMoreOlder = !!data.hasMore; M.hasMoreNewer = !!data.hasMoreAfter; M._preview = false;
+    if (failed) { M._preview = false; B.toast.show('Не удалось загрузить переписку'); B.bus.emit('msgs:opened', { chatId: chatId }); return; }
+    M.cache = data.messages; M.pins = data.pins || []; M.hasMoreOlder = !!data.hasMore; M.hasMoreNewer = !!data.hasMoreAfter; M._preview = false;
+    buf.forEach(function (ev) { M._apply(ev); });
     if (!M.hasMoreNewer) M.restoreOutbox(chatId);
     M.unreadAtOpen = chat.unread || 0;
     // Плашка «Новые сообщения» привязана к конкретному сообщению: если считать от конца ленты, она ползла бы вниз
@@ -72,15 +79,17 @@ B.msgs = {
   close: function () { var M = B.msgs; B.ws.send({ type: 'unwatch_chat' }); M.chatId = null; B.S.activeChatId = null; M.cache = []; M.hasMoreOlder = false; M.hasMoreNewer = false; M.loadingOlder = false; M.loadingNewer = false; },
 
   loadOlder: async function () {
-    var M = B.msgs, chatId = M.chatId, oldest = M.cache[0];
+    var M = B.msgs, chatId = M.chatId, oldest = M.cache[0], run = M._run;
     if (!chatId || !M.hasMoreOlder || M.loadingOlder || !oldest) return;
     M.loadingOlder = true;
     var data = await B.api('GET', '/messages/chat/' + chatId + '?limit=' + M.PAGE + '&before=' + oldest.id);
+    if (M._run !== run) return;   // чат открыли заново: это чужой ответ, и флаг уже сброшен
     M.loadingOlder = false;
-    if (!data || M.chatId !== chatId) return;
+    if (!data || !data.messages || M.chatId !== chatId) return;
     M.hasMoreOlder = !!data.hasMore;
-    if (!data.messages || !data.messages.length) return;
-    M.cache = data.messages.concat(M.cache);
+    var older = data.messages.filter(function (m) { return !M.find(m.id); });
+    if (!older.length) return;
+    M.cache = older.concat(M.cache);
     B.bus.emit('msgs:older');
   },
 
@@ -88,10 +97,12 @@ B.msgs = {
   loadNewer: async function () {
     var M = B.msgs, chatId = M.chatId, real = M.cache.filter(function (x) { return x.id > 0; }), last = real[real.length - 1];
     if (!chatId || !M.hasMoreNewer || M.loadingNewer || !last) return;
+    var run = M._run;
     M.loadingNewer = true;
     var data = await B.api('GET', '/messages/chat/' + chatId + '?limit=' + M.PAGE + '&after=' + last.id);
+    if (M._run !== run) return;
     M.loadingNewer = false;
-    if (!data || M.chatId !== chatId) return;
+    if (!data || !data.messages || M.chatId !== chatId) return;
     M.hasMoreNewer = !!data.hasMoreAfter;
     var fresh = (data.messages || []).filter(function (m) { return !M.find(m.id); });
     if (!fresh.length) return;
@@ -104,8 +115,10 @@ B.msgs = {
   catchUp: async function () {
     var M = B.msgs, id = M.chatId; if (!id || !M.cache.length || M.hasMoreNewer) return;   // окно не у конца: недостающее подгрузит loadNewer
     var real = M.cache.filter(function (x) { return x.id > 0; }), last = real[real.length - 1]; if (!last) return;
+    var run = M._run;
     var data = await B.api('GET', '/messages/chat/' + id + '?after=' + last.id + '&limit=50');
-    if (!data || !data.messages || M.chatId !== id) return;
+    if (!data || !data.messages || M.chatId !== id || M._run !== run) return;
+    if (data.hasMoreAfter) M.hasMoreNewer = true;   // пропущено больше страницы: остальное догрузится вниз, а не потеряется
     var fresh = data.messages.filter(function (m) { return !M.find(m.id); }).sort(function (a, b) { return a.id - b.id; });
     if (!fresh.length) return;
     fresh.forEach(function (m) {
@@ -121,15 +134,33 @@ B.msgs = {
   // Пока связи не было, сообщения могли удалить или исправить, а события телефон пропустил
   resync: async function () {
     var M = B.msgs, id = M.chatId; if (!id || !M.cache.length) return;
-    var data = await B.api('GET', '/messages/chat/' + id + '?limit=200');
-    if (!data || !data.messages || M.chatId !== id) return;
-    var changed = false;
-    data.messages.forEach(function (fm) {
-      var m = M.find(fm.id); if (!m) return;
-      if (fm.deleted && !m.deleted) { m.deleted = 1; m.text = ''; m.attachment = null; changed = true; }
-      else if (fm.edited_at && fm.edited_at !== m.edited_at) { m.text = fm.text; m.edited_at = fm.edited_at; m.link_preview = fm.link_preview || null; changed = true; }
-    });
+    var real = M.cache.filter(function (x) { return x.id > 0; }); if (!real.length) return;
+    // Сверяем всё, что лежит в окне, а не только последние 200
+    var run = M._run, last = real[real.length - 1].id, after = real[0].id - 1, changed = false;
+    var key = function (list) { return JSON.stringify((list || []).map(function (r) { return [r.reaction, r.count, String(r.user_ids)]; }).sort()); };
+    for (var page = 0; page < 3; page++) {
+      var data = await B.api('GET', '/messages/chat/' + id + '?after=' + after + '&limit=200');
+      if (!data || !data.messages || !data.messages.length || M.chatId !== id || M._run !== run) break;
+      data.messages.forEach(function (fm) {
+        var m = M.find(fm.id); if (!m) return;
+        if (fm.deleted && !m.deleted) { m.deleted = 1; m.text = ''; m.attachment = null; changed = true; return; }
+        if (fm.edited_at && fm.edited_at !== m.edited_at) { m.text = fm.text; m.edited_at = fm.edited_at; m.link_preview = fm.link_preview || null; changed = true; }
+        if (key(fm.reactions) !== key(m.reactions)) { m.reactions = fm.reactions || []; changed = true; }
+        if (fm.status && JSON.stringify(fm.status) !== JSON.stringify(m.status)) { m.status = fm.status; changed = true; }
+      });
+      after = data.messages[data.messages.length - 1].id;
+      if (after >= last || !data.hasMoreAfter) break;
+    }
     if (changed) B.bus.emit('msgs:changed', { mode: 'smart' });
+  },
+
+  // Событие, пришедшее во время загрузки: применяем к уже полученной странице
+  _apply: function (ev) {
+    var M = B.msgs, m = ev.message;
+    if (ev.type === 'message') { if (m.chat_id === M.chatId && !M.hasMoreNewer && !M.find(m.id)) M.cache.push(m); }
+    else if (ev.type === 'message_edited') { var i = M.cache.findIndex(function (x) { return x.id === m.id; }); if (i >= 0) M.cache[i] = m; }
+    else if (ev.type === 'message_deleted') { var d = M.find(ev.message_id); if (d) { d.deleted = 1; d.text = ''; d.attachment = null; } }
+    else if (ev.type === 'reaction_update') { var r = M.find(ev.message_id); if (r) r.reactions = ev.counts; }
   },
 
   // ── ограничения отправки ──
@@ -252,8 +283,12 @@ B.msgs = {
   bus.on('send:rejected', function (d) {
     M.outbox.filter(function (x) { return x.chatId === d.chatId && x.temp._state === 'sending'; }).forEach(function (x) { M.discard(x.cid); });
   });
-  bus.on('ws:connected', function () { M.resync(); M.catchUp(); M.retryAll(); });
+  bus.on('ws:connected', function () {
+    if (M._stale && M.chatId != null) M.open(M.chatId); else { M.resync(); M.catchUp(); }
+    M.retryAll();
+  });
   bus.on('ws:message', function (d) { if (d.message.client_id && d.message.sender_id === B.S.user.id) M._confirm(d.message.client_id); });
+  ['message', 'message_edited', 'message_deleted', 'reaction_update'].forEach(function (t) { bus.on('ws:' + t, function (d) { if (M._buf) M._buf.push(d); }); });
   bus.on('ws:message', function (d) {
     var m = d.message; if (m.chat_id !== M.chatId) return;
     var mine = m.sender_id === B.S.user.id;

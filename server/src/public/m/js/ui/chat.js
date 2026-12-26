@@ -7,11 +7,9 @@ B.ui.chat = (function () {
   var away = {}, around = null, jumping = null, pinIdx = {}, readSent = {};
 
   // ── вспомогательное ──
-  // Цвет имени: пять оттенков из токенов темы (--tag-1…5), выбор — по тегу человека или его id
+  // Цвет имени: по тегу человека, как в веб клиенте (--tag-1…14); без тега — по id из первых пяти
   function nameColor(id, tag) {
-    var t = (tag || '').trim().toLowerCase(), n;
-    if (!t) n = id % 5; else { var h = 2166136261; for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } n = h % 5; }
-    return 'rgb(var(--tag-' + (n + 1) + '))';
+    return 'rgb(var(--tag-' + (AvColor.tagIndex(tag) || id % 5 + 1) + '))';
   }
   function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
   function mentions(escaped, chat) {
@@ -79,7 +77,7 @@ B.ui.chat = (function () {
     if (!att) return '';
     if (att.enc) {
       if (att._locked) return fileCard(I('lock'), 'Вложение');
-      if ((att.mime || '').indexOf('image/') === 0) { var blob = B.S.scAttBlob.get(att._msgId); if (blob && B.secret.hasKey(att._chat)) return '<img class="att-img" src="' + esc(blob) + '" loading="lazy" data-c="lb" data-url="' + esc(blob) + '" data-type="image" alt="">'; return fileCard(I('image'), 'Изображение'); }
+      if ((att.mime || '').indexOf('image/') === 0) { var blob = B.S.scAttBlob.get(att._msgId); if (blob && B.secret.hasKey(att._chat)) return '<img class="att-img" src="' + esc(blob) + '" loading="lazy" data-c="lb" data-url="' + esc(blob) + '" data-type="image" alt="Изображение">'; return fileCard(I('image'), 'Изображение'); }
       return fileCard(I('file'), esc(att.name || 'Файл'), fmtSize(att.size), ' data-c="scsave" data-id="' + att._msgId + '"');
     }
     if (att.unavailable) return fileCard(I('x'), att.unavailable === 'policy' ? 'Вложение недоступно: не соответствует настройкам сервера' : 'Вложение не удалось получить');
@@ -87,7 +85,7 @@ B.ui.chat = (function () {
     if (att.expired) return fileCard(I('x'), 'Файл удалён');
     var box = imgBox(att), mime = att.mime || '';
     var ref = mid ? ' data-mid="' + mid + '" data-i="' + i + '"' : '';
-    if (mime.indexOf('image/') === 0) return '<img class="att-img" src="' + esc(url(feedSrc(att))) + '" style="' + box.st + '" loading="lazy" decoding="async" data-c="lb" data-url="' + esc(att.url) + '" data-type="image"' + box.ns + ref + ' alt="">';
+    if (mime.indexOf('image/') === 0) return '<img class="att-img" src="' + esc(url(feedSrc(att))) + '" style="' + box.st + '" loading="lazy" decoding="async" data-c="lb" data-url="' + esc(att.url) + '" data-type="image"' + box.ns + ref + ' alt="Изображение">';
     if (mime.indexOf('video/') === 0) {
       // Размер задаёт сама обёртка (ширина и пропорции), а обложка лежит в ней поверх: высота пузыря не зависит от того, загрузилась ли картинка
       // (ленивая картинка в Safari давала высоте «скакать»), и не больше 300 px — вертикальное видео не занимает пол-экрана
@@ -205,7 +203,7 @@ B.ui.chat = (function () {
     h += voice ? Voice.html(att, B.http() + '://' + B.S.server + att.url, { own: mine, small: true, bars: 30, id: m.id > 0 ? m.id : '', unread: !mine, meta: metaT }) : attachments(m);
     if (comp) h += compParts(comp.ps, chat, metaT);
     else if (m._skel) h += '<div class="txt">' + m._skel + metaT + '</div>';
-    else if (m.text) h += '<div class="txt">' + (m.sender_is_bot ? m.text : formatText(m.text, chat || {})) + (bare ? '' : metaT) + '</div>';
+    else if (m.text) h += '<div class="txt">' + (m.sender_is_bot ? Fmt.botHtml(m.text) : formatText(m.text, chat || {})) + (bare ? '' : metaT) + '</div>';
     else if (!bare && !voice) h += '<div class="txt" style="min-height:4px">' + metaT + '</div>';
     h += msgActions(m);
     if (inRx) h += reactions(m, meta);

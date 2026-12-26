@@ -131,8 +131,8 @@
     for (const [id, p] of Object.entries(st.saved)) {
       if (p.expiresAt < Date.now()) { delete st.saved[id]; continue; }
       try {
-        const privateKey = await crypto.subtle.importKey('pkcs8', unb64(p.pkcs8), ECDH, true, ['deriveKey']);
-        st.pending[id] = { requestId: p.requestId, privateKey, timer: null };
+        const privateKey = await crypto.subtle.importKey('pkcs8', unb64(p.pkcs8), ECDH, true, ['deriveKey', 'deriveBits']);
+        st.pending[id] = { requestId: p.requestId, privateKey, secret: p.secret ? unb64(p.secret) : null, timer: null };
       } catch { delete st.saved[id]; }
     }
     await saveBlob();
@@ -207,12 +207,24 @@
 
   // ── Обмен ключом (сторона, которой нужен доступ) ──
   async function genEphemeral() {
-    const kp = await crypto.subtle.generateKey(ECDH, true, ['deriveKey']);
+    const kp = await crypto.subtle.generateKey(ECDH, true, ['deriveKey', 'deriveBits']);
     return { privateKey: kp.privateKey, pubB64: b64(await crypto.subtle.exportKey('spki', kp.publicKey)) };
   }
-  async function deriveWrapKey(privateKey, peerPubB64) {
+  // Код доступа придумывает подтверждающее приложение. Сервер видит только медленный отпечаток кода, а вторая половина
+  // того же вычисления участвует в ключе, которым зашифрован ключ чата: подменив ключи устройств, сервер ничего не
+  // расшифрует и не подделает. Коды из 8 знаков выдаёт сервер старым приложениям — для них прежняя схема
+  async function codeKeys(chatId, code) {
+    const base = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveBits']);
+    const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('electron-secret-v2|' + chatId), iterations: 600000 }, base, 512));
+    return { lookup: Array.from(bits.slice(0, 32), x => x.toString(16).padStart(2, '0')).join(''), secret: bits.slice(32) };
+  }
+  async function deriveWrapKey(privateKey, peerPubB64, secret, chatId) {
     const peer = await crypto.subtle.importKey('spki', unb64(peerPubB64), ECDH, true, []);
-    return crypto.subtle.deriveKey({ name: 'ECDH', public: peer }, privateKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const aes = { name: 'AES-GCM', length: 256 }, use = ['encrypt', 'decrypt'];
+    if (!secret) return crypto.subtle.deriveKey({ name: 'ECDH', public: peer }, privateKey, aes, false, use);
+    const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: peer }, privateKey, 256);
+    const base = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: secret, info: enc.encode('electron-wrap-v2|' + chatId) }, base, aes, false, use);
   }
   async function wrapChatKey(wk, chatKeyB64) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -229,12 +241,15 @@
   // и ждём, пока владелец подтвердит запрос
   async function redeemCode(chatId, code) {
     const eph = await genEphemeral();
+    const typed = String(code).replace(/\s+/g, '').toUpperCase();
+    const keys = typed.length === 10 ? await codeKeys(chatId, typed) : null;   // 10 знаков — код нового образца, сам он не уходит
     const data = await C.api('POST', `/secret/${chatId}/grants/redeem`, {
-      code: String(code).trim().toUpperCase(), device_id: deviceId(), device_label: C.label, platform: 'web', ephemeral_pubkey: eph.pubB64,
+      ...(keys ? { code_lookup: keys.lookup } : { code: typed }), device_id: deviceId(), device_label: C.label, platform: 'web', ephemeral_pubkey: eph.pubB64,
     });
     if (!data?.request_id) return { error: data?.error || 'Не удалось расшифровать чат' };
-    st.pending[chatId] = { requestId: data.request_id, privateKey: eph.privateKey, timer: null };
+    st.pending[chatId] = { requestId: data.request_id, privateKey: eph.privateKey, secret: keys?.secret || null, timer: null };
     st.saved[chatId] = {
+      ...(keys ? { secret: b64(keys.secret) } : {}),
       requestId: data.request_id,
       pkcs8: b64(await crypto.subtle.exportKey('pkcs8', eph.privateKey)),
       expiresAt: Date.now() + 600 * 1000,
@@ -260,7 +275,7 @@
     if (!data || data.status !== 'approved') return false;
     cancelPending(chatId);
     try {
-      const wk = await deriveWrapKey(p.privateKey, data.approver_ephemeral_pubkey);
+      const wk = await deriveWrapKey(p.privateKey, data.approver_ephemeral_pubkey, p.secret, chatId);
       const keyB64 = await unwrapChatKey(wk, data.wrapped_secret);
       await setKey(chatId, keyB64);
       await unhide(chatId);

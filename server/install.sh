@@ -363,6 +363,8 @@ step_postgres() {
 step_postgres_only() { run_pg_setup; }
 step_db() {
   mkdir -p "$DB_DIR"
+  [ -f "$DB_PATH" ] && chmod go-rwx "$DB_PATH"* 2>/dev/null
+  for d in backups files avatar linkprev; do [ -d "$DB_DIR/$d" ] && chmod go-rwx "$DB_DIR/$d"; done
   node -e "console.log(require('crypto').randomBytes(48).toString('hex'))" > "$STATE_DIR/jwt"
 }
 step_service() {
@@ -374,6 +376,10 @@ step_service() {
     fi
     [ -f "/etc/systemd/system/${old}.service" ] && rm -f "/etc/systemd/system/${old}.service"
   done
+  # Секрет подписи токенов — в отдельном файле только для root: файл службы читают все
+  mkdir -p "$CONF_DIR"; chmod 700 "$CONF_DIR"
+  ( umask 077; printf 'JWT_SECRET=%s\n' "$(cat "$STATE_DIR/jwt")" > "$CONF_DIR/jwt.env" )
+  chmod 600 "$CONF_DIR/jwt.env"
   cat > "$SERVICE_FILE" <<EOF
 [Unit]
 Description=Electron Server
@@ -381,13 +387,14 @@ After=network.target
 
 [Service]
 Type=simple
+UMask=0077
 WorkingDirectory=$APP_DIR
 ExecStart=$(command -v node) $APP_DIR/src/index.js
 Restart=on-failure
 RestartSec=5
 Environment=NODE_ENV=production
 Environment=PORT=$PORT
-Environment=JWT_SECRET=$(cat "$STATE_DIR/jwt")
+EnvironmentFile=$CONF_DIR/jwt.env
 Environment=DB_PATH=$DB_PATH
 # Подключение к PostgreSQL (если база перенесена или выбрана при установке); файла нет — работает SQLite
 EnvironmentFile=-$CONF_DIR/database.env

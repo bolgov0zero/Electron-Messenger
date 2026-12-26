@@ -18,7 +18,7 @@
 :root {
   --ff: "Medeo Sans", -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif;
   --app-bg: #ece9e4; --side-bg: #fdfcfa; --surf2: #f3f0eb; 
-  --text: #1d1b19; --text2: #5b554e; --muted: #766e65;
+  --text: #1d1b19; --text2: #5b554e; --muted: #6d665e;
   --border: color-mix(in srgb, var(--text) 9%, transparent);
   --border-soft: color-mix(in srgb, var(--text) 6%, transparent);
   --hover-row: color-mix(in srgb, var(--text) 5%, transparent);
@@ -26,7 +26,7 @@
   /* акцент: по умолчанию бирюзовый; data-accent ниже меняет только --acc-rgb */
   --acc-rgb: 29, 168, 140;
   --accent: rgb(var(--acc-rgb));
-  --accent-fill: color-mix(in srgb, var(--accent) 80%, #000);
+  --accent-fill: color-mix(in srgb, var(--accent) 72%, #000);
   --accent-ink: color-mix(in srgb, var(--accent) 72%, #000);
   --accent-soft: color-mix(in srgb, var(--accent) 13%, var(--side-bg));
   --accent-strong: var(--accent-fill);                 /* акцент для текста и заливок старого CSS (--c-primary): в светлой — тёмный --accent-fill, в тёмно-синей — сам --accent */
@@ -82,7 +82,7 @@
   --text: #eef2f6; --text2: rgba(238, 242, 246, .74); --muted: rgba(238, 242, 246, .56);
   --gl-card2: color-mix(in srgb, var(--text) 10%, var(--side-bg));
   --acc-rgb: 41, 214, 184;
-  --accent-fill: color-mix(in srgb, var(--accent) 70%, #000);
+  --accent-fill: color-mix(in srgb, var(--accent) 57%, #000);
   --accent-ink: color-mix(in srgb, var(--accent) 70%, #fff);
   --accent-strong: var(--accent);
   --on-accent: #0b1218;

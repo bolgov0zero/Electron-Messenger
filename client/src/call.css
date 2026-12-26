@@ -7,7 +7,7 @@
   --ff:"Medeo Sans",Inter,-apple-system,system-ui,sans-serif;
   --modal-bg:#fdfcfa;--surf2:#f3f0eb;--text:#1d1b19;--text2:#5b554e;--muted:#766e65;
   --accent:#1fa88c;--accent-rgb:31,168,140;
-  --accent-fill:color-mix(in srgb,var(--accent) 80%,#000);--accent-ink:color-mix(in srgb,var(--accent) 72%,#000);
+  --accent-fill:color-mix(in srgb,var(--accent) 72%,#000);--accent-ink:color-mix(in srgb,var(--accent) 72%,#000);
   --gl-card2:color-mix(in srgb,var(--text) 8%,var(--modal-bg));--gl-hov:color-mix(in srgb,var(--text) 5%,transparent);
   --danger:#d23a3a;--danger-bg:color-mix(in srgb,var(--danger) 11%,var(--modal-bg));--ok:#2f9e5b;--no:#d94a4a;
   --pop-shadow:0 2px 6px rgba(60,40,20,.08),0 18px 44px rgba(60,40,20,.16);--scrim:rgba(40,28,16,.32);
@@ -16,7 +16,7 @@
 }
 html.dark{
   --modal-bg:#18202a;--surf2:#222d3a;--text:#eef2f6;--text2:rgba(238,242,246,.74);--muted:rgba(238,242,246,.56);
-  --accent-fill:color-mix(in srgb,var(--accent) 70%,#000);--accent-ink:color-mix(in srgb,var(--accent) 70%,#fff);
+  --accent-fill:color-mix(in srgb,var(--accent) 57%,#000);--accent-ink:color-mix(in srgb,var(--accent) 70%,#fff);
   --gl-card2:color-mix(in srgb,var(--text) 10%,var(--modal-bg));--gl-hov:color-mix(in srgb,var(--text) 7%,transparent);
   --danger:#ef6f6f;--danger-bg:color-mix(in srgb,var(--danger) 14%,var(--modal-bg));--ok:#3aae68;--no:#e05a5a;
   --pop-shadow:0 2px 6px rgba(0,0,0,.4),0 18px 44px rgba(0,0,0,.55);--scrim:rgba(0,0,0,.5);

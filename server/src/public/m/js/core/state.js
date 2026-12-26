@@ -49,5 +49,5 @@ B.fmt = {
     if (d.toDateString() === y.toDateString()) return 'Вчера';
     return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
   },
-  initials: function (n) { return (n || '?').split(' ').slice(0, 2).map(function (w) { return w[0]; }).join('').toUpperCase(); }
+  initials: function (n) { const s = String(n || '').trim(); return s.split(/\s+/).map(w => (w.match(/[\p{L}\p{N}]/u) || [''])[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || [...s][0] || '?'; }
 };

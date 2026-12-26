@@ -103,7 +103,7 @@ async function openAnnounce() {
 }
 
 const annChName = c => c.type === 'direct' ? ((c.member_names || []).join(' → ') || 'Личный чат') : (c.name || 'Группа');
-const annInit = n => (n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+const annInit = n => { const s = String(n || '').trim(); return s.split(/\s+/).map(w => (w.match(/[\p{L}\p{N}]/u) || [''])[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || [...s][0] || '?'; };
 const annPlural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c;
 
 // Маленьким считается окно уже 720 или ниже 600 пикселей (с учётом масштаба интерфейса)

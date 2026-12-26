@@ -82,7 +82,7 @@ async function apply(file, opts) {
       if (o.users) {
         const cur = new Map((await dal.all('SELECT id, username, password_hash, banned, is_admin FROM users')).map(u => [u.username, u]));
         const cu = await common('users');
-        const ucols = cu.filter(x => !['id', 'username', 'created_at', 'last_seen_at', 'sessions_valid_from'].includes(x));
+        const ucols = cu.filter(x => !['id', 'username', 'created_at', 'last_seen_at', 'sessions_valid_from', 'pw_version', 'pw_keep'].includes(x));
         const icols = cu.filter(x => x !== 'id');
         let added = 0, updated = 0, pw = 0;
         for (const u of c.prepare('SELECT * FROM users').all()) {

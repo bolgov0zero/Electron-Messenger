@@ -82,14 +82,16 @@ const api = async (method, path, body) => {
     }
     return new Promise(() => {}); // останавливаем дальнейшую обработку — идёт перезагрузка
   }
-  return res.json();
+  const data = await res.json();
+  if (path === '/api/admin/users') AvColor.remember(data);   // теги людей нужны для цвета аватарок
+  return data;
 };
 
 /* ── HELPERS ── */
 // Цвета аватарок — из палитры макета главной
 const AVcolors = ['#d8456c','#2b8be8','#6a5be0','#e0a02b','#2fa36b','#3a4fff','#c2478a','#e0562b'];
 function avColor(name) { let h=0; for(let c of (name||'')) h=(h*31+c.charCodeAt(0))&0xffff; return AVcolors[h%AVcolors.length]; }
-function initials(name) { return (name||'?').split(' ').slice(0,2).map(w=>w[0]||'').join('').toUpperCase()||'?'; }
+function initials(n) { const s = String(n || '').trim(); return s.split(/\s+/).map(w => (w.match(/[\p{L}\p{N}]/u) || [''])[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || [...s][0] || '?'; }
 function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 // Безопасная вставка строки в JS-аргумент внутри inline onclick (двойной слой: HTML-атрибут + JS-строка).
 // HTML-сущности здесь не годятся — парсер их декодирует до того, как строку увидит JS.
@@ -98,8 +100,9 @@ function jesc(s) { return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;')
 function fmtDate(ts) { return ts ? new Date(ts*1000).toLocaleDateString('ru',{day:'2-digit',month:'2-digit',year:'numeric'}) : '—'; }
 
 
-function avHtml(name, size=32, radius=8, userId=null, connected=false, _hasAvatar=false, chatId=null) {
-  const bg = avColor(name);
+function avHtml(name, size=32, radius=8, userId=null, connected=false, _hasAvatar=false, chatId=null, kind='group') {
+  // Люди и чаты красятся так же, как в клиентах (shared/avcolor.js)
+  const bg = userId ? AvColor.person(userId) : chatId ? AvColor[kind === 'room' ? 'room' : 'group'] : AvColor.forName(name) || avColor(name);
   const fs = Math.round(size * 0.38);
   const dotSz = Math.round(size * 0.28);
   // connected: true — в сети (зелёная), 'away' — отошёл (оранжевая), false — без точки
@@ -109,13 +112,13 @@ function avHtml(name, size=32, radius=8, userId=null, connected=false, _hasAvata
   if (src) {
     // Инициалы видны сразу (не мерцают), картинка накрывает их когда догрузится.
     // При ошибке — прячем img, инициалы остаются на месте.
-    const inits = `<span>${initials(name)}</span>`;
+    const inits = `<span>${esc(initials(name))}</span>`;
     const img   = `<img src="${src}" loading="eager"
       style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:${radius}px;background:${bg}"
       data-on-error="__h13">`;
     return `<div class="av-wrap"><div class="av" style="width:${size}px;height:${size}px;border-radius:${radius}px;font-size:${fs}px;background:${bg}">${inits}${img}</div>${dotHtml}</div>`;
   }
-  return `<div class="av-wrap"><div class="av" style="width:${size}px;height:${size}px;border-radius:${radius}px;font-size:${fs}px;background:${bg}">${initials(name)}</div>${dotHtml}</div>`;
+  return `<div class="av-wrap"><div class="av" style="width:${size}px;height:${size}px;border-radius:${radius}px;font-size:${fs}px;background:${bg}">${esc(initials(name))}</div>${dotHtml}</div>`;
 }
 
 // Ответ сервера с ошибкой приходит JSON-ом {error}: api его не бросает, поэтому успех проверяем по телу
@@ -138,11 +141,14 @@ function toast(msg, type='') {
 /* ── AUTH ── */
 document.getElementById('l-pass').addEventListener('keydown', e => e.key==='Enter' && doLogin());
 
-function enterApp(user) {
+async function enterApp(user) {
   // Менеджер — урезанный админ: часть разделов скрыта стилем (html[data-role="manager"]), а сервер всё равно ответит 403
   document.documentElement.dataset.role = user.is_manager ? 'manager' : 'admin';
   document.getElementById('login').style.display = 'none';
   document.getElementById('app').style.display = 'block';
+  // До первой отрисовки узнаём теги: без них цвет аватарки не совпал бы с клиентами
+  AvColor.remember([user]);
+  try { await api('GET', '/api/admin/users'); } catch {}
   sbInit(user);
   startBgClientsPolling();
   startBgDashPolling();
@@ -441,7 +447,7 @@ function sbRender() {
   if (!w) return;
   const i = sbSrvInfo(), act = i.st === 'available' ? ['sbUpdClick', ['__event']] : ['sbGoHome', []];
   const html = `<div class="sb-srv ${i.cls}" data-on-click="sbGoHome"><div class="sb-l1">${i.st === 'installing' ? '' : `<i class="sb-sd ${i.dot}"></i>`}${i.t}<span class="r">${i.r}</span></div><div class="sb-l2">${i.l2}</div></div>`
-    + `<button type="button" class="sb-srvb" data-on-click="${act[0]}" data-a-click="${esc(JSON.stringify(act[1]))}" data-tip="${esc(i.tip)}" aria-label="${esc(i.tip)}">${i.st === 'installing' ? '<span class="sb-spn"></span>' : `<i class="sb-sd ${i.dot}"></i>`}${i.ar ? '<span class="ar">↑</span>' : ''}</button>`;
+    + `<button type="button" class="sb-srvb" data-on-click="${actName('click', act[0])}" data-a-click="${esc(JSON.stringify(act[1]))}" data-tip="${esc(i.tip)}" aria-label="${esc(i.tip)}">${i.st === 'installing' ? '<span class="sb-spn"></span>' : `<i class="sb-sd ${i.dot}"></i>`}${i.ar ? '<span class="ar">↑</span>' : ''}</button>`;
   if (w._h !== html) { w._h = html; w.innerHTML = html; }
   sbBadges();
 }
@@ -741,6 +747,10 @@ function fsScan() {
 }
 document.addEventListener('click', e => { if (FS.el && !e.target.closest('.fsm-p')) fsClose(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') fsClose(); });
+// Пункты левого меню нажимаются и с клавиатуры
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && !e.repeat && e.target.matches?.('.nav-item[role="button"]')) { e.preventDefault(); e.target.click(); }
+});
 // Прокрутка страницы двигает панель вместе с кнопкой, а не закрывает её; прокрутка самой панели её не трогает
 addEventListener('scroll', e => { if (FS.el && !FS.el.contains(e.target)) fsPlace(); }, true);
 addEventListener('resize', fsPlace);
@@ -1054,7 +1064,7 @@ function svcRowHtml(k, name, act) {
   const m = (id, label) => `<div class="sv-m ${id}"><div><span>${label}</span><b class="hm-mono" id="hm-m-${k}-${id}">—</b></div><div class="sv-bar" id="hm-m-${k}-${id}-bar"><i></i></div></div>`;
   return `<div class="sv-row">
             <div class="sv-name"><span class="dv-dot" id="hm-m-${k}-dot"></span><b>${name}</b><span class="dv-sub" id="hm-m-${k}-st">—</span></div>
-            <button type="button" class="sv-btn" id="hm-m-${k}-btn" data-on-click="${act}" title="Перезапустить ${name}" aria-label="Перезапустить ${name}"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span>Перезапустить</span></button>
+            <button type="button" class="sv-btn" id="hm-m-${k}-btn" data-on-click="${actName('click', act)}" title="Перезапустить ${name}" aria-label="Перезапустить ${name}"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span>Перезапустить</span></button>
             ${m('cpu', 'Процессор')}${m('mem', 'Память')}
             <div class="dv-sub sv-meta" id="hm-m-${k}-meta">&nbsp;</div>
           </div>`;
@@ -2254,7 +2264,7 @@ function rbPresHtml(p) {
   const tip = [p.on.length ? `В сети: ${p.on.join(', ')}` : '', p.away.length ? `Отошли: ${p.away.join(', ')}` : '', p.banned.length ? `Заблокированы: ${p.banned.join(', ')}` : ''].filter(Boolean).join('\n') || 'Никого в сети';
   const text = p.on.length ? `<b>${p.on.length}</b> из ${p.n} · ${shown.map(esc).join(', ')}${more > 0 ? ` +${more}` : ''}` : `<span>${p.away.length ? '' : 'никого в сети'}</span>`;
   return `<div class="rb-pres" title="${esc(tip)}"><div class="rb-pb">${p.on.length ? `<i style="flex:${p.on.length};background:var(--c-green)"></i>` : ''}${p.away.length ? `<i style="flex:${p.away.length};background:var(--c-orange)"></i>` : ''}${p.off ? `<i style="flex:${p.off};background:var(--c-muted);opacity:.45"></i>` : ''}${p.banned.length ? `<i style="flex:${p.banned.length};background:var(--c-red)"></i>` : ''}</div>
-    <div class="rb-pt">${text}${p.away.length ? ` <span style="color:var(--c-orange-text)">· ${p.away.length} отошёл</span>` : ''}${p.banned.length ? ` <span class="bl">· ${p.banned.length} заблок.</span>` : ''}</div></div>`;
+    <div class="rb-pt">${text}${p.away.length ? ` <span style="color:var(--c-orange-text)">${p.on.length ? '· ' : ''}${p.away.length} отошёл</span>` : ''}${p.banned.length ? ` <span class="bl">· ${p.banned.length} заблок.</span>` : ''}</div></div>`;
 }
 const rbWk = w => { const mx = Math.max(1, ...w); return `<span class="rb-wk" title="Сообщения по дням за неделю: ${w.join(', ')}">${w.map(n => `<i class="${n ? '' : 'z'}" style="height:${Math.max(2, Math.round(n / mx * 22))}px"></i>`).join('')}</span>`; };
 
@@ -2295,7 +2305,7 @@ function rmRender() {
         const open = RM.open.has(r.id), p = rbPresence(r, U), mx = Math.max(1, ...r.topics.map(t => t.message_count || 0));
         return `<div class="rb-row" data-k="${r.id}"><div class="rb-top" data-on-click="rmTog" data-a-click="${esc(JSON.stringify(["__event", r.id]))}">
           <button class="rb-cv" aria-expanded="${open}" aria-label="Развернуть: ${esc(r.name)}">${UX_I.chev || '<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>'}</button>
-          <div class="rb-name">${avHtml(r.name || '?', 38, 11, null, p.on.length ? true : false, r.has_avatar, r.id)}<div style="min-width:0"><div class="rb-nl"><b>${esc(r.name || '—')}</b>${r.topics.length ? `<span class="rb-chip">${r.topics.length} ${uxPlural(r.topics.length, 'тема', 'темы', 'тем')}</span>` : ''}${quiet(r) ? '<span class="rb-chip q">тихая</span>' : ''}${r.read_only ? '<span class="rb-chip ro">только чтение</span>' : ''}</div>
+          <div class="rb-name">${avHtml(r.name || '?', 38, 11, null, p.on.length ? true : false, r.has_avatar, r.id, 'room')}<div style="min-width:0"><div class="rb-nl"><b>${esc(r.name || '—')}</b>${r.topics.length ? `<span class="rb-chip">${r.topics.length} ${uxPlural(r.topics.length, 'тема', 'темы', 'тем')}</span>` : ''}${quiet(r) ? '<span class="rb-chip q">тихая</span>' : ''}${r.read_only ? '<span class="rb-chip ro">только чтение</span>' : ''}</div>
             <div class="rb-meta">${r.topics.length ? esc(r.topics.map(t => t.name).join(' · ')) : 'Без тем'}</div></div></div>
           ${rbPresHtml(p)}
           <div class="rb-act">${rbWk(r.week)}<div class="t"><b>${rmWeek(r)}</b> за неделю<small>${r.last ? 'последнее ' + esc(rmLast(r.last)) : 'сообщений нет'}</small></div></div>
@@ -2392,7 +2402,7 @@ async function rmOpen(id, tab = 'main') {
 function rmAv(name, size, base64, chatId, hasAvatar) {
   const radius = Math.round(size * .28);
   if (base64) return `<span class="av" style="width:${size}px;height:${size}px;border-radius:${radius}px;background:url('data:image/jpeg;base64,${base64}') center/cover"></span>`;
-  if (chatId && hasAvatar) return avHtml(name || '?', size, radius, null, false, true, chatId);
+  if (chatId && hasAvatar) return avHtml(name || '?', size, radius, null, false, true, chatId, 'room');
   return uaAv(name, size);
 }
 
@@ -2402,7 +2412,7 @@ const RM_I2 = {
   dots: rmSvg('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'),
   globe: rmSvg('<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>'),
 };
-const rmSwitch = (checked, onchange, label) => `<label class="toggle-switch" aria-label="${label}"><input type="checkbox" ${checked ? 'checked' : ''} data-on-change="${onchange}" data-a-change='["__this"]'><div class="toggle-track"><div class="toggle-thumb"></div></div></label>`;
+const rmSwitch = (checked, onchange, label) => `<label class="toggle-switch" aria-label="${label}"><input type="checkbox" ${checked ? 'checked' : ''} data-on-change="${actName('change', onchange)}" data-a-change='["__this"]'><div class="toggle-track"><div class="toggle-thumb"></div></div></label>`;
 
 function rmMainHtml(f) {
   return `<div class="rm-id"><label class="rm-avb" title="${f.avatar || f.hasAvatar ? 'Заменить аватар' : 'Загрузить аватар'}"><span id="rm-av-big">${rmAv(f.name, 64, f.avatar, f.id, f.hasAvatar)}</span><span class="rm-cam">${RM_I.img}</span><input type="file" accept="image/*" hidden data-on-change="rmPickAvatar" data-a-change='["__this"]'></label>
@@ -2516,7 +2526,7 @@ function rmRenderForm(focusId) {
 function rmRemoteHtml(f, r) {
   const row = (m, fn, tip, sub, pill) => `<div class="rm-li">${avHtml(m.display_name, 30, 8, m.id, false, true)}
     <div style="flex:1;min-width:0"><div class="ux-name">${esc(m.display_name)}${pill || ''}</div><div class="rm-sub rm-addr">${sub}</div></div>
-    <button type="button" class="ux-ibtn" aria-label="${tip}: ${esc(m.display_name)}" data-on-click="${esc(fn)}" data-a-click="${esc(JSON.stringify([m.id]))}">${RM_I.x}</button></div>`;
+    <button type="button" class="ux-ibtn" aria-label="${tip}: ${esc(m.display_name)}" data-on-click="${actName('click', esc(fn))}" data-a-click="${esc(JSON.stringify([m.id]))}">${RM_I.x}</button></div>`;
   const head = `<div class="rm-sect"><span class="rm-glb">${RM_I2.globe}</span>С других серверов<span style="flex:1"></span>${r ? `<small>${f.fed.length + f.pending.length}</small>` : ''}</div>`;
   if (!r) return `<div>${head}<p class="rm-hint" style="margin-top:6px">Приглашать людей с других серверов можно после создания комнаты.</p></div>`;
   const rows = f.fed.map(m => row(m, 'rmRemoteKick', 'Убрать из комнаты', esc('@' + m.username))).join('')
@@ -2688,10 +2698,10 @@ const uxClock = ms => new Date(ms).toLocaleTimeString('ru-RU', { hour: '2-digit'
 
 function uxChips(items, current, handler, label = 'Фильтр') {
   return `<div class="ux-chips" role="group" aria-label="${label}">${items.map(([key, label, count, warn]) =>
-    `<button class="ux-chip${warn && count ? ' warn' : ''}" aria-pressed="${current === key}" data-on-click="${esc(handler)}" data-a-click="${esc(JSON.stringify([`${key}`]))}">${label}<b>${count}</b></button>`).join('')}</div>`;
+    `<button class="ux-chip${warn && count ? ' warn' : ''}" aria-pressed="${current === key}" data-on-click="${actName('click', esc(handler))}" data-a-click="${esc(JSON.stringify([`${key}`]))}">${label}<b>${count}</b></button>`).join('')}</div>`;
 }
 const uxSearch = (id, value, placeholder, handler) =>
-  `<label class="ux-search">${UX_I.search}<input id="${id}" value="${esc(value)}" placeholder="${placeholder}" autocomplete="off" data-on-input="${esc(handler)}" data-a-input="${esc(JSON.stringify(["__value"]))}"></label>`;
+  `<label class="ux-search">${UX_I.search}<input id="${id}" value="${esc(value)}" placeholder="${placeholder}" autocomplete="off" data-on-input="${actName('input', esc(handler))}" data-a-input="${esc(JSON.stringify(["__value"]))}"></label>`;
 
 // Поиск перерисовывает страницу — возвращаем фокус и курсор туда, где они были
 // Тихая перерисовка списков. Новая разметка не заменяет старую целиком, а сверяется с ней: нетронутые строки и блоки остаются как были
@@ -2899,7 +2909,7 @@ function uaRender() {
         ${tile('all', 'Всего', n.all, 'человек', 'var(--dv-c2)')}${tile('online', 'В сети', n.online, 'сейчас', 'var(--c-green)')}
         ${tile('away', 'Отошли', n.away, 'из них', 'var(--c-orange)')}${tile('admins', isMgr() ? 'Менеджеры' : 'Админы и менеджеры', n.admins, 'чел.', 'var(--c-primary)')}
       </div>
-      ${WS.list.length > 1 ? uxChips([['all', 'Все пространства', allUsers.length], ...WS.list.map(w => ['w' + w.id, w.name, allUsers.filter(u => uaInWs(u, w.id)).length])], UA.ws == null ? 'all' : 'w' + UA.ws, 'uaWsFilter', 'Пространство') : ''}
+      ${WS.list.length > 1 ? uxChips([['all', 'Все пространства', allUsers.length], ...WS.list.map(w => ['w' + w.id, esc(w.name), allUsers.filter(u => uaInWs(u, w.id)).length])], UA.ws == null ? 'all' : 'w' + UA.ws, 'uaWsFilter', 'Пространство') : ''}
       <div class="ub-head"><h3>${title} <span>${rows.length}</span></h3>
         ${n.banned || UA.filter === 'banned' ? uxChips([['banned', 'Заблокированы', n.banned, true]], UA.filter, 'uaFilter') : ''}
         <div class="ub-sort" role="group" aria-label="Сортировка">${sortBtn('name', 'По имени')}${sortBtn('status', 'По статусу')}${sortBtn('seen', 'По дате')}</div>
@@ -2910,7 +2920,7 @@ function uaRender() {
       <div class="ub-rows">${rows.map(u => `<div class="ub-row${UA.sel.has(u.id) ? ' sel' : ''}${u.banned ? ' ua-banned' : ''}" data-k="${u.id}">
         <input type="checkbox" aria-label="Выбрать: ${esc(u.display_name)}" ${UA.sel.has(u.id) ? 'checked' : ''} data-on-change="uaToggle" data-a-change="${esc(JSON.stringify([u.id]))}">
         <div class="ux-cell">${avHtml(u.display_name, 38, 11, u.id, uaDot(u), u.has_avatar)}
-          <div style="min-width:0"><div class="ux-name"><span class="ux-nm">${esc(u.display_name)}</span>${uxTag(u.tag)}</div><div class="ux-login"><span class="ux-lg">@${esc(u.username)}</span>${WS.list.length > 1 && !u.is_service ? ' ' + uaWsPills(u) : ''}</div></div></div>
+          <div style="min-width:0"><div class="ux-name" title="${esc(u.display_name)}"><span class="ux-nm">${esc(u.display_name)}</span>${uxTag(u.tag)}</div><div class="ux-login"><span class="ux-lg">@${esc(u.username)}</span>${WS.list.length > 1 && !u.is_service ? ' ' + uaWsPills(u) : ''}</div></div></div>
         <div class="ub-role">${uaRole(u)}<small>создан ${fmtDate(u.created_at)}</small></div>
         <div class="ub-st">${uaStatusPill(u)}</div>
         <div class="ux-actions">
@@ -2929,7 +2939,7 @@ function uaStatusPill(u) {
   if (u.is_service) return '<span class="ub-pill">Только панель</span><small>в чате не участвует</small>';
   if (uaOnline(u)) return `<span class="ub-pill online">Онлайн</span><small>${esc(uaDevices(u))}</small>`;
   if (uaAway(u)) return `<span class="ub-pill away">Отошёл</span><small>${esc(uaDevices(u))}</small>`;
-  return `<span class="ub-pill">Не в сети</span><small>был ${esc(uaSeen(u.last_seen_at))}</small>`;
+  return `<span class="ub-pill">Не в сети</span><small>${u.last_seen_at ? 'был ' : ''}${esc(uaSeen(u.last_seen_at))}</small>`;
 }
 
 function uaWsFilter(k) { UA.ws = k === 'all' ? null : Number(k.slice(1)); UA.sel.clear(); uaRender(); }
@@ -2991,7 +3001,7 @@ function dvcRender() {
   const KIND = { app: ['Приложение', UX_I.laptop], web: ['Браузер', UX_I.web], mobile: ['Телефон', UX_I.phone] };
   const row = d => {
     const off = d.revoked_at || d.expired, k = d.kind === 'profile' ? ['', UX_I.key] : (KIND[d.platform] || KIND.app);
-    const btn = (label, fn) => `<button type="button" class="btn btn-ghost btn-sm" ${DVC.busy ? 'disabled' : ''} data-on-click="${fn}" data-a-click="${esc(JSON.stringify([d.id]))}">${label}</button>`;
+    const btn = (label, fn) => `<button type="button" class="btn btn-ghost btn-sm" ${DVC.busy ? 'disabled' : ''} data-on-click="${actName('click', fn)}" data-a-click="${esc(JSON.stringify([d.id]))}">${label}</button>`;
     const chip = d.revoked_at ? `<span class="dvc-chip bad">${d.kind === 'profile' ? 'Регистрация запрещена' : 'Отозвано'}</span>` : d.expired ? '<span class="dvc-chip">Срок истёк</span>' : '';
     // Система есть у приложения (присылает клиент); у браузера и телефона она уже в названии. Имя учётной записи в системе подписано как есть, без угадывания ОС
     const osName = d.os && !String(d.name).includes(d.os) ? d.os : '';
@@ -3093,9 +3103,9 @@ const fmNote = miss => miss.length ? `Осталось: <b>${miss.join(', ')}</b
 function fmMoreHtml(prefix, open, toggleFn, secs) {
   if (!secs.length) return '';
   const n = secs.length;
-  return `<div class="fm-more ${open ? 'open' : ''}"><button type="button" data-on-click="${esc(toggleFn)}" aria-expanded="${open}"><span>Дополнительно</span><span class="ua-hint">${n} ${uxPlural(n, 'раздел', 'раздела', 'разделов')}</span><span class="ch">›</span></button>
+  return `<div class="fm-more ${open ? 'open' : ''}"><button type="button" data-on-click="${actName('click', esc(toggleFn))}" aria-expanded="${open}"><span>Дополнительно</span><span class="ua-hint">${n} ${uxPlural(n, 'раздел', 'раздела', 'разделов')}</span><span class="ch">›</span></button>
     ${open ? `<div class="fm-mb">${secs.map(s => `<section class="ua-sec" id="${prefix}-sec-${s.id}"><div class="ua-sec-title">${s.t}</div>${s.body}</section>`).join('')}</div>`
-      : `<div class="fm-chips">${secs.map(s => `<button type="button" class="fm-chip" data-on-click="${esc(toggleFn)}" data-a-click="${esc(JSON.stringify([`${s.id}`]))}">${s.t}: <b>${esc(s.su)}</b></button>`).join('')}</div>`}</div>`;
+      : `<div class="fm-chips">${secs.map(s => `<button type="button" class="fm-chip" data-on-click="${actName('click', esc(toggleFn))}" data-a-click="${esc(JSON.stringify([`${s.id}`]))}">${s.t}: <b>${esc(s.su)}</b></button>`).join('')}</div>`}</div>`;
 }
 const fmScroll = id => setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 40);
 
@@ -3122,7 +3132,7 @@ function uaWsPills(u) {
 const uaBlank = u => ({ name: u?.display_name || '', login: u?.username || '', tag: u?.tag || '', admin: !!u?.is_admin, mgr: !!u?.is_manager, svc: !!u?.is_service,
   totpRequired: !!u?.totp_required, canAnnounce: !!u?.can_announce, canCallLinks: !!u?.can_call_links, wss: uaUserWs(u), wsOpen: false, wsErr: false,
   password: '', show: false, pwOpen: false, generated: false, closeSessions: true, loginTouched: !!u, errors: {}, busy: false });
-const uaAv = (name, size) => `<span class="av" style="width:${size}px;height:${size}px;border-radius:${Math.round(size * .26)}px;font-size:${Math.round(size * .36)}px;background:${avColor(name || '?')}">${esc(initials(name))}</span>`;
+const uaAv = (name, size) => `<span class="av" style="width:${size}px;height:${size}px;border-radius:${Math.round(size * .26)}px;font-size:${Math.round(size * .36)}px;background:${AvColor.forName(name) || avColor(name || '?')}">${esc(initials(name))}</span>`;
 
 function openCreateUser() {
   UA.editId = null; UA.nav = 'profile'; UA.snap = '';
@@ -3516,7 +3526,7 @@ const CH = { filter: 'all', q: '', sort: 'last', open: new Set(), fresh: null, s
 const chName = c => c.type === 'direct' ? ((c.member_names || []).join(' → ') || 'Личный чат') : (c.name || 'Группа');
 const chAv = (c, size) => c.type === 'direct'
   ? `<span class="rm-pair">${(c.members || []).slice(0, 2).map(m => avHtml(m.name, 26, 8, m.id, false, m.has_avatar)).join('')}</span>`
-  : avHtml(c.name || '?', size, 9, null, false, c.has_avatar, c.id);
+  : avHtml(c.name || '?', size, 9, null, false, c.has_avatar, c.id, c.type);
 
 async function renderChats() {
   const [raw, users] = await Promise.all([api('GET', '/api/admin/chats'), api('GET', '/api/admin/users')]);
@@ -3577,7 +3587,7 @@ function chRender() {
         const dot = u => { const x = u && U.get(u.id); return x && !x.banned ? (x.status === 'online' ? true : x.status === 'away' ? 'away' : false) : false; };
         const lead = c.type === 'direct' && from && to
           ? `<div class="cb-bw">${avHtml(to.name, 38, 11, to.id, dot(to), to.has_avatar)}<span class="bd">${avHtml(from.name, 20, 6, from.id, false, from.has_avatar)}</span></div>`
-          : `<div class="cb-gav">${avHtml(c.name || '?', 38, 11, null, p.on.length ? true : false, c.has_avatar, c.id)}</div>`;
+          : `<div class="cb-gav">${avHtml(c.name || '?', 38, 11, null, p.on.length ? true : false, c.has_avatar, c.id, c.type)}</div>`;
         const chip = c.is_secret ? '<span class="rb-chip sec">секретный</span>' : c.type === 'direct' ? '<span class="rb-chip dir">личный</span>' : '<span class="rb-chip grp">группа</span>';
         return `<div class="rb-row" data-k="${c.id}"><div class="rb-top" data-on-click="chTog" data-a-click="${esc(JSON.stringify(["__event", c.id]))}">
           <button class="rb-cv" aria-expanded="${open}" aria-label="Развернуть: ${esc(chName(c))}">${UX_I.chev}</button>
@@ -5250,7 +5260,7 @@ window.addEventListener('resize', spHintClose);
 document.addEventListener('scroll', () => { if (_hintEl) spHintClose(); }, true);
 function spLkKey(ev) { if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList?.contains('sp-lk')) { ev.preventDefault(); ev.target.click(); } }
 // Строка-ссылка: название, значение справа и стрелка; нажатие открывает окно
-const spLk = (title, val, fn, arg, hint, kw = '', ico = '') => spHit(title, val, kw) ? `<div class="sp-r sp-lk" role="button" tabindex="0" data-on-click="${fn}" data-a-click="${esc(JSON.stringify([arg]))}" data-on-keydown="spLkKey" data-a-keydown='["__event"]'><div class="sp-l"><b>${ico}${title}${hint ? spHintBtn(hint) : ''}</b></div><div class="sp-c"><span class="sp-v">${val}</span><svg class="sp-go" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></div></div>` : '';
+const spLk = (title, val, fn, arg, hint, kw = '', ico = '') => spHit(title, val, kw) ? `<div class="sp-r sp-lk" role="button" tabindex="0" data-on-click="${actName('click', fn)}" data-a-click="${esc(JSON.stringify([arg]))}" data-on-keydown="spLkKey" data-a-keydown='["__event"]'><div class="sp-l"><b>${ico}${title}${hint ? spHintBtn(hint) : ''}</b></div><div class="sp-c"><span class="sp-v">${val}</span><svg class="sp-go" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></div></div>` : '';
 const spGrp = (title, ...rows) => { const h = rows.join(''); return h ? `<div class="sp-gt">${title}</div>${h}` : ''; };
 const spLkI = p => `<span class="sp-lki"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg></span>`;
 const SPI = {
@@ -5682,7 +5692,7 @@ function spHistory() {
   return `${list.map(a => `<div class="sp-log"><span class="tm">${esc(uaSeen(a.created_at))}</span><span>${esc(a.action)}${a.target ? `: <span class="rb-meta">${esc(a.target)}</span>` : ''}</span><span class="rb-meta">${esc(a.actor_name || '')}</span></div>`).join('')}${rows.length > 5 ? `<div style="padding:10px 4px"><button type="button" class="sp-link" data-on-click="__h88">${SP.showLog ? 'Свернуть' : 'Показать всё · ' + rows.length}</button></div>` : ''}`;
 }
 const SP_BODY = { messages: spMessages, attachments: spAttachments, backups: spBackups, database: spDatabase, calls: spCalls, github: spGithub, history: spHistory };
-function spSug2(text, btn, fn, arg) { return `<div class="sp-sg"><span>${text}</span><button type="button" class="btn btn-ghost btn-sm" data-on-click="${fn}" data-a-click="${esc(JSON.stringify([arg]))}" style="color:var(--c-primary)">${btn}</button></div>`; }
+function spSug2(text, btn, fn, arg) { return `<div class="sp-sg"><span>${text}</span><button type="button" class="btn btn-ghost btn-sm" data-on-click="${actName('click', fn)}" data-a-click="${esc(JSON.stringify([arg]))}" style="color:var(--c-primary)">${btn}</button></div>`; }
 const SP_SIDE = {
   messages: () => `<h5>Как это работает</h5><div class="st-ex" style="margin:0">${stEditExample()}</div><div class="st-cmp" style="margin-top:12px"><span>Для сравнения:</span><span>WhatsApp: <b>15 минут</b></span><span>Telegram: <b>48 часов</b></span></div>`,
   attachments: () => {
@@ -6018,7 +6028,7 @@ function lkkListHtml() {
   const strip = ssh.on
     ? `<div class="lkk-ssh on"><div class="lkk-ic">${lkkIc('shield')}</div><div class="lkk-tx"><b>Управление без пароля включено</b><span>Ограниченный ключ ${fp(ssh.fp)} на сервере LiveKit ${fp(ssh.host)}, с ${lkkDate(ssh.since)}. Он умеет только добавлять и удалять пары и перезапускать LiveKit.</span></div><button type="button" class="btn btn-ghost btn-sm lkk-red" data-on-click="lkkSshOffOpen">Закрыть доступ</button></div>`
     : `<div class="lkk-ssh"><div class="lkk-ic">${lkkIc('lock')}</div><div class="lkk-tx"><b>Управление без пароля не настроено</b><span>Чтобы создавать и отзывать пары, админке нужен вход на сервер LiveKit. Настройте его один раз: пароль не сохранится, на сервер встанет ограниченный ключ.</span></div><button type="button" class="btn ux-solid btn-sm" data-on-click="lkkSshOnOpen">Настроить</button></div>`;
-  const act = (a, id, ic, label, cls = '', dis = false) => `<button type="button" class="btn btn-ghost btn-sm ${cls}" ${dis ? 'disabled' : ''} data-on-click="${a}" data-a-click="${esc(JSON.stringify([id]))}">${lkkIc(ic)}${label}</button>`;
+  const act = (a, id, ic, label, cls = '', dis = false) => `<button type="button" class="btn btn-ghost btn-sm ${cls}" ${dis ? 'disabled' : ''} data-on-click="${actName('click', a)}" data-a-click="${esc(JSON.stringify([id]))}">${lkkIc(ic)}${label}</button>`;
   const main = `<div class="lkk-row main"><div class="lkk-ic">${lkkIc('key')}</div><div class="lkk-nm"><b>Основная пара</b><span class="lkk-chip info">этот сервер</span></div><div class="lkk-meta"><span class="mono">${esc(lkkMask(SP.calls.cfg?.key || 'APIxxxxxxxxx'))}</span><span>Используют ваши клиенты и сервер. Отозвать нельзя</span></div><div class="lkk-act">${act('lkkPwOpen', 'main:copy', 'copy', 'Копировать')}${act('lkcOpen', '', 'eye', 'Данные')}</div></div>`;
   const rows = d.keys.map(k => `<div class="lkk-row${k.off ? ' off' : ''}"><div class="lkk-ic">${lkkIc(k.off ? 'ban' : 'srv')}</div><div class="lkk-nm"><b>${esc(k.name)}</b>${k.off ? '<span class="lkk-chip off">отозвана</span>' : '<span class="lkk-chip ok">активна</span>'}</div><div class="lkk-meta"><span class="mono">${esc(lkkMask(k.key))}</span><span>${k.off ? 'выдана ' + lkkDate(k.created) + ', отозвана ' + lkkDate(k.when) : 'создана ' + lkkDate(k.created)}</span></div><div class="lkk-act">${k.off
     ? act('lkkPurge', k.id, 'trash', 'Удалить', 'lkk-red')
@@ -6038,7 +6048,7 @@ function lkkClose() { if (LKK.m === 'run') return; if (LKK.m && LKK.m !== 'ext')
 function lkkF(k, v) { LKK[k] = v; if (k === 'name') { const b = document.getElementById('lkk-go'); if (b) b.disabled = !v.trim(); } }
 function lkkH(k, v) { LKK.f[k] = v; }
 function lkkKey(ev, fn) { if (ev.key === 'Enter') window[fn]?.(); }
-const lkkInp = (id, label, v, type, ph, on, extra = '') => `<div class="fg" ${extra}><label>${label}</label><input id="${id}" type="${type}" value="${esc(v)}" placeholder="${esc(ph)}" autocomplete="${type === 'password' ? 'current-password' : 'off'}" spellcheck="false" data-on-input="${on[0]}" data-a-input="${esc(JSON.stringify(on[1]))}"></div>`;
+const lkkInp = (id, label, v, type, ph, on, extra = '') => `<div class="fg" ${extra}><label>${label}</label><input id="${id}" type="${type}" value="${esc(v)}" placeholder="${esc(ph)}" autocomplete="${type === 'password' ? 'current-password' : 'off'}" spellcheck="false" data-on-input="${actName('input', on[0])}" data-a-input="${esc(JSON.stringify(on[1]))}"></div>`;
 const lkkApwF = () => lkkInp('lkk-apw', 'Ваш пароль администратора', LKK.apw, 'password', '••••••••', ['lkkF', ['apw', '__value']]);
 function lkkRender() {
   const box = document.getElementById('lkkeys-box'); if (!box) return;
@@ -6097,7 +6107,7 @@ async function lkkRevGo() {
   const k = LKK.d.keys.find(x => x.id === LKK.id); if (!k) return;
   const r = await lkkRun(`Отзываем «${k.name}»`, ['Удаляем пару из конфига LiveKit', 'Перезапускаем LiveKit', 'Проверяем запуск LiveKit'], () => api('POST', '/api/admin/calls/keys/' + encodeURIComponent(k.id) + '/revoke'));
   if (r?.error) { lkkOpen('rev', { err: r.error }); return; }
-  LKK.d = r.view; spRender(); lkkOpen('ext'); toast(`Доступ «${k.name}» отозван`, 'success');
+  LKK.d = r.view; spRender(); lkkOpen('ext'); toast(`Доступ «${esc(k.name)}» отозван`, 'success');
 }
 async function lkkPurge(id) {
   const r = await api('DELETE', '/api/admin/calls/keys/' + encodeURIComponent(id));
@@ -6184,7 +6194,7 @@ function dcDelta(a, b, per) {
   const p = dcPct(a, b), cls = p === 0 ? 'dc-eq' : p > 0 ? 'dc-up' : 'dc-dn';
   return `<span class="dc-dl ${cls}" title="${a} против ${b} за ${DC_PER[per][2]}">${p > 0 ? DC_I.up : p < 0 ? DC_I.dn : ''}${Math.abs(p)}%</span>`;
 }
-const dcSeg = (items, cur, fn, cls = 'dc-seg') => `<div class="${cls}" role="group">${items.map(x => `<button type="button" aria-pressed="${cur === x[0]}" data-on-click="${fn}" data-a-click="${esc(JSON.stringify([`${x[0]}`]))}">${x[1]}</button>`).join('')}</div>`;
+const dcSeg = (items, cur, fn, cls = 'dc-seg') => `<div class="${cls}" role="group">${items.map(x => `<button type="button" aria-pressed="${cur === x[0]}" data-on-click="${actName('click', fn)}" data-a-click="${esc(JSON.stringify([`${x[0]}`]))}">${x[1]}</button>`).join('')}</div>`;
 const dcPeriods = Object.keys(DC_PER).map(k => [k, DC_PER[k][0]]);
 const dcLab = (t, per) => { const d = new Date(t * 1000); return per === 'day' ? String(d.getHours()).padStart(2, '0') + ':00' : per === 'week' ? ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][d.getDay()] : String(d.getDate()).padStart(2, '0'); };
 const dcStep = per => per === 'day' ? 4 : per === 'week' ? 1 : 5;
@@ -6226,8 +6236,8 @@ function dcShell(o) {
     <div class="cdv-ttl">${dot}<b>${title}</b><span class="cdv-sub">${sub}</span></div>
     <div class="dc-cmp ${cmpCls}">${cmp}</div>
     ${dcSeg(dcPeriods, p, fn + 'Period')}
-    <button type="button" class="dc-pbtn" data-on-click="${fn}Cycle" aria-label="Период: ${DC_PER[p][0]}. Нажмите, чтобы сменить">${DC_PER[p][0]}${DC_I.cyc}</button>
-    <button type="button" class="cdv-tg" aria-expanded="${st.open}" aria-label="${st.open ? 'Свернуть' : 'Развернуть'}" data-on-click="${fn}Toggle">${DC_I.chev}</button>
+    <button type="button" class="dc-pbtn" data-on-click="${actName('click', fn + 'Cycle')}" aria-label="Период: ${DC_PER[p][0]}. Нажмите, чтобы сменить">${DC_PER[p][0]}${DC_I.cyc}</button>
+    <button type="button" class="cdv-tg" aria-expanded="${st.open}" aria-label="${st.open ? 'Свернуть' : 'Развернуть'}" data-on-click="${actName('click', fn + 'Toggle')}">${DC_I.chev}</button>
   </div>${live}
   <div class="cdv-w${st.open ? ' dc-open' : ''}"${st.open ? '' : ' inert'}><div class="cdv-in">${dcSeg(dcPeriods, p, fn + 'Period', 'dc-seg dc-mp')}${body}</div></div>`;
 }
@@ -6428,7 +6438,7 @@ function fdRender() {
   const lab = (t, tp) => `<span class="fd-lab">${t}${tp ? tip(tp) : ''}</span>`;
   // значение с правкой по карандашу: в режиме правки поле и кнопки «сохранить» / «отмена»
   const field = (key, val, ph, save) => FD.edit === key
-    ? `<div class="fd-ed wide"><input id="fd-${key}" maxlength="${key === 'name' ? 60 : 200}" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off" aria-label="${key === 'name' ? 'Имя системы' : 'Адрес для соединений'}" data-on-keydown="__h89" data-a-keydown="${esc(JSON.stringify([save]))}"><button type="button" class="fd-ib ok" aria-label="Сохранить" data-on-click="${esc(save)}">${I.check}</button><button type="button" class="fd-ib" aria-label="Отмена" data-on-click="fdEdit" data-a-click='[null]'>${I.x}</button></div>`
+    ? `<div class="fd-ed wide"><input id="fd-${key}" maxlength="${key === 'name' ? 60 : 200}" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off" aria-label="${key === 'name' ? 'Имя системы' : 'Адрес для соединений'}" data-on-keydown="__h89" data-a-keydown="${esc(JSON.stringify([save]))}"><button type="button" class="fd-ib ok" aria-label="Сохранить" data-on-click="${actName('click', esc(save))}">${I.check}</button><button type="button" class="fd-ib" aria-label="Отмена" data-on-click="fdEdit" data-a-click='[null]'>${I.x}</button></div>`
     : `<div class="fd-ed"><span class="v${key === 'url' ? ' fd-mono' : ''}${val ? '' : ' none'}">${val ? esc(key === 'url' ? val.replace(/^https?:\/\//, '') : val) : 'не задан'}</span><button type="button" class="fd-ib" aria-label="Изменить" data-on-click="fdEdit" data-a-click="${esc(JSON.stringify([`${key}`]))}">${I.pen}</button></div>`;
   const side = ok
     ? `<div class="fd-me"><div class="fd-top"><span class="fd-gl">${I.globe}</span><div class="fd-tn">${FD.edit === 'name' ? field('name', me.name || '', 'Например, Склад-Логистика', 'fdSaveName') : `<div class="fd-ed fd-big"><span class="v">${esc(me.name || me.id)}</span><button type="button" class="fd-ib" aria-label="Изменить имя" data-on-click="fdEdit" data-a-click='["name"]'>${I.pen}</button></div>`}<span class="fd-sm">Этот сервер${tip('Имя видят администраторы подключённых серверов в списке соединений. Обычным людям название не показывается.')}</span></div></div>
@@ -7116,7 +7126,7 @@ function caRender() {
   if (currentPage !== 'calls') return;
   const page = document.getElementById('page-body'), sm = CALOG.sum || { ok: 0, minutes: 0, group: 0, video: 0, recorded: 0 };
   const per = [['day', 'Сутки'], ['week', 'Неделя'], ['month', 'Месяц'], ['all', 'Всё время']], kinds = [['all', 'Все'], ['direct', 'Личные'], ['group', 'Групповые']];
-  const seg = (items, cur, fn) => `<div class="ub-sort" role="group">${items.map(([k, t]) => `<button type="button" aria-pressed="${cur === k}" data-on-click="${fn}" data-a-click="${esc(JSON.stringify([k]))}">${t}</button>`).join('')}</div>`;
+  const seg = (items, cur, fn) => `<div class="ub-sort" role="group">${items.map(([k, t]) => `<button type="button" aria-pressed="${cur === k}" data-on-click="${actName('click', fn)}" data-a-click="${esc(JSON.stringify([k]))}">${t}</button>`).join('')}</div>`;
   const keepTop = page.querySelector('#cl-list')?.scrollTop || 0;
   uxKeepFocus(() => {
     page.innerHTML = `<div class="ub" id="cl-page">
@@ -7204,7 +7214,7 @@ function caDetail(r) {
     if (an) people.push({ name: nm(an.u), dev: det.dev && det.dev[an.u], sec: r.duration });
   }
   if (!people.length) { const list = grp ? r.members : [r.caller, r.callee].filter(Boolean); list.forEach(n => people.push({ name: esc(n), dev: '', sec: grp ? 0 : r.duration })); }
-  const ini = n => esc(String(n).replace(/&[^;]+;/g, '').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase());
+  const ini = n => esc(initials(String(n).replace(/&[^;]+;/g, '')));
   const pe = people.map(p => `<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px"><span style="width:24px;height:24px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex:none">${ini(p.name)}</span><span style="min-width:0">${p.name}</span>${p.dev ? `<span class="rb-meta">${esc(p.dev)}</span>` : ''}<span class="rb-meta" style="margin-left:auto;font-variant-numeric:tabular-nums">${p.sec > 0 ? caDur(p.sec) : ''}</span></div>`).join('');
   const head = t => `<h4>${t}</h4>`;
   const left = evs.length ? evs.join('') : '<span class="rb-meta">Подробности этого звонка не сохранились: хронология ведётся с версии s2.43.0.</span>';

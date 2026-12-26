@@ -251,6 +251,7 @@
     o.btn._voice = true;
     const { btn, field, host } = o;
     btn.classList.add('vr-btn');
+    btn.setAttribute('aria-label', 'Отправить или записать голосовое');
     btn.classList.toggle('vr-off', !enabled); mounted.add(btn);
     field.classList.add('vr-field');
     if (o.row) o.row.classList.add('vr-row');

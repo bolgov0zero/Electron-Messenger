@@ -30,8 +30,29 @@ function cleanVoice(att) {
   const wave = (Array.isArray(v.wave) ? v.wave : []).slice(0, 64).map(n => Math.min(31, Math.max(0, Math.round(Number(n)) || 0)));
   return { url: att.url, name: 'voice', mime, size: Math.max(0, Math.floor(Number(att.size)) || 0), voice: { dur, wave } };
 }
+// Поля вложения, которые клиенты вставляют в разметку. Адрес — только свой файл без знаков, которыми можно
+// выйти из атрибута; остальное — ожидаемых типов. Применяется при приёме и при каждой выдаче (и к старым записям).
+const SAFE_URL = /^\/files\/(?!.*\.\.)[^"'<>`\\\s?#\/]+$/;
+function safe(att) {
+  if (!att || typeof att !== 'object' || Array.isArray(att)) return null;
+  const o = { ...att };
+  for (const k of ['url', 'thumb']) if (o[k] != null && !(typeof o[k] === 'string' && SAFE_URL.test(o[k]))) delete o[k];
+  for (const k of ['size', 'width', 'height']) if (o[k] != null && !Number.isFinite(o[k])) { if (Number.isFinite(Number(o[k]))) o[k] = Number(o[k]); else delete o[k]; }
+  for (const k of ['name', 'fiv']) if (o[k] != null && typeof o[k] !== 'string') delete o[k];
+  if (o.mime != null && !(typeof o.mime === 'string' && /^[\w.+\/;=\- ]*$/.test(o.mime))) o.mime = '';
+  if (o.voice != null) o.voice = { dur: Number(o.voice.dur) || 1, wave: (Array.isArray(o.voice.wave) ? o.voice.wave : []).slice(0, 64).map(n => Number(n) || 0) };
+  if (o.gif != null && Object.values(o.gif).some(v => typeof v === 'string' && v !== o.gif.title && /["'<>`\\\s]/.test(v))) delete o.gif;
+  if (o.more != null) o.more = (Array.isArray(o.more) ? o.more : []).map(safe).filter(x => x && (x.url || x.expired || x.unavailable));
+  return o;
+}
+
 // Вложение от клиента: лишнее в more отбрасываем
 function sanitize(att) {
+  if (att && typeof att === 'object' && att.voice === undefined && att.gif === undefined && !att.enc) {
+    // Файл без допустимого адреса — не вложение (пересылка стёртого файла адреса не несёт и проходит)
+    if (att.url != null && !(typeof att.url === 'string' && SAFE_URL.test(att.url))) return null;
+    att = safe(att);
+  }
   if (att && typeof att === 'object' && att.voice !== undefined) return cleanVoice(att);
   if (!att || typeof att !== 'object' || !('more' in att)) return att;
   const { more, ...rest } = att;
@@ -50,6 +71,8 @@ const previewOf = u => (typeof u === 'string' && /\.(jpe?g|png|webp)$/i.test(u))
 const urls = att => list(att).flatMap(a => [a.url, a.thumb, previewOf(a.url)]).filter(u => typeof u === 'string' && u);
 // Помечает недоступные (стёртые с диска) файлы
 function markExpired(att) {
+  if (!att) return att;
+  att = safe(att);
   if (!att) return att;
   const gone = a => a.url && !fs.existsSync(path.join(FILES_DIR, path.basename(a.url)));
   const out = gone(att) ? { ...att, expired: true } : { ...att };
@@ -70,4 +93,4 @@ async function release(att, exceptMsgId) {
 function purge(att) {
   urls(att).forEach(u => { const p = path.join(FILES_DIR, path.basename(u)); try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch {} });
 }
-module.exports = { MAX_MORE, sanitize, list, urls, markExpired, release, purge };
+module.exports = { MAX_MORE, safe, sanitize, list, urls, markExpired, release, purge };

@@ -143,8 +143,12 @@ function sendPresence(viewing) {
 }
 
 // ── PAGINATION ──
-let _loadingMore = false; // флаг чтобы не делать двойной запрос
-let _loadingChatId = null;
+let _loadingMore = null;   // токен идущей догрузки: ответ с чужим токеном отбрасывается
+let _loadingChatId = null; // чат, история которого сейчас грузится
+let _openRun = 0;          // поколение ленты: растёт при каждом открытии и перезагрузке, ответы прошлых отбрасываются
+let _loadBuf = [];         // события, пришедшие по WS, пока лента грузилась: применяются после отрисовки
+let _feedStale = false;    // лента из сохранённого хвоста или не загрузилась: при появлении связи перезагрузить
+let _chatAbort = new AbortController();   // запросы истории открытого чата: при смене чата отменяются
 
 // ── AVATAR CACHE ──
 const _avatarCache = new Map(); // url -> true (loaded) | false (error)
@@ -180,7 +184,9 @@ function escapeRegExp(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 // сопоставляем не по регэкспу вида «слово», а по реальным именам участников чата,
 // потому что insertMention вставляет отображаемое имя целиком, вплоть до пробелов.
 // Только участники текущего чата/группы/комнаты — не весь справочник людей
+let _mentionCache = { key: '', re: null };
 function highlightMentions(escapedText) {
+  if (!escapedText.includes('@')) return escapedText;   // у большинства сообщений упоминаний нет
   const members = _mentionMembers(true);
   if (!members || !members.length) return escapedText;
   const byName = new Map();
@@ -191,8 +197,12 @@ function highlightMentions(escapedText) {
     if (un && !byName.has(un)) byName.set(un, m);
   }
   if (!byName.size) return escapedText;
-  const names = [...byName.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp);
-  const re = new RegExp('@(' + names.join('|') + ')(?![\\wа-яёА-ЯЁ])', 'g');
+  const key = [...byName.keys()].join('\n');
+  if (key !== _mentionCache.key) {
+    const names = [...byName.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp);
+    _mentionCache = { key, re: new RegExp('@(' + names.join('|') + ')(?![\\wа-яёА-ЯЁ])', 'g') };
+  }
+  const re = _mentionCache.re;
   return escapedText.replace(re, (match, name) => {
     const m = byName.get(name);
     // Не переиспользуем «av-*» классы аватарки как есть: у них уже есть свои
@@ -216,7 +226,7 @@ function confirmLink() {
   closeModal('modal-link');
   window.open(url, '_blank', 'noopener,noreferrer');
 }
-function initials(n) { return (n||'?').split(' ').slice(0,2).map(w=>w[0]).join('').toUpperCase(); }
+function initials(n) { const s = String(n || '').trim(); return s.split(/\s+/).map(w => (w.match(/[\p{L}\p{N}]/u) || [''])[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || [...s][0] || '?'; }
 function fmtTime(ts) { return new Date(ts*1000).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'}); }
 function fmtChatListTime(ts) {
   const d = new Date(ts*1000), now = new Date();
@@ -265,13 +275,13 @@ function httpProto() { return /:\d+$/.test(S.server) ? 'http' : 'https'; }
 function wsProto()   { return /:\d+$/.test(S.server) ? 'ws'   : 'wss';   }
 
 // ── API ──
-async function api(method, path, body) {
+async function api(method, path, body, signal) {
   try {
     const res = await fetch(`${httpProto()}://${S.server}/api${path}`, {
       method,
       headers: { 'Content-Type':'application/json', ...(S.token?{Authorization:'Bearer '+S.token}:{}) },
       body: body ? JSON.stringify(body) : undefined,
-      signal: _fetchController.signal,
+      signal: signal || _fetchController.signal,
     });
     if (res.status === 401) {
       // Выходим только когда сессия действительно недействительна. Истёкший токен
@@ -281,13 +291,13 @@ async function api(method, path, body) {
       if (['revoked', 'banned', 'user_not_found'].includes(info.code)) { logout(); return null; }
       if (info.code === 'expired' && path !== '/auth/refresh') {
         const ok = await refreshToken();
-        if (ok) return api(method, path, body);
-        if (await keyLogin()) return api(method, path, body);
+        if (ok) return api(method, path, body, signal);
+        if (await keyLogin()) return api(method, path, body, signal);
         logout();
       }
       return null;
     }
-    return res.json();
+    return await res.json();   // await: не-JSON от прокси должен попасть в catch, а не уронить вызывающего
   } catch(e) {
     if (e?.name === 'AbortError') return null;
     diagOnce(`api:${method} ${path}`, `ОШИБКА: сервер не ответил на запрос ${method} ${path} (${e?.message || 'нет связи'})`);
@@ -704,7 +714,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
   });
   window.electron?.onLightboxAction?.(a => { if (a.type === 'forward') lbForwardItem(a.item); else if (a.type === 'delete') lbDeleteItem(a.item); });
-  window.electron?.onOpenChat(chatId => { const chat = S.chats.find(c=>c.id===chatId); if(chat) openChat(chatId); });
+  window.electron?.onOpenChat(openFromNotification);
   document.addEventListener('visibilitychange', refreshActivity);
   // Реальный фокус окна из main-процесса — авторитетный признак «пользователь смотрит».
   window.electron?.onWindowFocus?.(focused => { _winFocused = focused; refreshActivity(); });
@@ -778,6 +788,8 @@ function logout(intentional = false) {
   try { Object.keys(localStorage).filter(k => k.startsWith('cache_') || k.startsWith('outbox_')).forEach(k => localStorage.removeItem(k)); _outbox.length = 0; _outLoaded = false; _tailMem = null; clearTimeout(_tailT); } catch {}
   window.electron?.sessionClear?.();
   _fetchController.abort();
+  _chatAbort.abort();
+  _openRun++; _loadingChatId = null; _loadingMore = null; _loadBuf = [];
   _fetchController = new AbortController();
   closeSettings();
   if (S.ws) S.ws.close();
@@ -1285,7 +1297,7 @@ function setSidebarTab(tab) {
   if (_nb) {
     const c = tab === 'contacts';
     _nb.title = c ? 'Добавить контакт' : 'Новый чат';
-    _nb.setAttribute('data-on-click', c ? 'openAddContact' : 'openNewChat');
+    _nb.setAttribute('data-on-click', actName('click', c ? 'openAddContact' : 'openNewChat'));
     _nb.setAttribute('data-a-click', '[]');
     _nb.innerHTML = c ? NB_ICON_CONTACT : NB_ICON_CHAT;
   }
@@ -1619,7 +1631,7 @@ async function submitOwnPassword() {
 }
 
 // ── Основные ──
-const csTg = (on, fn, label, arg) => `<button type="button" class="cs-tg" role="switch" aria-checked="${on}" aria-label="${label}" data-on-click="${fn}" data-a-click="${esc(JSON.stringify(arg === undefined ? [] : [arg]))}"></button>`;
+const csTg = (on, fn, label, arg) => `<button type="button" class="cs-tg" role="switch" aria-checked="${on}" aria-label="${label}" data-on-click="${actName('click', fn)}" data-a-click="${esc(JSON.stringify(arg === undefined ? [] : [arg]))}"></button>`;
 function csPaneGeneral() {
   const sound = S.settings.soundEnabled !== false;
   return `<div class="cs-gt">Уведомления</div>
@@ -2062,6 +2074,13 @@ function tailLoad(chatId) {
 }
 
 let _loadChatsReq = 0;
+// Нажали на уведомление: чата может ещё не быть в списке (приложение только запустилось) — откроем после загрузки
+let _pendingOpen = null;
+function openFromNotification(chatId) {
+  if (findChatAny(chatId)) { _pendingOpen = null; openChat(chatId); }
+  else _pendingOpen = chatId;
+}
+
 async function loadChats() {
   await scLoadKeys();
   await loadAvatarIndex();
@@ -2090,6 +2109,7 @@ async function loadChats() {
   renderChatList();
   dropEmptyDirects();
   refreshActiveChatUi();
+  if (_pendingOpen && findChatAny(_pendingOpen)) openFromNotification(_pendingOpen);
   if (gmIsOpen()) { if (gmChat()) renderGroupProfile(true); else closeModal('modal-group'); }   // профиль группы открыт: обновляем состав
 }
 
@@ -2237,9 +2257,12 @@ function syncChatListKeyed(list, items) {
   const added = [];
   const seen = new Set();
   let prev = null;
+  // Узлы по ключу одним проходом: поиск селектором на каждую строку рос квадратично
+  const byKey = new Map();
+  [...list.children].forEach(ch => { if (ch.dataset.key && !byKey.has(ch.dataset.key)) byKey.set(ch.dataset.key, ch); });
   items.forEach(it => {
     seen.add(it.key);
-    let el = list.querySelector(`[data-key="${CSS.escape(it.key)}"]`);
+    let el = byKey.get(it.key);
     if (el && _chatRowCache.get(it.key) !== it.html) {
       const tmp = document.createElement('div');
       tmp.innerHTML = it.html;
@@ -2329,6 +2352,12 @@ function syncChatFilterUi() {
     b.classList.toggle('active', on);
     b.setAttribute('aria-selected', on);
   });
+}
+
+// Поток сообщений не должен пересобирать список на каждое: перерисовки за 50 мс склеиваются
+let _listT = null;
+function scheduleChatList() {
+  if (!_listT) _listT = setTimeout(() => { _listT = null; renderChatList(); }, 50);
 }
 
 function renderChatList() {
@@ -2514,7 +2543,7 @@ function renderChatRow(c) {
     ? renderStatus(lm.status) : '';
   const isActive = c.id===S.activeChatId || c.id===S.activeRoomId;
   if (c.invite) previewHtml = `<span style="color:var(--accent)">Приглашение в ${fedKind(c)}</span>`;
-  return `<div class="chat-item${isActive?' active':''}${c.invite?' invited':''}" data-chat-id="${c.id}" data-on-click="openChat" data-a-click="${esc(JSON.stringify([c.id]))}" data-on-contextmenu="showChatCtx" data-a-contextmenu="${esc(JSON.stringify(["__event", c.id]))}">
+  return `<div class="chat-item${isActive?' active':''}${c.invite?' invited':''}" data-chat-id="${c.id}" role="button" tabindex="0" data-on-click="openChat" data-a-click="${esc(JSON.stringify([c.id]))}" data-on-contextmenu="showChatCtx" data-a-contextmenu="${esc(JSON.stringify(["__event", c.id]))}">
     <div class="av-wrap">
       <div class="av av-md ${chatAvatarClass(c)}${c.type==='room' && c.has_topics?' av-sq':' av-round'}" data-av-chat="${c.id}">${chatIcon(c)}</div>
       ${typeof folderBadgeHtml === 'function' ? folderBadgeHtml(c) : ''}${dot}${fedDotHtml(c)}
@@ -2566,8 +2595,8 @@ function renderSearchRow(r) {
   const title = chat ? chatName(chat) : (r.sender_name || '');
   // Сообщения ботов хранят доверенный HTML (как и в самом пузыре, см. renderMsgIRC) —
   // экранировать их нельзя, иначе теги вроде <b> показываются как текст
-  const snip = (r.sender_is_bot ? (r.snippet || '') : esc(r.snippet || '')).replaceAll('\u0001', '<b>').replaceAll('\u0002', '</b>');
-  return `<div class="chat-item" data-on-click="openSearchResult" data-a-click="${esc(JSON.stringify([r.chat_id, r.id]))}">
+  const snip = (r.sender_is_bot ? Fmt.botHtml(r.snippet) : esc(r.snippet || '')).replaceAll('\u0001', '<b>').replaceAll('\u0002', '</b>');
+  return `<div class="chat-item" role="button" tabindex="0" data-on-click="openSearchResult" data-a-click="${esc(JSON.stringify([r.chat_id, r.id]))}">
     <div class="av av-md ${userAvatarColor(r.sender_id || 0)} av-round">${initials(r.sender_name || '?')}</div>
     <div class="info">
       <div class="ci-name" style="display:flex;align-items:center;gap:5px">
@@ -2632,7 +2661,7 @@ function topicRow(s) {
     ? ' style="background-image:url(\'' + avUrl('chats', s.id) + '\');background-size:cover;background-position:center"'
     : '';
   return '<div class="chat-item' + (S.activeTopicId === s.id ? ' active' : '') + '"' +
-    ' data-topic-id="' + s.id + '" data-on-click="openTopic" data-a-click="' + esc(JSON.stringify([s.id])) + '">' +
+    ' data-topic-id="' + s.id + '" role="button" tabindex="0" data-on-click="openTopic" data-a-click="' + esc(JSON.stringify([s.id])) + '">' +
     '<div class="av-wrap"><div class="av av-md av-round ' + avCls + '"' + avStyle + '>' +
       (s.has_avatar ? '' : '#') + '</div>' +
       ((mentions > 0 || unread > 0) ? '<span class="avb">' + (mentions > 0 ? '@' : (unread > 99 ? '99+' : unread)) + '</span>' : '') + '</div>' +
@@ -2756,7 +2785,6 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
   if (S.activeChatId && S.activeChatId !== chatId) dropEmptyDirect(S.activeChatId);
   // Поиск относится к одному чату: в другом он не открывается
   if (S.chatSearch && S.chatSearch.chatId !== chatId) S.chatSearch = null;
-  S.msgData.clear();
   let chat = S.chats.find(c=>c.id===chatId);
   // Тема не в S.chats — строим из S.topics
   if (!chat) {
@@ -2765,7 +2793,12 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
       if (sub) { chat = { id: chatId, type: 'room', name: sub.name, parent_id: Number(pid), members: [] }; break; }
     }
   }
-  if (chat?.has_topics) {
+  // Чата уже нет в списке (удалён, исключили): обновляем список и ничего не открываем
+  if (!chat) { loadChats(); return; }
+  // Всё, что ещё грузится для прошлой ленты, больше не нужно
+  const run = resetFeedRequests();
+  S.msgData.clear();
+  if (chat.has_topics) {
     // Комната с темами — показываем панель, не открываем чат напрямую
     S.activeChatId = null;
     S.activeRoomId = chatId;
@@ -2794,7 +2827,8 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
   S.chatHasMoreAfter = false;
   S.chatNewestId = null;
   S.statusApplied = {};
-  _loadingMore = false;
+  S.reactions = {}; S.msgStatus = {}; S.scMsgObjs.clear(); _rtCache.clear();   // кэши ленты — только открытого чата
+  _feedStale = false;
   releaseAnchor(); // удержание от прошлого чата не должно мешать новому
   releaseStick();
   // Счётчик не обнуляем: «прочитано» уходит по мере показа, остаток приходит от сервера
@@ -2811,7 +2845,7 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
   const addContactBtn = peerId && !isSysChat(chat) && needsContact(peerId) ? `<button class="addc-btn" id="ch-add-contact" data-on-click="addContactFromChat" data-a-click="${esc(JSON.stringify([peerId]))}"><svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.1" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg><span>Добавить контакт</span></button>` : '';
   S.activeInvite = !!chat.invite;
   const sub = (isTopic || isRoom || isGroup) ? groupSubHtml(chat) : (isSysChat(chat) ? 'Служебные уведомления' : peerId ? peerSubText(peerId) : 'Личный чат');
-  const nameClickable = (!chat.invite && (isGroup || (isRoom && !isTopic))) ? `style="cursor:pointer" data-on-click="openGroupInfo" data-a-click="${esc(JSON.stringify([chatId]))}"` : (peerId && !isSysChat(chat) ? `style="cursor:pointer" data-on-click="openProfile" data-a-click="${esc(JSON.stringify([peerId]))}"` : '');
+  const nameClickable = (!chat.invite && (isGroup || (isRoom && !isTopic))) ? `role="button" tabindex="0" style="cursor:pointer" data-on-click="openGroupInfo" data-a-click="${esc(JSON.stringify([chatId]))}"` : (peerId && !isSysChat(chat) ? `role="button" tabindex="0" style="cursor:pointer" data-on-click="openProfile" data-a-click="${esc(JSON.stringify([peerId]))}"` : '');
 
   const main = document.getElementById('chat-main');
   main.innerHTML = `
@@ -2882,7 +2916,7 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
               <div class="reply-bar-name" id="attach-preview-title">Вложение</div>
               <div class="att-list" id="att-list"></div>
             </div>
-            <button data-on-click="clearImagePreview" class="icon-btn" style="width:24px;height:24px">
+            <button aria-label="Убрать вложение" data-on-click="clearImagePreview" class="icon-btn" style="width:24px;height:24px">
               <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
             </button>
           </div>
@@ -2892,7 +2926,7 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
               <div class="reply-bar-name" id="reply-bar-name"></div>
               <div class="reply-bar-text" id="reply-bar-text"></div>
             </div>
-            <button data-on-click="hideReplyBar" class="icon-btn" style="width:24px;height:24px">
+            <button aria-label="Отменить ответ" data-on-click="hideReplyBar" class="icon-btn" style="width:24px;height:24px">
               <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
             </button>
           </div>
@@ -2901,13 +2935,13 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
               <div class="reply-bar-name" id="forward-bar-name"></div>
               <div class="reply-bar-text" id="forward-bar-text"></div>
             </div>
-            <button data-on-click="hideForwardBar" class="icon-btn" style="width:24px;height:24px">
+            <button aria-label="Отменить пересылку" data-on-click="hideForwardBar" class="icon-btn" style="width:24px;height:24px">
               <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
             </button>
           </div>
           <div id="edit-bar" style="display:none" class="input-edit-bar">
             <span>Редактирование</span>
-            <button data-on-click="cancelEdit" class="icon-btn" style="width:24px;height:24px;color:var(--accent)">
+            <button aria-label="Отменить редактирование" data-on-click="cancelEdit" class="icon-btn" style="width:24px;height:24px;color:var(--accent)">
               <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
             </button>
           </div>
@@ -2934,7 +2968,7 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
               </button>
               </div>
             </div>
-            <button class="send-btn" id="send-btn" data-on-click="sendOrEdit">
+            <button class="send-btn" id="send-btn" aria-label="Отправить" data-on-click="sendOrEdit">
               <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>
             </button>
           </div>
@@ -2975,49 +3009,23 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
     _loadingChatId = null;
     return;
   }
-  let data = await api('GET', aroundId
-    ? `/messages/chat/${chatId}?around=${aroundId}&limit=50`
-    : `/messages/chat/${chatId}?limit=50${forceBottom ? '' : '&anchor=unread'}`);
-  if (!data && !aroundId) data = tailLoad(chatId);                  // связи нет: показываем сохранённый хвост
-  else if (data && !aroundId && !data.hasMoreAfter) tailSave(chatId, data.messages);
-  // Игнорируем ответ если пока грузились — переключились на другой чат
-  if (data && S.activeChatId === chatId) {
-    S.chatHasMore = data.hasMore;
-    S.chatHasMoreAfter = !!data.hasMoreAfter;
-    S.chatOldestId = data.messages[0]?.id ?? null;
-    S.chatNewestId = data.messages[data.messages.length - 1]?.id ?? null;
-    renderMessages(data.messages);
-    outboxShowFor(chatId);
-    // Резерв под полосу ввода выставляем до постановки якоря, иначе он считается
-    // по ещё не зарезервированной высоте
-    watchComposerHeight();
-    watchTopHeight();
-    renderTyping(chatId);
-    // Закреплённые приходят вместе с историей
-    S.pins = data.pins || [];
-    _pinIdx = 0;
-    renderPinBar();
-    if (_pos && aroundId === _pos.id) {
-      requestAnimationFrame(() => { if (!restorePos(_pos)) scrollToMsg(aroundId, true); });
-    } else if (aroundId) {
-      requestAnimationFrame(() => scrollToMsg(aroundId, true));
-    } else {
-      const divider = insertUnreadDivider(data.first_unread_id);
-      setAnchor(divider && !forceBottom
-        ? { mode: 'el', id: data.first_unread_id, offset: 8 }
-        : { mode: 'bottom' });
-    }
-    setTimeout(() => sendRead(chatId), 350);
-    // Вешаем слушатель скролла для подгрузки старых сообщений
-    const msgsEl = document.getElementById('messages');
-    if (msgsEl) {
-      msgsEl.addEventListener('scroll', onMessagesScroll, { passive: true });
-      // Прокрутка к якорю прошла до подписки — состояние кнопки «вниз» считаем сами
-      onMessagesScroll();
-    }
+  try {
+    let data = await api('GET', aroundId
+      ? `/messages/chat/${chatId}?around=${aroundId}&limit=50`
+      : `/messages/chat/${chatId}?limit=50${forceBottom ? '' : '&anchor=unread'}`, undefined, _chatAbort.signal);
+    if (run !== _openRun) return;   // пока грузились, открыли другой чат или этот же заново
+    if (S.activeChatId !== chatId) return;
+    if (!Array.isArray(data?.messages)) {
+      // Связи нет или сервер ответил отказом: показываем сохранённый хвост, иначе — ошибку с повтором
+      const err = data?.error;
+      data = !err && !aroundId ? tailLoad(chatId) : null;
+      _feedStale = true;
+      if (!data) { showFeedError(chatId); if (err) loadChats(); }
+    } else if (!aroundId && !data.hasMoreAfter) tailSave(chatId, data.messages);
+    if (data) showFeed(chatId, data, { aroundId, pos: _pos, forceBottom });
+  } finally {
+    if (run === _openRun) { _loadingChatId = null; _loadBuf = []; }
   }
-  _loadingChatId = null;
-  // Восстанавливаем черновик (если не переключились на другой чат пока грузились)
   if (S.activeChatId !== chatId) return;
   const inputEl = document.getElementById('msg-input');
   if (inputEl) {
@@ -3025,6 +3033,96 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
     onMsgInput(inputEl, true);
   }
   inputEl?.focus();
+}
+
+// Новое поколение ленты: прошлые запросы истории отменяются, их ответы отбрасываются
+function resetFeedRequests() {
+  _chatAbort.abort();
+  _chatAbort = new AbortController();
+  _loadingChatId = null;
+  _loadingMore = null;
+  _loadBuf = [];
+  return ++_openRun;
+}
+
+// Отрисовка загруженной истории: общая для открытия чата и перезагрузки ленты
+function showFeed(chatId, data, { aroundId = null, pos = null, forceBottom = false } = {}) {
+  S.chatHasMore = data.hasMore;
+  S.chatHasMoreAfter = !!data.hasMoreAfter;
+  S.chatOldestId = data.messages[0]?.id ?? null;
+  S.chatNewestId = data.messages[data.messages.length - 1]?.id ?? null;
+  releaseAnchor(); releaseStick();
+  renderMessages(data.messages);
+  // Пришедшее, пока грузились, в ответе могло не оказаться
+  const buffered = _loadBuf; _loadBuf = []; _loadingChatId = null;
+  buffered.forEach(applyBuffered);
+  outboxShowFor(chatId);
+  // Резерв под полосу ввода выставляем до постановки якоря, иначе он считается
+  // по ещё не зарезервированной высоте
+  watchComposerHeight();
+  watchTopHeight();
+  renderTyping(chatId);
+  // Закреплённые приходят вместе с историей
+  S.pins = data.pins || [];
+  _pinIdx = 0;
+  renderPinBar();
+  if (pos && aroundId === pos.id) {
+    requestAnimationFrame(() => { if (!restorePos(pos)) scrollToMsg(aroundId, true, true); });
+  } else if (aroundId) {
+    // true в конце: окно вокруг сообщения уже загружено, повторно чат не открываем
+    requestAnimationFrame(() => scrollToMsg(aroundId, true, true));
+  } else {
+    const divider = insertUnreadDivider(data.first_unread_id);
+    setAnchor(divider && !forceBottom
+      ? { mode: 'el', id: data.first_unread_id }
+      : { mode: 'bottom' });
+  }
+  setTimeout(() => sendRead(chatId), 350);
+  const c = document.getElementById('messages');
+  if (!c) return;
+  c.addEventListener('scroll', onMessagesScroll, { passive: true });
+  // Прокрутка к якорю прошла до подписки — состояние кнопки «вниз» считаем сами
+  onMessagesScroll();
+}
+
+function showFeedError(chatId) {
+  const c = document.getElementById('messages');
+  if (!c) return;
+  c.innerHTML = `<div class="empty-state feed-error"><p>Не удалось загрузить переписку</p>
+    <button type="button" class="modal-btn-primary" data-on-click="openChat" data-a-click="${esc(JSON.stringify([chatId]))}">Повторить</button></div>`;
+  S.chatHasMoreAfter = true;   // новые сообщения не дописываем в пустую ленту, а своё отправленное перезагрузит чат
+}
+
+// Перезагружает только ленту открытого чата: шапка и поле ввода (набранное, ответ, вложения) остаются как были
+async function reloadFeed() {
+  const chatId = S.activeChatId;
+  if (!chatId || S.activeInvite || _loadingChatId === chatId) return;
+  const run = resetFeedRequests();
+  _loadingChatId = chatId;
+  try {
+    const data = await api('GET', `/messages/chat/${chatId}?limit=50&anchor=unread`, undefined, _chatAbort.signal);
+    if (run !== _openRun || S.activeChatId !== chatId || !Array.isArray(data?.messages)) return;   // остаётся то, что было
+    _feedStale = false;
+    S.reactions = {}; S.msgStatus = {};
+    if (!data.hasMoreAfter) tailSave(chatId, data.messages);
+    showFeed(chatId, data);
+  } finally {
+    // Если запрос не удался, накопленное по WS всё равно дописываем в прежнюю ленту
+    if (run === _openRun) { _loadingChatId = null; _loadBuf.splice(0).forEach(applyBuffered); }
+  }
+}
+
+// Событие, пришедшее во время загрузки: применяем к уже отрисованной ленте
+function applyBuffered(ev) {
+  if (ev.type === 'message') {
+    const m = ev.message;
+    if (m.chat_id !== S.activeChatId || S.chatHasMoreAfter) return;
+    appendMsg(m);
+    if (!(S.chatNewestId >= m.id)) S.chatNewestId = m.id;
+    tailPush(m.chat_id, m);
+  } else if (ev.type === 'message_edited') { if (ev.message.chat_id === S.activeChatId) updateMsgInDOM(ev.message); }
+  else if (ev.type === 'message_deleted') { if (ev.chat_id === S.activeChatId) markMessageDeleted(ev.chat_id, ev.message_id); }
+  else if (ev.type === 'reaction_update') applyReactions(ev.message_id, ev.counts);
 }
 
 // ── СМАЙЛЫ ──
@@ -3095,17 +3193,9 @@ function insertEmoji(em) {
 }
 
 // ── RENDER MESSAGES ──
-// Two messages are in the same "time group" if same sender and same HH:MM
 // Окно группировки: сообщения одного автора в пределах минуты идут одной серией —
-// без повторного имени, со временем у каждого и галочкой только у последнего
+// без повторного имени и аватара; время и галочки есть у каждого
 const GROUP_WINDOW_SEC = 60;
-
-function sameTimeGroup(a, b) {
-  if (!a || !b) return false;
-  if (a.sender_id !== b.sender_id) return false;
-  const ta = new Date(a.sent_at * 1000), tb = new Date(b.sent_at * 1000);
-  return ta.getHours() === tb.getHours() && ta.getMinutes() === tb.getMinutes() && ta.toDateString() === tb.toDateString();
-}
 
 // Разделитель «Непрочитанные сообщения» перед первым новым (как в Telegram).
 // Идентификатор приходит с сервера — считать его на клиенте нельзя: счётчик
@@ -3141,12 +3231,23 @@ function applyAnchor() {
     // Считаем по rect, а не по offsetTop: у сообщения свой offsetParent (группа дня),
     // и offsetTop дал бы смещение относительно неё, а не относительно ленты
     if (el) {
-      const shift = el.getBoundingClientRect().top - c.getBoundingClientRect().top - (_anchor.offset || 0);
+      const shift = el.getBoundingClientRect().top - c.getBoundingClientRect().top - feedTopInset(c) - 8;
       c.scrollTop = Math.max(0, c.scrollTop + shift);
       return;
     }
   }
   c.scrollTop = c.scrollHeight;
+}
+
+// Сколько сверху ленту закрывают шапка и плавающие строки (поиск, закреплённое)
+function feedTopInset(c) {
+  const top = c.getBoundingClientRect().top;
+  let inset = 0;
+  ['.chat-header', '#pin-bar', '.chat-search'].forEach(sel => {
+    const el = document.querySelector('#chat-main ' + sel);
+    if (el && el.offsetHeight) inset = Math.max(inset, el.getBoundingClientRect().bottom - top);
+  });
+  return inset;
 }
 
 function releaseAnchor() {
@@ -3161,6 +3262,7 @@ function releaseAnchor() {
   c?.removeEventListener('loadedmetadata', applyAnchor, true);
   c?.removeEventListener('error', applyAnchor, true);
   c?.removeEventListener('wheel', releaseAnchor);
+  c?.removeEventListener('pointerdown', releaseAnchor);
   c?.removeEventListener('touchmove', releaseAnchor);
   window.removeEventListener('keydown', _anchorKey);
 }
@@ -3199,6 +3301,7 @@ function setAnchor(anchor, ms = 2500) {
 
   // Прокрутка руками отменяет удержание
   c.addEventListener('wheel', releaseAnchor, { passive: true });
+  c.addEventListener('pointerdown', releaseAnchor, { passive: true });   // в том числе по полосе прокрутки
   c.addEventListener('touchmove', releaseAnchor, { passive: true });
   window.addEventListener('keydown', _anchorKey);
   _anchorTimer = setTimeout(releaseAnchor, ms);
@@ -3229,7 +3332,7 @@ function renderMessages(msgs) {
   if (!container) return;
   const chat = S.chats.find(c=>c.id===S.activeChatId);
   const isChatGroup = chat?.type==='group' || chat?.type==='room';
-  msgs.forEach(m => { if (m.reactions?.length) S.reactions[m.id] = m.reactions; });
+  msgs.forEach(m => { S.reactions[m.id] = m.reactions || []; });
   let html = '';
   let lastDate = '';
   let lastSenderId = null;
@@ -3246,10 +3349,9 @@ function renderMessages(msgs) {
     // grouped = same sender as previous, within 5 minutes, no day break
     const grouped = !dayChanged && m.sender_id === lastSenderId && (m.sent_at - lastSentAt) < GROUP_WINDOW_SEC;
     const next = msgs[i + 1];
-    const hideTime = !m.deleted && next && sameTimeGroup(m, next) && fmtDate(m.sent_at) === fmtDate(next.sent_at);
     const nextDayChanged = next ? fmtDate(next.sent_at) !== dateStr : true;
     const isLast = !next || nextDayChanged || next.sender_id !== m.sender_id || (next.sent_at - m.sent_at) >= GROUP_WINDOW_SEC;
-    html += renderMsg(m, isChatGroup, hideTime, grouped, isLast);
+    html += renderMsg(m, isChatGroup, grouped, isLast);
     lastSenderId = m.sender_id;
     lastSentAt = m.sent_at;
   });
@@ -3280,6 +3382,9 @@ function firstVisibleMsg(c) {
 
 // Лента не должна расти без конца: оставляем окно вокруг того, что читают, дальнее с обеих сторон выпадает
 // (подгрузится снова через loadMoreMessages / loadMoreAfter)
+function scheduleTrim() {
+  if (!_trimT) _trimT = setTimeout(() => { _trimT = null; feedTrim(); }, 500);
+}
 function feedTrim() {
   const c = document.getElementById('messages');
   if (!c || _loadingMore || _anchor || _loadingChatId) return;
@@ -3298,11 +3403,16 @@ function feedTrim() {
   if (lo + (n - hi) < 40) return;
   const y0 = ref.getBoundingClientRect().top;
   const drop = rows.slice(0, lo).concat(rows.slice(hi));
-  drop.forEach(r => r.remove());
+  drop.forEach(r => {
+    const id = +r.dataset.msgId;
+    if (id > 0) { S.msgData.delete(id); delete S.reactions[id]; delete S.msgStatus[id]; S.scMsgObjs.delete(id); _rtCache.delete(id); }
+    r.remove();
+  });
   c.querySelectorAll(':scope > .day-group').forEach(g => { if (!g.querySelector('[data-msg-id]')) g.remove(); });
   const left = [...c.querySelectorAll('[data-msg-id]')].filter(r => +r.dataset.msgId > 0);
   if (lo > 0) { S.chatHasMore = true; S.chatOldestId = +left[0]?.dataset.msgId || S.chatOldestId; }
   if (hi < n) { S.chatHasMoreAfter = true; S.chatNewestId = +left[left.length - 1]?.dataset.msgId || S.chatNewestId; }
+  reflowSeries();
   const d = ref.getBoundingClientRect().top - y0;
   if (Math.abs(d) > .5) c.scrollTop += d;
   onMessagesScroll();
@@ -3412,11 +3522,12 @@ function onMessagesScroll() {
   const btn = document.getElementById('scroll-bottom-btn');
   if (btn) btn.classList.toggle('visible', dist > 300 || !!S.chatHasMoreAfter);
   _lastScroll = performance.now();
-  if (!_trimT) _trimT = setTimeout(() => { _trimT = null; feedTrim(); }, 500);
+  scheduleTrim();
   scheduleRead(); updateDownBadge();
 }
 
 function scrollMessagesToBottom() {
+  releaseAnchor(); releaseStick();
   if (S.chatHasMoreAfter && S.activeChatId) { openChat(S.activeChatId, null, true); return; }
   const container = document.getElementById('messages');
   if (!container) return;
@@ -3425,11 +3536,12 @@ function scrollMessagesToBottom() {
 
 async function loadMoreMessages() {
   if (_loadingMore || !S.chatHasMore || !S.activeChatId || !S.chatOldestId) return;
-  _loadingMore = true;
-  const chatId = S.activeChatId;
-  const data = await api('GET', `/messages/chat/${chatId}?before=${S.chatOldestId}&limit=50`);
-  _loadingMore = false;
-  if (!data || S.activeChatId !== chatId) return;
+  const token = _loadingMore = {};
+  const chatId = S.activeChatId, run = _openRun;
+  const data = await api('GET', `/messages/chat/${chatId}?before=${S.chatOldestId}&limit=50`, undefined, _chatAbort.signal);
+  if (_loadingMore !== token) return;   // чат с тех пор открыли заново — это чужой ответ
+  _loadingMore = null;
+  if (run !== _openRun || S.activeChatId !== chatId || !Array.isArray(data?.messages)) return;
   const { messages, hasMore } = data;
   if (!messages.length) { S.chatHasMore = false; return; }
   S.chatHasMore = hasMore;
@@ -3441,11 +3553,12 @@ async function loadMoreMessages() {
 // Догрузка вниз — после перехода вглубь истории (поиск / цитата)
 async function loadMoreAfter() {
   if (_loadingMore || !S.chatHasMoreAfter || !S.activeChatId || !S.chatNewestId) return;
-  _loadingMore = true;
-  const chatId = S.activeChatId;
-  const data = await api('GET', `/messages/chat/${chatId}?after=${S.chatNewestId}&limit=50`);
-  _loadingMore = false;
-  if (!data || S.activeChatId !== chatId) return;
+  const token = _loadingMore = {};
+  const chatId = S.activeChatId, run = _openRun;
+  const data = await api('GET', `/messages/chat/${chatId}?after=${S.chatNewestId}&limit=50`, undefined, _chatAbort.signal);
+  if (_loadingMore !== token) return;
+  _loadingMore = null;
+  if (run !== _openRun || S.activeChatId !== chatId || !Array.isArray(data?.messages)) return;
   S.chatHasMoreAfter = !!data.hasMoreAfter;
   if (!data.messages.length) return;
   S.chatNewestId = data.messages[data.messages.length - 1].id;
@@ -3462,7 +3575,7 @@ function appendMessagesAfter(msgs, chatId) {
   if (!msgs.length) return;
   const chat = S.chats.find(c => c.id === chatId);
   const isChatGroup = chat?.type === 'group' || chat?.type === 'room';
-  msgs.forEach(m => { if (m.reactions?.length) S.reactions[m.id] = m.reactions; });
+  msgs.forEach(m => { S.reactions[m.id] = m.reactions || []; });
   // Продолжаем группировку от последнего отрендеренного сообщения
   const rendered = container.querySelectorAll('[data-msg-id]');
   const lastEl = rendered[rendered.length - 1];
@@ -3484,16 +3597,16 @@ function appendMessagesAfter(msgs, chatId) {
     }
     const grouped = !dayChanged && m.sender_id === lastSenderId && (m.sent_at - lastSentAt) < GROUP_WINDOW_SEC;
     const next = msgs[i + 1];
-    const hideTime = !m.deleted && next && sameTimeGroup(m, next) && fmtDate(m.sent_at) === fmtDate(next.sent_at);
     const nextDayChanged = next ? fmtDate(next.sent_at) !== dateStr : true;
     const isLast = !next || nextDayChanged || next.sender_id !== m.sender_id || (next.sent_at - m.sent_at) >= GROUP_WINDOW_SEC;
-    html += renderMsg(m, isChatGroup, hideTime, grouped, isLast);
+    html += renderMsg(m, isChatGroup, grouped, isLast);
     lastSenderId = m.sender_id; lastSentAt = m.sent_at;
   });
   if (lastDate !== '') html += `</div>`;
   container.insertAdjacentHTML('beforeend', html);
-  reflowSeries();
   mergeDayGroups(container);
+  reflowSeries();
+  scheduleTrim();
   scDecryptVisible();
 }
 
@@ -3502,7 +3615,9 @@ function prependMessages(msgs, chatId) {
   if (!container) return;
   const chat = S.chats.find(c => c.id === chatId);
   const isChatGroup = chat?.type === 'group' || chat?.type === 'room';
-  msgs.forEach(m => { if (m.reactions?.length) S.reactions[m.id] = m.reactions; });
+  msgs = msgs.filter(m => !container.querySelector(`.irc-msg[data-msg-id="${m.id}"]`));
+  if (!msgs.length) return;
+  msgs.forEach(m => { S.reactions[m.id] = m.reactions || []; });
 
   let html = '';
   let lastDate = '';
@@ -3521,7 +3636,7 @@ function prependMessages(msgs, chatId) {
     const next = msgs[i + 1];
     const nextDayChanged = next ? fmtDate(next.sent_at) !== dateStr : true;
     const isLast = !next || nextDayChanged || next.sender_id !== m.sender_id || (next.sent_at - m.sent_at) >= GROUP_WINDOW_SEC;
-    html += renderMsg(m, isChatGroup, false, grouped, isLast);
+    html += renderMsg(m, isChatGroup, grouped, isLast);
     lastSenderId = m.sender_id;
     lastSentAt = m.sent_at;
   });
@@ -3532,8 +3647,8 @@ function prependMessages(msgs, chatId) {
   // там, где браузер уже сдвинул ленту сам (scroll anchoring), лишняя запись обрывала бы инерцию
   const ref = firstVisibleMsg(container), y0 = ref ? ref.getBoundingClientRect().top : 0;
   container.insertAdjacentHTML('afterbegin', html);
+  mergeDayGroups(container);   // сначала дни, потом серии: серия не переходит границу группы дня
   reflowSeries();
-  mergeDayGroups(container);
   if (ref?.isConnected) { const d = ref.getBoundingClientRect().top - y0; if (Math.abs(d) > .5) container.scrollTop += d; }
   scDecryptVisible();
 }
@@ -3975,7 +4090,7 @@ function renderReactions(msgId) {
   if (!counts.length) return '';
   return `<div class="reactions">${counts.map(r => {
     const mine = String(r.user_ids || '').split(',').includes(String(S.user?.id));
-    return `<button class="reaction-btn${mine ? ' mine' : ''}" data-msg-id="${msgId}" data-reaction="${esc(r.reaction)}" data-on-click="sendReaction" data-a-click="${esc(JSON.stringify([msgId, `${r.reaction}`]))}">` +
+    return `<button class="reaction-btn${mine ? ' mine' : ''}" data-react-id="${msgId}" data-reaction="${esc(r.reaction)}" data-on-click="sendReaction" data-a-click="${esc(JSON.stringify([msgId, `${r.reaction}`]))}">` +
       `<span class="ra-emoji">${esc(r.reaction)}</span><span class="ra-count">${r.count}</span></button>`;
   }).join('')}</div>`;
 }
@@ -4058,7 +4173,7 @@ document.addEventListener('mouseover', e => {
   if (!btn || btn === _rtBtn) return;
   _rtHide();
   _rtBtn = btn;
-  const msgId = btn.dataset.msgId, reaction = btn.dataset.reaction;
+  const msgId = btn.dataset.reactId, reaction = btn.dataset.reaction;
   if (!msgId || !reaction) return;
   _rtTimer = setTimeout(async () => {
     try {
@@ -4081,19 +4196,21 @@ document.addEventListener('mouseout', e => {
 document.addEventListener('scroll', _rtHide, true);
 window.addEventListener('blur', _rtHide);
 
-function renderMsg(m, isChatGroup, hideTime = false, grouped = false, isLast = true) {
+function renderMsg(m, isChatGroup, grouped = false, isLast = true) {
   return renderMsgIRC(m, !grouped, isLast, isChatGroup);
 }
 
 // Пересчитывает границы серий по DOM: у первого сообщения серии выводится имя,
 // у последнего — аватарка и срезанный угол. Проще держать это одной функцией,
 // чем править классы соседей при каждой вставке, удалении и догрузке истории.
-function reflowSeries() {
+function reflowSeries(fromEl) {   // fromEl — менялось только это сообщение и ниже: выше не пересчитываем
   const container = document.getElementById('messages');
   if (!container) return;
   const msgs = [...container.querySelectorAll('.irc-msg[data-msg-id]')]
     .filter(el => el.querySelector('.msg-bubble'));
-  msgs.forEach((el, i) => {
+  const from = fromEl ? Math.max(0, msgs.indexOf(fromEl) - 2) : 0;
+  const each = fn => { for (let i = from; i < msgs.length; i++) fn(msgs[i], i); };
+  each((el, i) => {
     const sid = el.dataset.senderId, at = Number(el.dataset.sentAt);
     const day = el.closest('.day-group');
     const sameSeries = (other) => !!other && other.dataset.senderId === sid
@@ -4104,10 +4221,10 @@ function reflowSeries() {
   });
   // Реакция на не-последнем сообщении серии разрывает срезанный угол: он уходит
   // вниз у этого сообщения и повторяется сверху у следующего за ним.
-  msgs.forEach(el => {
+  each(el => {
     el.classList.toggle('irc-reaction-split', !!el.querySelector('.reactions') && !el.classList.contains('irc-tail'));
   });
-  msgs.forEach((el, i) => {
+  each((el, i) => {
     el.classList.toggle('irc-reaction-split-next', !!msgs[i - 1]?.classList.contains('irc-reaction-split'));
   });
 }
@@ -4181,6 +4298,10 @@ async function msgAction(msgId, id, device) {
   showActionToast(path === 'block' ? 'Устройство заблокировано' : 'Спасибо, устройство подтверждено');   // надпись у всех устройств сменится по событию message_edited
 }
 function renderMsgIRC(m, isFirst = true, isTail = true, isChatGroup = true) {
+  // Адреса вложений идут в разметку — проверяем все три места, где они бывают
+  if (m.attachment) m.attachment = Fmt.safeAttachment(m.attachment);
+  if (m.reply_attachment) m.reply_attachment = Fmt.safeAttachment(m.reply_attachment);
+  if (m.forward_data?.attachment) m.forward_data.attachment = Fmt.safeAttachment(m.forward_data.attachment);
   if (m.status && m.id > 0) S.msgStatus[m.id] = { ...m.status };
   const isSystem = m.sender_username === '__system__';
   if (m.id > 0 && !isSystem) S.msgData.set(m.id, { forwardData: m.forward_data || null, senderId: m.sender_id, senderName: m.sender_name, senderIsBot: !!m.sender_is_bot, text: m.text, attachment: m.attachment, linkPreview: m.link_preview || null });
@@ -4225,7 +4346,7 @@ function renderMsgIRC(m, isFirst = true, isTail = true, isChatGroup = true) {
     ? bubbleBody(m.text, lp, m.edited_at) : null;
   const bodyText0 = isDeleted ? '<em class="irc-deleted">Сообщение удалено</em>'
     : scLocked ? scSkelHtml(m.text)
-    : m.sender_is_bot ? effectiveText : linkifyText(effectiveText);
+    : m.sender_is_bot ? Fmt.botHtml(effectiveText) : linkifyText(effectiveText);
   const bodyText = bodyText0 + (isDeleted ? '' : msgActionsHtml(m));
   const statusIcon = mine && !isDeleted ? renderStatus(m.status) : '';
   const reactionsHtml = isDeleted ? '' : renderReactions(m.id);
@@ -4257,7 +4378,7 @@ function renderMsgIRC(m, isFirst = true, isTail = true, isChatGroup = true) {
       ${rThumbHtml}
       <div class="irc-reply-body">
         <div class="irc-reply-name">${esc(m.reply_sender_name || '')}</div>
-        <div class="irc-reply-text${m.reply_quote && !m.reply_deleted && !isSecretChat ? ' q' : ''}">${(m.reply_quote && !m.reply_deleted && !isSecretChat) ? esc(m.reply_quote) : m.reply_sender_is_bot ? (rTextRaw || '') : Fmt.rich(Fmt.noCode(rTextRaw || ''), { codeCls: 'md-code' })}</div>
+        <div class="irc-reply-text${m.reply_quote && !m.reply_deleted && !isSecretChat ? ' q' : ''}">${(m.reply_quote && !m.reply_deleted && !isSecretChat) ? esc(m.reply_quote) : m.reply_sender_is_bot ? Fmt.botHtml(rTextRaw) : Fmt.rich(Fmt.noCode(rTextRaw || ''), { codeCls: 'md-code' })}</div>
       </div>
     </div>` : '';
 
@@ -4266,7 +4387,7 @@ function renderMsgIRC(m, isFirst = true, isTail = true, isChatGroup = true) {
     // Пересланное вложение показывается превью, как обычное, под шапкой «Переслано от»
     const fa = fd.attachment, fdAtt = fa ? attachBlockHtml(fa) : '';
     const fdText = fd.text || (fa && !fdAtt ? '📎 ' + (fa.name || 'Файл') : '');
-    return `<div class="irc-reply irc-forward-block"><div class="irc-reply-body"><div class="irc-reply-name">Переслано от <b>${esc(fd.name || '')}</b></div>${fdText ? `<div class="irc-reply-text">${fd.is_bot ? fdText : Fmt.rich(Fmt.noCode(fdText), { codeCls: 'md-code' })}</div>` : ''}</div></div>${fdAtt}`;
+    return `<div class="irc-reply irc-forward-block"><div class="irc-reply-body"><div class="irc-reply-name">Переслано от <b>${esc(fd.name || '')}</b></div>${fdText ? `<div class="irc-reply-text">${fd.is_bot ? Fmt.botHtml(fdText) : Fmt.rich(Fmt.noCode(fdText), { codeCls: 'md-code' })}</div>` : ''}</div></div>${fdAtt}`;
   })() : '';
 
 
@@ -4307,9 +4428,9 @@ function renderMsgIRC(m, isFirst = true, isTail = true, isChatGroup = true) {
   const isVoice = !isDeleted && !!att?.voice && !!att.url && !att.expired;
   const posCls = (isVoice ? ' irc-voice' : '') + (isFirst ? ' irc-first' : '') + (isTail ? ' irc-tail' : '') + (emojiOnly ? ' emoji-msg' : '');
 
-  return `<div class="irc-msg${posCls}${m._optimistic?' msg-optimistic':''}${m._state==='failed'?' msg-failed':''}"${m._cid?` data-cid="${m._cid}"`:''}${mine?` data-mine="1"`:``}${isChatGroup?'':' data-dm="1"'} data-msg-id="${m.id}" data-sender-id="${m.sender_id}" data-sent-at="${m.sent_at}"${attDataAttrs}${m._optimistic?' data-optimistic="1"':''}
-    data-on-contextmenu="${isDeleted ? 'ctxNoop' : 'showCtxMenu'}" data-a-contextmenu="${esc(JSON.stringify(isDeleted ? [] : ['__event', m.id, m.sent_at, mine]))}"
-    data-on-dblclick="${isDeleted ? 'noop' : 'dblReply'}" data-a-dblclick="${esc(JSON.stringify(isDeleted ? [] : [m.id]))}">
+  return `<div class="irc-msg${posCls}${m._optimistic?' msg-optimistic':''}${m._state==='failed'?' msg-failed':''}"${m._cid?` data-cid="${m._cid}"`:''}${m.edited_at?` data-edited="${m.edited_at}"`:''}${mine?` data-mine="1"`:``}${isChatGroup?'':' data-dm="1"'} data-msg-id="${m.id}" data-sender-id="${m.sender_id}" data-sent-at="${m.sent_at}"${attDataAttrs}${m._optimistic?' data-optimistic="1"':''}
+    data-on-contextmenu="${actName('contextmenu', isDeleted ? 'ctxNoop' : 'showCtxMenu')}" data-a-contextmenu="${esc(JSON.stringify(isDeleted ? [] : ['__event', m.id, m.sent_at, mine]))}"
+    data-on-dblclick="${actName('dblclick', isDeleted ? 'noop' : 'dblReply')}" data-a-dblclick="${esc(JSON.stringify(isDeleted ? [] : [m.id]))}">
     <div class="irc-content">
       ${emojiOnly ? header : ''}
       <div class="bubble-row">
@@ -4339,11 +4460,11 @@ function attachBlockHtml(att) {
     const attUrl = `${httpProto()}://${S.server}${att.url}`;
     if (att.mime?.startsWith('image/')) {
       const _sz = szAttrs(att, attUrl);
-      attachHtml = `<div class="bubble-image${_sz.cls}"${_sz.st} data-lb-url="${attUrl}" data-lb-name="${esc(att.name||'image')}" data-lb-type="image" data-on-click="openLightboxEl" data-a-click='["__this"]'><img src="${httpProto()}://${S.server}${imgPreviewPath(att)}" loading="lazy"></div>`;
+      attachHtml = `<div class="bubble-image${_sz.cls}"${_sz.st} role="button" tabindex="0" aria-label="Открыть изображение" data-lb-url="${attUrl}" data-lb-name="${esc(att.name||'image')}" data-lb-type="image" data-on-click="openLightboxEl" data-a-click='["__this"]'><img src="${httpProto()}://${S.server}${imgPreviewPath(att)}" loading="lazy"></div>`;
     } else if (att.mime?.startsWith('video/')) {
       const posterUrl = att.thumb ? `${httpProto()}://${S.server}${att.thumb}` : '';
       const _szv = szAttrs(att, attUrl);
-      attachHtml = `<div class="bubble-image bubble-video${_szv.cls}"${_szv.st} data-lb-url="${attUrl}" data-lb-name="${esc(att.name||'video')}" data-lb-type="video" data-on-click="openLightboxEl" data-a-click='["__this"]'>
+      attachHtml = `<div class="bubble-image bubble-video${_szv.cls}"${_szv.st} role="button" tabindex="0" aria-label="Открыть видео" data-lb-url="${attUrl}" data-lb-name="${esc(att.name||'video')}" data-lb-type="video" data-on-click="openLightboxEl" data-a-click='["__this"]'>
         ${posterUrl ? `<img src="${posterUrl}" loading="lazy">` : `<video src="${attUrl}" preload="metadata" muted></video>`}
         <div class="bubble-video-play"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" fill="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><polygon points="6 3 20 12 6 21 6 3"/></svg></div>
       </div>`;
@@ -4355,7 +4476,7 @@ function attachBlockHtml(att) {
       const rightEl = isDone
         ? `<span class="bubble-file-open-label">Открыть</span>`
         : `<svg class="dl-icon" width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>`;
-      attachHtml = `<div class="bubble-file${isDone?' bubble-file-done':''}" data-att-url="${attUrl}" data-on-click="${clickAction[0]}" data-a-click="${esc(JSON.stringify(clickAction[1]))}">
+      attachHtml = `<div class="bubble-file${isDone?' bubble-file-done':''}" data-att-url="${attUrl}" data-on-click="${actName('click', clickAction[0])}" data-a-click="${esc(JSON.stringify(clickAction[1]))}">
         <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" style="flex-shrink:0" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>
         <div class="bubble-file-info"><div class="bubble-file-name">${esc(att.name||'Файл')}</div>${sizeFmt?`<div class="bubble-file-size">${sizeFmt}</div>`:''}</div>
         ${rightEl}
@@ -4417,6 +4538,7 @@ function releaseStick() {
   c?.removeEventListener('loadedmetadata', _stickDown, true);
   c?.removeEventListener('error', _stickDown, true);
   c?.removeEventListener('wheel', releaseStick);
+  c?.removeEventListener('pointerdown', releaseStick);
   c?.removeEventListener('touchmove', releaseStick);
   window.removeEventListener('keydown', _stickKey);
 }
@@ -4455,6 +4577,7 @@ function stickToBottom(container, newEl, m, distBefore) {
 
   // Прокрутка руками отменяет удержание
   container.addEventListener('wheel', releaseStick, { passive: true });
+  container.addEventListener('pointerdown', releaseStick, { passive: true });
   container.addEventListener('touchmove', releaseStick, { passive: true });
   window.addEventListener('keydown', _stickKey);
   _stickTimer = setTimeout(releaseStick, 2500);
@@ -4474,11 +4597,11 @@ function appendMsg(m) {
     const prevTime = parseInt(lastEl.dataset.sentAt || '0');
     // Группировка не работает через границу дней
     if (fmtDate(prevTime) === fmtDate(m.sent_at)) {
-      grouped = sameTimeGroup({ sender_id: prevSenderId, sent_at: prevTime }, m);
+      grouped = m.sender_id === prevSenderId && m.sent_at - prevTime < GROUP_WINDOW_SEC;
     }
   }
   const isChatGroupAppend = chat?.type==='group' || chat?.type==='room';
-  const msgHtml = renderMsg(m, isChatGroupAppend, false, grouped, true);
+  const msgHtml = renderMsg(m, isChatGroupAppend, grouped, true);
   const msgDate = fmtDate(m.sent_at);
   // Ищем последний .day-group; если его дата совпадает — дописываем сообщение туда, иначе создаём новый
   const groups = container.querySelectorAll(':scope > .day-group');
@@ -4493,8 +4616,9 @@ function appendMsg(m) {
   const allNewMsgs = container.querySelectorAll('[data-msg-id]');
   const newEl = allNewMsgs[allNewMsgs.length - 1];
   if (newEl && !m._optimistic) newEl.classList.add('msg-new');
-  reflowSeries();
+  reflowSeries(newEl);
   stickToBottom(container, newEl, m, distBefore);
+  scheduleTrim();
   scDecryptVisible();
 }
 
@@ -4502,8 +4626,10 @@ function updateMsgInDOM(m) {
   const el = document.querySelector(`[data-msg-id="${m.id}"]`);
   if (!el) return;
   const chat = S.chats.find(c=>c.id===S.activeChatId);
+  const lit = el.classList.contains('msg-highlight');
   el.outerHTML = renderMsg(m, chat?.type==='group' || chat?.type==='room',
-    false, !el.classList.contains('irc-first'), el.classList.contains('irc-tail'));
+    !el.classList.contains('irc-first'), el.classList.contains('irc-tail'));
+  if (lit) document.querySelector(`#messages .irc-msg[data-msg-id="${m.id}"]`)?.classList.add('msg-highlight');
   reflowSeries();
 }
 
@@ -5228,7 +5354,7 @@ function placeMsgCtx(menu, msgId, e, isMine) {
   menu.style.top = (my / m.k) + 'px';
   menu.style.animation = '';
   // Уже поставленные вами реакции подсвечены
-  const reacted = new Set([...document.querySelectorAll(`.reaction-btn.mine[data-msg-id="${msgId}"]`)].map(b => b.dataset.reaction));
+  const reacted = new Set([...document.querySelectorAll(`.reaction-btn.mine[data-react-id="${msgId}"]`)].map(b => b.dataset.reaction));
   EmojiPanel.showCapsule({ anchorX: anchorX / m.k, align, top: capY / m.k, reacted, onPick: ctxReact, lift: !!lift });
 }
 
@@ -5681,7 +5807,7 @@ function mediaTileHtml(a, cls) {
   const v = (a.mime || '').startsWith('video/');
   const poster = cls === 'bubble-image' && !v ? `${httpProto()}://${S.server}${imgPreviewPath(a)}` : a.thumb ? `${httpProto()}://${S.server}${a.thumb}` : (v ? '' : url);
   const _sz = cls === 'bubble-image' ? szAttrs(a, url) : { cls: '', st: '' };
-  return `<div class="${cls}${_sz.cls}"${_sz.st} data-lb-url="${esc(url)}" data-lb-name="${esc(a.name || (v ? 'video' : 'image'))}" data-lb-type="${v ? 'video' : 'image'}" data-on-click="openLightboxEl" data-a-click='["__this"]'>`
+  return `<div class="${cls}${_sz.cls}"${_sz.st} role="button" tabindex="0" aria-label="Открыть ${v ? 'видео' : 'изображение'}" data-lb-url="${esc(url)}" data-lb-name="${esc(a.name || (v ? 'video' : 'image'))}" data-lb-type="${v ? 'video' : 'image'}" data-on-click="openLightboxEl" data-a-click='["__this"]'>`
     + (poster ? `<img src="${esc(poster)}" loading="lazy">` : `<video src="${esc(url)}" preload="metadata" muted></video>`) + (v ? _PLAY_SVG : '') + '</div>';
 }
 function fileRowHtml(att) {
@@ -5694,7 +5820,7 @@ function fileRowHtml(att) {
   const rightEl = isDone
     ? `<span class="bubble-file-open-label">Открыть</span>`
     : `<svg class="dl-icon" width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>`;
-  return `<div class="bubble-file${isDone?' bubble-file-done':''}" data-att-url="${attUrl}" data-on-click="${clickAction[0]}" data-a-click="${esc(JSON.stringify(clickAction[1]))}">
+  return `<div class="bubble-file${isDone?' bubble-file-done':''}" data-att-url="${attUrl}" data-on-click="${actName('click', clickAction[0])}" data-a-click="${esc(JSON.stringify(clickAction[1]))}">
     <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" style="flex-shrink:0" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>
     <div class="bubble-file-info"><div class="bubble-file-name">${esc(att.name||'Файл')}</div>${sizeFmt?`<div class="bubble-file-size">${sizeFmt}</div>`:''}</div>
     ${rightEl}
@@ -5794,7 +5920,7 @@ function showDownloadSuccessToast() {
 function updateAttachmentButtons(url, localPath) {
   document.querySelectorAll(`.bubble-file[data-att-url="${CSS.escape(url)}"]`).forEach(el => {
     el.classList.add('bubble-file-done');
-    el.setAttribute('data-on-click', 'openDownloadedFile');
+    el.setAttribute('data-on-click', actName('click', 'openDownloadedFile'));
     el.setAttribute('data-a-click', JSON.stringify([localPath]));
     const icon = el.querySelector('.dl-icon');
     if (icon) icon.outerHTML = `<span class="bubble-file-open-label">Открыть</span>`;
@@ -5819,10 +5945,19 @@ async function downloadAttachment(url, filename) {
   }
 }
 
-function scrollToMsg(msgId, force = false) {
-  const el = document.querySelector(`[data-msg-id="${msgId}"]`);
-  // Сообщения нет в DOM (глубоко в истории) — перезагружаем чат окном вокруг него
-  if (!el) { if (S.activeChatId) openChat(S.activeChatId, msgId); return; }
+function scrollToMsg(msgId, force = false, loaded = false) {
+  let el = document.querySelector(`#messages .irc-msg[data-msg-id="${msgId}"]`);
+  if (!el) {
+    if (!S.activeChatId) return;
+    // Сообщения нет в DOM (глубоко в истории) — перезагружаем чат окном вокруг него
+    if (!loaded) { openChat(S.activeChatId, msgId); return; }
+    // Окно уже вокруг него, а самого нет (удалено, скрыто): остаёмся рядом и говорим об этом, без новых запросов
+    showActionToast('Сообщение недоступно');
+    const rows = [...document.querySelectorAll('#messages .irc-msg[data-msg-id]')];
+    el = rows.find(r => +r.dataset.msgId > msgId) || rows[rows.length - 1];
+    if (!el) return;
+  }
+  releaseAnchor(); releaseStick();   // свой переход не должен перебиваться удержанием
   const msgs = document.getElementById('messages');
   const rect = el.getBoundingClientRect();
   const containerRect = msgs ? msgs.getBoundingClientRect() : null;
@@ -6071,15 +6206,95 @@ function markMessageDeleted(chatId, messageId) {
 // После переподключения сверяем открытый чат с сервером: пока связи не было, сообщения могли удалить или
 // исправить, а события об этом устройство пропустило (догрузка идёт только по новым сообщениям)
 async function resyncOpenChat() {
+  const id = S.activeChatId, run = _openRun;
+  const ids = [...document.querySelectorAll('#messages .irc-msg[data-msg-id]')].map(r => +r.dataset.msgId).filter(n => n > 0);
+  if (!id || !ids.length) return;
+  const last = ids[ids.length - 1];
+  let after = ids[0] - 1;
+  for (let page = 0; page < 3; page++) {   // в окне ленты не больше FEED_MAX строк
+    const data = await api('GET', `/messages/chat/${id}?after=${after}&limit=200`, undefined, _chatAbort.signal);
+    if (run !== _openRun || S.activeChatId !== id || !data?.messages?.length) return;
+    data.messages.forEach(m => syncRow(id, m));
+    after = data.messages[data.messages.length - 1].id;
+    if (after >= last || !data.hasMoreAfter) return;
+  }
+}
+// Одно отрисованное сообщение приводим к тому, что на сервере
+function syncRow(chatId, m) {
+  const el = document.querySelector(`#messages .irc-msg[data-msg-id="${m.id}"]`);
+  if (!el) return;
+  if (m.deleted) { if (!el.querySelector('.irc-deleted')) markMessageDeleted(chatId, m.id); return; }
+  if (m.edited_at && el.dataset.edited !== String(m.edited_at)) updateMsgInDOM(m);
+  const key = list => JSON.stringify((list || []).map(r => [r.reaction, r.count, String(r.user_ids)]).sort());
+  if (key(S.reactions[m.id]) !== key(m.reactions)) applyReactions(m.id, m.reactions || []);
+  // Пока связи не было, «доставлено» и «прочитано» тоже проходили мимо
+  const wrap = document.querySelector(`#messages .irc-msg[data-msg-id="${m.id}"] .status-wrap`);
+  if (wrap && m.sender_id === S.user.id && m.status) { S.msgStatus[m.id] = { ...m.status }; wrap.innerHTML = renderStatus(m.status); }
+}
+// Пока связи не было, в открытом чате могли появиться, измениться и удалиться сообщения
+async function catchUpOpenChat() {
   const id = S.activeChatId;
-  if (!id) return;
-  const data = await api('GET', `/messages/chat/${id}?limit=200`);
-  if (!data?.messages || S.activeChatId !== id) return;
-  for (const m of data.messages) {
-    const el = document.querySelector(`#messages [data-msg-id="${m.id}"]`);
-    if (!el) continue;
-    if (m.deleted) { if (!el.querySelector('.irc-deleted')) markMessageDeleted(id, m.id); }
-    else if (m.edited_at && !el.querySelector('.edited-tag')) updateMsgInDOM(m);
+  if (!id || _loadingChatId === id) return;
+  // Лента из сохранённого хвоста или не загрузилась — загружаем заново
+  if (_feedStale) { reloadFeed(); return; }
+  await resyncOpenChat();
+  if (S.activeChatId !== id || S.chatHasMoreAfter || !S.chatNewestId) return;
+  const run = _openRun;
+  const c = document.getElementById('messages');
+  const atBottom = !!c && c.scrollHeight - c.scrollTop - c.clientHeight < 120;
+  const data = await api('GET', `/messages/chat/${id}?after=${S.chatNewestId}&limit=50`, undefined, _chatAbort.signal);
+  if (run !== _openRun || S.activeChatId !== id || !data?.messages?.length) return;
+  // Пропущено больше страницы у того, кто стоял внизу: открываем ленту на первом непрочитанном
+  if (data.hasMoreAfter && atBottom) { reloadFeed(); return; }
+  S.chatHasMoreAfter = !!data.hasMoreAfter;
+  S.chatNewestId = data.messages[data.messages.length - 1].id;
+  releaseAnchor(); releaseStick();
+  appendMessagesAfter(data.messages, id);
+  if (atBottom && c) c.scrollTop = c.scrollHeight;
+  onMessagesScroll();
+  updateUnreadTotal();
+}
+
+// Реакции сообщения сменились: перерисовываем их строку, не трогая остальное
+function applyReactions(message_id, counts) {
+  S.reactions[message_id] = counts;
+  _rtInvalidate(message_id); // состав изменился — тултип перезапросит имена
+  if (S.activeChatId) {
+    const msgEl = document.querySelector(`[data-msg-id="${message_id}"]`);
+    if (msgEl) {
+      const container = document.getElementById('messages');
+      const isAtBottom = container && (container.scrollHeight - container.scrollTop - container.clientHeight < 10);
+      const _rf = container ? firstVisibleMsg(container) : null, _ry = _rf ? _rf.getBoundingClientRect().top : 0;
+
+      const existing = msgEl.querySelector('.reactions');
+      const reactionsHtml = renderReactions(message_id);
+      if (existing) {
+        existing.outerHTML = reactionsHtml || '';
+      } else if (reactionsHtml) {
+        // Реакции лежат внутри пузыря, перед отметкой времени. Смайл без пузыря (.emoji-msg) держит их
+        // отдельной строкой под .bubble-row, как при полной отрисовке в renderMsgIRC.
+        const bubble = msgEl.classList.contains('emoji-msg') ? null : msgEl.querySelector('.msg-bubble');
+        if (bubble) {
+          const meta = bubble.querySelector(':scope > .irc-meta');
+          if (meta) meta.insertAdjacentHTML('beforebegin', reactionsHtml); else bubble.insertAdjacentHTML('beforeend', reactionsHtml);
+        } else {
+          const bubbleRow = msgEl.querySelector('.bubble-row');
+          if (bubbleRow) bubbleRow.insertAdjacentHTML('afterend', reactionsHtml);
+        }
+      }
+      // Появление/исчезновение реакции может разорвать срезанный угол серии
+      // (см. .irc-reaction-split в reflowSeries)
+      reflowSeries();
+
+      if (container) {
+        if (isAtBottom) container.scrollTop = container.scrollHeight;
+        else if (_rf?.isConnected) {
+          // Возвращаем на место то, что читают: реакция выше экрана сдвигает ленту, реакция на видимом сообщении — нет
+          const d = _rf.getBoundingClientRect().top - _ry;
+          if (Math.abs(d) > .5) container.scrollTop += d;
+        }
+      }
+    }
   }
 }
 
@@ -6125,6 +6340,8 @@ function connectWS() {
       const chat = S.chats.find(c=>c.id===chatId) || (parentId ? S.chats.find(c=>c.id===parentId) : null);
       if (!parentId && chat) chat.last_message = message;
       // Если мы вглуби истории (низ не догружен) — не аппендим, придёт при догрузке
+      // Лента этого чата ещё грузится: в ответе сервера сообщения может не оказаться
+      if (_loadingChatId === chatId) _loadBuf.push(data);
       if (S.activeChatId===chatId && !S.chatHasMoreAfter && _loadingChatId !== chatId) {
         // Убираем optimistic-заглушку если она есть (только для своих сообщений)
         if (message.sender_id === S.user.id && !message.client_id) {
@@ -6176,7 +6393,7 @@ function connectWS() {
         if (S.ws?.readyState===1) S.ws.send(JSON.stringify({type:'delivered', message_id:message.id}));
       }
       updateUnreadTotal();
-      renderChatList();
+      scheduleChatList();
       if (parentId && S.activeRoomId === parentId) renderTopicsPanel(parentId);
       if (!chat) loadChats();
     }
@@ -6186,6 +6403,7 @@ function connectWS() {
       const chat = S.chats.find(c=>c.id===m.chat_id);
       if (chat?.last_message?.id===m.id) chat.last_message = m;
       tailPatch(m);
+      if (_loadingChatId===m.chat_id) _loadBuf.push(data);
       if (S.activeChatId===m.chat_id) updateMsgInDOM(m);
       renderChatList();
     }
@@ -6195,6 +6413,7 @@ function connectWS() {
       const chat = S.chats.find(c=>c.id===chat_id);
       if (chat?.last_message?.id===message_id) chat.last_message = {...chat.last_message, deleted:1, text:'', attachment:null};
       tailPatch({ id: message_id, chat_id, deleted: 1, text: '', attachment: null });
+      if (_loadingChatId===chat_id) _loadBuf.push(data);
       if (S.activeChatId===chat_id) markMessageDeleted(chat_id, message_id);
       renderChatList();
     }
@@ -6235,8 +6454,11 @@ function connectWS() {
       // Если чат открыт — очищаем историю сообщений на экране
       if (S.activeChatId === data.chat_id) {
         S.messages = [];
+        resetFeedRequests();   // догрузка в пути вернула бы стёртое
         S.chatHasMore = false;
         S.chatOldestId = null;
+        S.chatHasMoreAfter = false;
+        S.chatNewestId = null;
         const container = document.getElementById('messages');
         if (container) container.innerHTML = '';
       }
@@ -6262,46 +6484,8 @@ function connectWS() {
     }
 
     if (data.type==='reaction_update') {
-      const { message_id, counts } = data;
-      S.reactions[message_id] = counts;
-      _rtInvalidate(message_id); // состав изменился — тултип перезапросит имена
-      if (S.activeChatId) {
-        const msgEl = document.querySelector(`[data-msg-id="${message_id}"]`);
-        if (msgEl) {
-          const container = document.getElementById('messages');
-          const isAtBottom = container && (container.scrollHeight - container.scrollTop - container.clientHeight < 10);
-          const _rf = container ? firstVisibleMsg(container) : null, _ry = _rf ? _rf.getBoundingClientRect().top : 0;
-
-          const existing = msgEl.querySelector('.reactions');
-          const reactionsHtml = renderReactions(message_id);
-          if (existing) {
-            existing.outerHTML = reactionsHtml || '';
-          } else if (reactionsHtml) {
-            // Реакции лежат внутри пузыря, перед отметкой времени. Смайл без пузыря (.emoji-msg) держит их
-            // отдельной строкой под .bubble-row, как при полной отрисовке в renderMsgIRC.
-            const bubble = msgEl.classList.contains('emoji-msg') ? null : msgEl.querySelector('.msg-bubble');
-            if (bubble) {
-              const meta = bubble.querySelector(':scope > .irc-meta');
-              if (meta) meta.insertAdjacentHTML('beforebegin', reactionsHtml); else bubble.insertAdjacentHTML('beforeend', reactionsHtml);
-            } else {
-              const bubbleRow = msgEl.querySelector('.bubble-row');
-              if (bubbleRow) bubbleRow.insertAdjacentHTML('afterend', reactionsHtml);
-            }
-          }
-          // Появление/исчезновение реакции может разорвать срезанный угол серии
-          // (см. .irc-reaction-split в reflowSeries)
-          reflowSeries();
-
-          if (container) {
-            if (isAtBottom) container.scrollTop = container.scrollHeight;
-            else if (_rf?.isConnected) {
-              // Возвращаем на место то, что читают: реакция выше экрана сдвигает ленту, реакция на видимом сообщении — нет
-              const d = _rf.getBoundingClientRect().top - _ry;
-              if (Math.abs(d) > .5) container.scrollTop += d;
-            }
-          }
-        }
-      }
+      if (_loadingChatId) _loadBuf.push(data);
+      applyReactions(data.message_id, data.counts);
     }
 
     if (data.type==='reaction_notify') {
@@ -6517,20 +6701,7 @@ function connectWS() {
     watchChat(findChatAny(S.activeChatId));
     loadBanners();
     api('GET', '/auth/refresh').then(d => { if (d?.token) { S.token = d.token; saveSession(); } });
-    resyncOpenChat();
-    // Догружаем сообщения, пришедшие в открытый чат во время разрыва соединения
-    const _ccId = S.activeChatId, _ccNewest = S.chatNewestId;
-    if (_ccId && _ccNewest && !S.chatHasMoreAfter) {
-      api('GET', `/messages/chat/${_ccId}?after=${_ccNewest}&limit=50`).then(data => {
-        if (!data?.messages?.length || S.activeChatId !== _ccId) return;
-        S.chatHasMoreAfter = !!data.hasMoreAfter;
-        S.chatNewestId = data.messages[data.messages.length - 1].id;
-        appendMessagesAfter(data.messages, _ccId);
-        if (isViewing() && S.ws?.readyState === 1) {
-          scheduleRead();
-        }
-      });
-    }
+    catchUpOpenChat();
     // Heartbeat: ловим «зомби»-сокеты (сон системы, обрыв VPN/NAT), когда TCP
     // не закрылся и readyState остаётся 1. Нет pong на ping — соединение мёртвое,
     // закрываем принудительно → onclose поднимет реконнект.
@@ -7135,7 +7306,7 @@ function renderModalUsers(containerId, multi, filter='') {
   // Людей с других серверов нельзя добавить в группу и позвать в секретный чат: с ними только обычная личная переписка
   const list = S.allUsers.filter(u=>isPickable(u)&&!(u.federated&&((multi&&u.rel!=='ws')||S.ncKind==='secret'))&&(!filter||u.display_name.toLowerCase().includes(filter)||u.username.toLowerCase().includes(filter)));
   container.innerHTML = list.map(u=>`
-    <div class="pp-row${multi&&S.ncSelected?.has(u.id)?' on':''}" data-uid="${u.id}" data-on-click="${multi ? 'toggleModalUser' : S.ncKind==='secret' ? 'startSecret' : 'startDirect'}" data-a-click="${esc(JSON.stringify([u.id]))}">
+    <div class="pp-row${multi&&S.ncSelected?.has(u.id)?' on':''}" data-uid="${u.id}" data-on-click="${actName('click', multi ? 'toggleModalUser' : S.ncKind==='secret' ? 'startSecret' : 'startDirect')}" data-a-click="${esc(JSON.stringify([u.id]))}">
       ${ppAvHtml(u)}
       <div class="pp-col"><div class="pp-line"><span class="pp-name">${esc(u.display_name)}</span>${u.tag?`<span class="pp-tag ${senderNameClass(u.tag)}">${esc(u.tag)}</span>`:''}</div>${wsTag(u)}</div>
       ${multi ? '<span class="pp-chk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>' : ''}
@@ -7224,8 +7395,8 @@ async function scLoadKeys() {
   for (const [chatId, p] of Object.entries(S.scPendingSaved)) {
     if (p.expiresAt < Date.now()) { delete S.scPendingSaved[chatId]; continue; }
     try {
-      const privateKey = await crypto.subtle.importKey('pkcs8', scUnB64(p.pkcs8), SC_ECDH, true, ['deriveKey']);
-      S.scPending[chatId] = { requestId: p.requestId, code: p.code, privateKey, timer: setInterval(() => scPollPending(Number(chatId)), 4000) };
+      const privateKey = await crypto.subtle.importKey('pkcs8', scUnB64(p.pkcs8), SC_ECDH, true, ['deriveKey', 'deriveBits']);
+      S.scPending[chatId] = { requestId: p.requestId, code: p.code, secret: p.secret ? scUnB64(p.secret) : null, privateKey, timer: setInterval(() => scPollPending(Number(chatId)), 4000) };
     } catch { delete S.scPendingSaved[chatId]; }
   }
 }
@@ -7281,13 +7452,32 @@ async function scDecryptText(key, ctB64, ivB64) {
 }
 
 async function scGenEphemeral() {
-  const kp = await crypto.subtle.generateKey(SC_ECDH, true, ['deriveKey']);
+  const kp = await crypto.subtle.generateKey(SC_ECDH, true, ['deriveKey', 'deriveBits']);
   return { privateKey: kp.privateKey, pubB64: scB64(await crypto.subtle.exportKey('spki', kp.publicKey)) };
 }
 
-async function scDeriveWrapKey(privateKey, peerPubB64) {
+// Код доступа придумывает подтверждающее приложение. Сервер видит только медленный отпечаток кода, а вторая половина
+// того же вычисления участвует в ключе, которым зашифрован ключ чата: подменив ключи устройств, сервер ничего не
+// расшифрует и не подделает. Коды из 8 знаков выдаёт сервер старым приложениям — для них прежняя схема
+const SC_CODE_LEN = 10, SC_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   // без похожих знаков: код диктуют голосом
+function scNewCode() {
+  let out = '';
+  const b = new Uint8Array(1);
+  while (out.length < SC_CODE_LEN) { crypto.getRandomValues(b); if (b[0] < 248) out += SC_ALPHABET[b[0] % 31]; }   // 248 = 31 × 8: без перекоса
+  return out;
+}
+async function scCodeKeys(chatId, code) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode('electron-secret-v2|' + chatId), iterations: 600000 }, base, 512));
+  return { lookup: Array.from(bits.slice(0, 32), x => x.toString(16).padStart(2, '0')).join(''), secret: bits.slice(32) };
+}
+async function scDeriveWrapKey(privateKey, peerPubB64, secret, chatId) {
   const peer = await crypto.subtle.importKey('spki', scUnB64(peerPubB64), SC_ECDH, true, []);
-  return crypto.subtle.deriveKey({ name: 'ECDH', public: peer }, privateKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const aes = { name: 'AES-GCM', length: 256 }, use = ['encrypt', 'decrypt'];
+  if (!secret) return crypto.subtle.deriveKey({ name: 'ECDH', public: peer }, privateKey, aes, false, use);
+  const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: peer }, privateKey, 256);
+  const base = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: secret, info: new TextEncoder().encode('electron-wrap-v2|' + chatId) }, base, aes, false, use);
 }
 
 async function scWrapChatKey(wrapKey, chatKeyB64) {
@@ -7354,7 +7544,7 @@ async function scDecryptVisible() {
       if (curMeta?.m?.startsWith('image/') && m.attachment?.url && !S.scAttBlob.has(id) && S.activeChatId === chatId) {
         const buf = await scFetchDecryptFile(m, key);
         if (buf && S.activeChatId === chatId) {
-          S.scAttBlob.set(id, URL.createObjectURL(new Blob([buf], { type: curMeta.m })));
+          S.scAttBlob.set(id, URL.createObjectURL(new Blob([buf], { type: Fmt.safeBlobType(curMeta.m) })));
           changed = true;
         }
       }
@@ -7394,7 +7584,7 @@ async function scSaveAttachment(msgId) {
   if (!m?.attachment?.url || !meta || !key) { showActionToast('Вложение пока не расшифровано'); return; }
   const buf = await scFetchDecryptFile(m, key);
   if (!buf) { showActionToast('Не удалось расшифровать файл'); return; }
-  const url = URL.createObjectURL(new Blob([buf], { type: meta.m || 'application/octet-stream' }));
+  const url = URL.createObjectURL(new Blob([buf], { type: Fmt.safeBlobType(meta.m) }));
   const a = document.createElement('a');
   a.href = url;
   a.download = meta.n || 'file';
@@ -7422,7 +7612,7 @@ function scAttachHtml(m, att) {
 
 const SC_LOCK_ICO = '<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
 const SC_DEV_ICO = '<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>';
-const scFmtCode = c => c && c.length > 4 ? c.slice(0, 4) + ' ' + c.slice(4) : (c || '');
+const scFmtCode = c => !c || c.length <= 4 ? (c || '') : c.length === 10 ? c.slice(0, 5) + ' ' + c.slice(5) : c.slice(0, 4) + ' ' + c.slice(4);
 
 function scApplyComposerState(chatId) {
   const pill = document.getElementById('composer-pill');
@@ -7522,9 +7712,11 @@ async function ctxChatGrant() {
   hideChatCtx();
   if (!chatId) return;
   const deviceId = await scEnsureDeviceId();
-  const data = await api('POST', `/secret/${chatId}/grants`, { device_id: deviceId, platform: 'electron' });
-  if (!data?.code) { showActionToast(data?.error || 'Не удалось создать код'); return; }
-  S.scGrant[chatId] = { grantId: data.grant_id, code: data.code };
+  const code = scNewCode(), keys = await scCodeKeys(chatId, code);
+  const data = await api('POST', `/secret/${chatId}/grants`, { device_id: deviceId, platform: 'electron', code_lookup: keys.lookup });
+  // Ответ без v: 2 — сервер ещё старый и придумал код сам; такой код не показываем
+  if (data?.v !== 2) { showActionToast(data?.error || (data?.code ? 'Обновите сервер: он не поддерживает защищённую выдачу доступа' : 'Не удалось создать код')); return; }
+  S.scGrant[chatId] = { grantId: data.grant_id, code, lookup: keys.lookup, secret: keys.secret };
   S.scSyncChatId = chatId;
   document.getElementById('sc-sync-title').textContent = 'Предоставить доступ';
   scRenderSyncModal('grant');
@@ -7545,16 +7737,18 @@ function scOnGrantRedeemed(data) {
 }
 
 async function scRedeem(chatId) {
-  const code = (document.getElementById('sc-enter-code')?.value || '').trim().toUpperCase();
+  const code = (document.getElementById('sc-enter-code')?.value || '').replace(/\s+/g, '').toUpperCase();
   if (!code) return;
   const eph = await scGenEphemeral();
   const deviceId = await scEnsureDeviceId();
+  const keys = code.length === SC_CODE_LEN ? await scCodeKeys(chatId, code) : null;   // код нового образца сам не уходит
   const data = await api('POST', `/secret/${chatId}/grants/redeem`, {
-    code, device_id: deviceId, device_label: scDeviceLabel(), platform: 'electron', ephemeral_pubkey: eph.pubB64,
+    ...(keys ? { code_lookup: keys.lookup } : { code }), device_id: deviceId, device_label: scDeviceLabel(), platform: 'electron', ephemeral_pubkey: eph.pubB64,
   });
   if (!data?.request_id) { showActionToast(data?.error || 'Не удалось расшифровать чат'); return; }
-  S.scPending[chatId] = { requestId: data.request_id, privateKey: eph.privateKey, timer: setInterval(() => scPollPending(chatId), 4000) };
+  S.scPending[chatId] = { requestId: data.request_id, privateKey: eph.privateKey, secret: keys?.secret || null, timer: setInterval(() => scPollPending(chatId), 4000) };
   S.scPendingSaved[chatId] = {
+    ...(keys ? { secret: scB64(keys.secret) } : {}),
     requestId: data.request_id,
     pkcs8: scB64(await crypto.subtle.exportKey('pkcs8', eph.privateKey)),
     expiresAt: Date.now() + 600 * 1000,
@@ -7619,7 +7813,7 @@ async function scPollPending(chatId) {
   if (data.status !== 'approved') return;
   clearInterval(p.timer);
   try {
-    const wrapKey = await scDeriveWrapKey(p.privateKey, data.approver_ephemeral_pubkey);
+    const wrapKey = await scDeriveWrapKey(p.privateKey, data.approver_ephemeral_pubkey, p.secret, chatId);
     const chatKeyB64 = await scUnwrapChatKey(wrapKey, data.wrapped_secret);
     await scSetChatKey(chatId, chatKeyB64);
     await api('POST', `/secret/${chatId}/requests/${p.requestId}/complete`);
@@ -7646,10 +7840,12 @@ async function scApproveRequest(chatId) {
   if (!c || !chatKeyB64) { showActionToast('Чат не расшифрован на этом устройстве'); return; }
   const deviceId = await scEnsureDeviceId();
   const eph = await scGenEphemeral();
-  const wrapKey = await scDeriveWrapKey(eph.privateKey, c.pubB64);
+  const grant = S.scGrant[chatId];
+  if (!grant) { showActionToast('Код устарел — создайте новый'); return; }
+  const wrapKey = await scDeriveWrapKey(eph.privateKey, c.pubB64, grant.secret, chatId);
   const wrapped = await scWrapChatKey(wrapKey, chatKeyB64);
   const data = await api('POST', `/secret/${chatId}/requests/${c.requestId}/approve`, {
-    code: c.code, approver_device_id: deviceId, approver_ephemeral_pubkey: eph.pubB64, wrapped_secret: wrapped, platform: 'electron',
+    code_lookup: grant.lookup, approver_device_id: deviceId, approver_ephemeral_pubkey: eph.pubB64, wrapped_secret: wrapped, platform: 'electron',
   });
   S.scConfirm = null;
   delete S.scGrant[chatId];
@@ -8188,7 +8384,7 @@ function renderForwardList(q = '') {
   if (users.length) {
     html += `<div class="chat-list-section-label">Пользователи</div>`;
     html += users.map(u => `<div class="pp-row" data-on-click="selectForwardUser" data-a-click="${esc(JSON.stringify([u.id]))}" style="cursor:pointer">
-      <div class="av av-sm av-round av-blue" data-av-user="${u.id}">${esc((u.display_name||'?')[0].toUpperCase())}</div>
+      <div class="av av-sm av-round av-blue" data-av-user="${u.id}">${esc(initials(u.display_name))}</div>
       <span>${esc(u.display_name)}</span>
     </div>`).join('');
   }

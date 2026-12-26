@@ -49,7 +49,7 @@ B.secret = {
         var meta = B.S.scAtt.get(m.id);
         if (meta && meta.m && meta.m.indexOf('image/') === 0 && m.attachment && m.attachment.url && !B.S.scAttBlob.has(m.id)) {
           var buf = await SC.fetchFile(m.attachment.url, m.attachment.fiv, key);
-          if (buf) { B.S.scAttBlob.set(m.id, URL.createObjectURL(new Blob([buf], { type: meta.m }))); changed = true; }
+          if (buf) { B.S.scAttBlob.set(m.id, URL.createObjectURL(new Blob([buf], { type: Fmt.safeBlobType(meta.m) }))); changed = true; }
         }
       }
       if (changed) B.bus.emit('msgs:changed', { mode: 'smart' });
@@ -100,7 +100,7 @@ B.secret = {
     if (!m || !m.attachment || !m.attachment.url || !meta || !key) { B.toast.show('Вложение пока не расшифровано'); return; }
     var buf = await SC.fetchFile(m.attachment.url, m.attachment.fiv, key);
     if (!buf) { B.toast.show('Не удалось расшифровать файл'); return; }
-    var url = URL.createObjectURL(new Blob([buf], { type: meta.m || 'application/octet-stream' })), a = document.createElement('a');
+    var url = URL.createObjectURL(new Blob([buf], { type: Fmt.safeBlobType(meta.m) })), a = document.createElement('a');
     a.href = url; a.download = meta.n || 'file'; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
   }

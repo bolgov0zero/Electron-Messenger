@@ -10,13 +10,15 @@
   --ff:"Medeo Sans",Inter,-apple-system,system-ui,sans-serif;--ff-mono:"Medeo Mono",ui-monospace,Menlo,monospace;
   --accent:#1fa88c;--accent-rgb:29,168,140;--danger:#d23a3a;
   --presence-online:#34c759;--presence-away:#ff9f0a;--read:#3ea6ff;
-  --tag-1:41,50,96;--tag-2:37,131,37;--tag-3:131,78,37;--tag-4:34,119,114;--tag-5:131,37,78;
+  --tag-1:41,50,96;--tag-2:34,119,34;--tag-3:131,78,37;--tag-4:33,115,111;--tag-5:131,37,78;
+  --tag-6:106,37,131;--tag-7:78,96,41;--tag-8:34,91,119;--tag-9:131,37,37;--tag-10:41,118,74;
+  --tag-11:30,30,107;--tag-12:121,103,34;--tag-13:96,41,95;--tag-14:96,49,41;
   --ic-s:16px;--ic-m:18px;--ic-l:22px;--z-bar:20;--z-pop:30;--z-modal:40;--z-toast:50;
   --gl-ease:cubic-bezier(.22,1,.36,1);
   --app-bg:#ece9e4;--side-bg:#fdfcfa;--card-bg:#fdfcfa;--modal-bg:#fdfcfa;--chat-bg:#f7f5f1;--bubble-bg:#ffffff;
   --text:#1d1b19;--text2:#5b554e;--muted:#6f675e;
   --surf2:#f3f0eb;--sel:#efebe5;--tint:color-mix(in srgb,var(--text) 4%,var(--side-bg));
-  --accent-fill:color-mix(in srgb,var(--accent) 80%,#000);
+  --accent-fill:color-mix(in srgb,var(--accent) 72%,#000);
   --accent-ink:color-mix(in srgb,var(--accent) 72%,#000);
   --accent-soft:color-mix(in srgb,var(--accent) 13%,var(--side-bg));
   --accent-border:transparent;
@@ -42,11 +44,13 @@
 }
 html.dark{
   --accent:#29d6b8;--accent-rgb:41,214,184;--danger:#ef6f6f;
-  --tag-1:125,136,191;--tag-2:98,218,98;--tag-3:218,150,98;--tag-4:98,218,210;--tag-5:218,98,150;
+  --tag-1:163,171,210;--tag-2:98,218,98;--tag-3:221,157,109;--tag-4:98,218,210;--tag-5:229,147,183;
+  --tag-6:209,150,230;--tag-7:200,223,154;--tag-8:166,196,211;--tag-9:214,164,164;--tag-10:108,218,156;
+  --tag-11:167,167,234;--tag-12:218,194,98;--tag-13:221,157,218;--tag-14:228,151,139;
   --app-bg:#10161d;--side-bg:#18202a;--card-bg:#18202a;--modal-bg:#18202a;--chat-bg:#0f1b27;--bubble-bg:#213040;
   --text:#eef2f6;--text2:rgba(238,242,246,.74);--muted:rgba(238,242,246,.56);
   --surf2:#222d3a;--sel:#243242;
-  --accent-fill:color-mix(in srgb,var(--accent) 70%,#000);
+  --accent-fill:color-mix(in srgb,var(--accent) 57%,#000);
   --accent-ink:color-mix(in srgb,var(--accent) 70%,#fff);
   --flat-shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px rgba(0,0,0,.35);
   --pop-shadow:0 2px 6px rgba(0,0,0,.4),0 18px 44px rgba(0,0,0,.55);
@@ -268,11 +272,11 @@ html.dark .edge.t{background:linear-gradient(color-mix(in srgb,var(--side-bg) 92
 .mrow.hl .bub{animation:none;box-shadow:0 0 0 2px var(--accent)}
 .vplay{border-radius:12px;}
 .mrow .quote,.mrow.in .quote{border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);border-radius:8px}
-.mrow.out .quote{border-left-color:rgba(255,255,255,.9);background:rgba(255,255,255,.16)}
+.mrow.out .quote{border-left-color:rgba(255,255,255,.9);background:rgba(0,0,0,.18)}
 .mrow.out .quote span{color:rgba(255,255,255,.92)}
 .mrow .quote.fwq{border:0;background:none;border-radius:0}
 .file{background:color-mix(in srgb,var(--text) 6%,transparent);border:0;border-radius:12px;box-shadow:none}
-.mrow.out .file{background:rgba(255,255,255,.16)}
+.mrow.out .file{background:rgba(0,0,0,.18)}
 .file .fi{width:40px;height:40px;border-radius:10px;background:var(--accent-soft);color:var(--accent-ink)}
 .mrow.out .file .fi{background:rgba(255,255,255,.22);color:#fff}
 .file .dl{border-radius:10px;width:32px;height:32px;background:none}
@@ -285,7 +289,7 @@ html.dark .edge.t{background:linear-gradient(color-mix(in srgb,var(--side-bg) 92
 /* реакции внутри пузыря: радиус 10 */
 .bub>.react button{height:24px;padding:0 8px;border-radius:10px;font-size:12.5px;border:0;box-shadow:none;background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--text)}
 .bub>.react button.mine{background:var(--accent-fill);color:#fff}
-.mrow.out .bub>.react button{background:rgba(255,255,255,.2);color:#fff}
+.mrow.out .bub>.react button{background:rgba(0,0,0,.18);color:#fff}
 .mrow.out .bub>.react button.mine{background:#fff;color:var(--accent-fill)}
 .react button{border-radius:10px;border:0;box-shadow:none;background:color-mix(in srgb,var(--text) 8%,var(--chat-bg));color:var(--text)}
 .react button.mine{background:var(--accent-fill);color:#fff}
@@ -470,3 +474,15 @@ html .cl-gt{border-radius:6px}
 
 /* Medeo Sans: цифры одной ширины — время, счётчики, таймер звонка */
 .r1 .tm,.bd,.cl-tm{font-variant-numeric:tabular-nums}
+
+/* ───── Зоны нажатия ─────
+   Реакции, «Копировать» и имя отправителя на вид прежние, но нажимаются по большей площади. Расширяем
+   невидимым слоем, поэтому раскладка пузырей не меняется. */
+.react button,.cblk .cblk-cp,.who-n{position:relative}
+.react button::after,.cblk .cblk-cp::after,.who-n::after{content:"";position:absolute}
+.react button::after{inset:-8px -2px -10px}
+.cblk .cblk-cp::after{inset:-11px -6px}
+.who-n::after{inset:-11px 0 -3px}
+
+/* Время в подвале блока кода лежит на тёмном фоне: цвет берёт у подвала, а не у пузыря (в светлой теме иначе серое на чёрном) */
+.cblk .cbf .t.meta{color:#8b9aaa}

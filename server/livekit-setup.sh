@@ -38,7 +38,8 @@ YAML="$CONF_DIR/livekit.yaml"
 KEY_FILE="$CONF_DIR/key.txt"
 FALLBACK_VER="1.13.11"
 LOG_TMP="$(mktemp)"
-trap 'rm -f "$LOG_TMP" /tmp/livekit.tgz' EXIT
+DL_DIR="$(mktemp -d)"   # своя папка: имя в общем /tmp можно занять ссылкой заранее
+trap 'rm -rf "$LOG_TMP" "$DL_DIR"' EXIT
 
 step() { echo "@$1|$2|$3"; }
 fail() { echo "@ERROR|$1"; [ -s "$LOG_TMP" ] && { echo "  --- последние строки журнала ---"; tail -n 10 "$LOG_TMP" | sed 's/^/  /'; }; exit 1; }
@@ -82,9 +83,9 @@ if command -v livekit-server >/dev/null 2>&1 && livekit-server --version 2>/dev/
 else
   URL="https://github.com/livekit/livekit/releases/download/v${VER}/livekit_${VER}_linux_${ARCH}.tar.gz"
   log "Скачиваю $URL"
-  run wget -q -T 60 -t 3 -O /tmp/livekit.tgz "$URL" || fail "Не удалось скачать LiveKit: у сервера должен быть выход в интернет (github.com)"
-  run tar xzf /tmp/livekit.tgz -C /tmp livekit-server || fail "Скачанный архив LiveKit повреждён"
-  install -m 755 /tmp/livekit-server /usr/local/bin/livekit-server && rm -f /tmp/livekit-server || fail "Не удалось установить livekit-server"
+  run wget -q -T 60 -t 3 -O "$DL_DIR/livekit.tgz" "$URL" || fail "Не удалось скачать LiveKit: у сервера должен быть выход в интернет (github.com)"
+  run tar xzf "$DL_DIR/livekit.tgz" -C "$DL_DIR" livekit-server || fail "Скачанный архив LiveKit повреждён"
+  install -m 755 "$DL_DIR/livekit-server" /usr/local/bin/livekit-server || fail "Не удалось установить livekit-server"
   log "LiveKit $VER установлен"
 fi
 

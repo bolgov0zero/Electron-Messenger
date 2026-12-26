@@ -60,6 +60,9 @@ if ! GIT_TERMINAL_PROMPT=0 git -c credential.helper='' fetch origin main; then
   exit 1
 fi
 
+# Старые установки держат секрет подписи токенов прямо в файле службы — выносим (ничего не делает, если уже вынесен)
+[ -f "$SERVER_DIR/secure-service.sh" ] && { bash "$SERVER_DIR/secure-service.sh" || log "не удалось вынести секрет из файла службы"; }
+
 PREV_COMMIT="$(git rev-parse HEAD)"
 if [ "$PREV_COMMIT" = "$(git rev-parse origin/main)" ] && [ "$FORCE_MODULES" = "0" ]; then
   log "уже актуальная версия ($(git rev-parse --short HEAD)), обновление не требуется"

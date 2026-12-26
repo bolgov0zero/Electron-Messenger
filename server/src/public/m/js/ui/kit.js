@@ -107,18 +107,6 @@ B.theme = {
 // «Бегунок» сегмента (.seg > .thumb): ставится под активную кнопку
 function segMove(seg) { var b = seg && $('button.on', seg), t = seg && $('.thumb', seg); if (!b || !t) return; t.style.left = b.offsetLeft + 'px'; t.style.width = b.offsetWidth + 'px'; }
 
-// ── аватар в стиле макета ──
-// o = { id, chat | user (что подгружать), text, dot (id для значка «в сети»), sq (квадрат), type (значок группы), fed, cls }
-var AVC = [['#ff885e', '#ff516a'], ['#ffcd6a', '#ffa85c'], ['#82b1ff', '#665fff'], ['#a0de7e', '#54cb68'], ['#53edd6', '#28c9b7'], ['#72d5fd', '#2a9ef1'], ['#e0a2f3', '#d669ed']];
-function av(o, cls) {
-  var c = AVC[(o.id || 0) % AVC.length], attr = '';
-  if (o.chat) attr = ' data-av-chat="' + o.chat + '"'; else if (o.user) attr = ' data-av-user="' + o.user + '"';
-  var st = o.dot ? (B.S.presence[o.dot] || 'offline') : 'offline';
-  return '<span class="av ' + (cls || '') + (o.sq ? ' sq' : '') + '"' + attr + ' style="background:linear-gradient(135deg,' + c[0] + ',' + c[1] + ')">' + esc(o.text || '') +
-    (o.dot && st !== 'offline' ? '<i class="dot' + (st === 'away' ? ' away' : '') + '"></i>' : '') +
-    (o.type ? '<i class="type">' + I('users') + '</i>' : '') + (o.fed ? '<i class="type">' + I('globe') + '</i>' : '') + '</span>';
-}
-
 // ── стек страниц ──
 // o: { title, back (не выводится: кнопка — стрелка), right, cap (правые кнопки капсулой), lg (большой заголовок), body, cls, nav (своя шапка), bottom, nobot }
 B.nav = {

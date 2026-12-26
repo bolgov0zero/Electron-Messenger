@@ -27,6 +27,19 @@ function genCode() {
   return out;
 }
 
+// Новые клиенты придумывают код сами и присылают только медленный отпечаток (code_lookup). Старое приложение просит
+// код у сервера и присылает его целиком — такая выдача остаётся, пока приложение не обновлено
+const LOOKUP_RE = /^[0-9a-f]{64}$/;
+const codeKey = body => (LOOKUP_RE.test(String(body.code_lookup || '')) ? 'v2:' + body.code_lookup : body.code ? hashCode(body.code) : null);
+
+// Не больше 10 попыток ввести код в минуту на человека
+const tries = new Map();
+function tooMany(id) {
+  const now = Date.now(), list = (tries.get(id) || []).filter(t => now - t < 60000);
+  list.push(now); tries.set(id, list);
+  return list.length > 10;
+}
+
 async function requireSecretMember(req, res, next) {
   const chatId = Number(req.params.chatId);
   const chat = await dal.get('SELECT * FROM chats WHERE id = ?', chatId);
@@ -47,24 +60,27 @@ router.post('/:chatId/grants', authMiddleware, requireSecretMember, async (req, 
   if (!hasOwnDevice) return res.status(403).json({ error: 'This device has no access to grant from' });
   await dal.run('DELETE FROM secret_grants WHERE chat_id = ? AND expires_at < unixepoch()', chatId);
   await dal.run("DELETE FROM secret_grants WHERE chat_id = ? AND granter_user_id = ? AND status = 'open'", chatId, req.user.id);
-  const code = genCode();
+  const own = LOOKUP_RE.test(String(req.body.code_lookup || ''));
+  const code = own ? null : genCode();
   const expiresAt = Math.floor(Date.now() / 1000) + CODE_TTL_SEC;
   const result = await dal.run(`INSERT INTO secret_grants (chat_id, granter_user_id, granter_device_id, code_hash, expires_at)
-    VALUES (?, ?, ?, ?, ?)`, chatId, req.user.id, device_id, hashCode(code), expiresAt);
-  res.json({ grant_id: result.lastInsertRowid, code, expires_in: CODE_TTL_SEC });
+    VALUES (?, ?, ?, ?, ?)`, chatId, req.user.id, device_id, own ? 'v2:' + req.body.code_lookup : hashCode(code), expiresAt);
+  res.json({ grant_id: result.lastInsertRowid, ...(own ? { v: 2 } : { code }), expires_in: CODE_TTL_SEC });
 });
 
 // Собеседник вводит код на своём устройстве и передаёт свой публичный ключ.
 // Дальше запрос подтверждает владелец ключа: он видит устройство и сам передаёт ключ.
 router.post('/:chatId/grants/redeem', authMiddleware, requireSecretMember, async (req, res) => {
   const chatId = Number(req.params.chatId);
-  const { code, device_id, device_label, platform, ephemeral_pubkey } = req.body;
-  if (!code || !device_id || !ephemeral_pubkey) return res.status(400).json({ error: 'Missing fields' });
+  const { device_id, device_label, platform, ephemeral_pubkey } = req.body;
+  const key = codeKey(req.body);
+  if (!key || !device_id || !ephemeral_pubkey) return res.status(400).json({ error: 'Missing fields' });
+  if (tooMany(req.user.id)) return res.status(429).json({ error: 'Слишком много попыток, подождите минуту' });
   const grant = await dal.get(`SELECT * FROM secret_grants
-    WHERE chat_id = ? AND code_hash = ? AND status = 'open' AND expires_at > unixepoch()`, chatId, hashCode(code));
+    WHERE chat_id = ? AND code_hash = ? AND status = 'open' AND expires_at > unixepoch()`, chatId, key);
   if (!grant) return res.status(404).json({ error: 'Код не найден или истёк' });
   if (grant.granter_user_id === req.user.id) return res.status(403).json({ error: 'Нельзя ввести собственный код' });
-  const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || null;
+  const ip = req.ip || null;   // его видит подтверждающий: подделать заголовком нельзя
   const requestId = await dal.tx(() => (async () => {
     const r = await dal.run(`INSERT INTO secret_key_requests
       (chat_id, requester_user_id, requester_device_id, requester_device_label, requester_platform, ephemeral_pubkey, code_hash, expires_at, requester_ip)
@@ -87,14 +103,15 @@ router.post('/:chatId/grants/redeem', authMiddleware, requireSecretMember, async
 router.post('/:chatId/requests/:requestId/approve', authMiddleware, requireSecretMember, async (req, res) => {
   const chatId = Number(req.params.chatId);
   const requestId = Number(req.params.requestId);
-  const { code, approver_device_id, approver_ephemeral_pubkey, wrapped_secret, platform } = req.body;
+  const { approver_device_id, approver_ephemeral_pubkey, wrapped_secret, platform } = req.body;
+  const key = codeKey(req.body);
   if (platform !== 'electron') return res.status(403).json({ error: 'Only the desktop app can approve a new device' });
-  if (!code || !approver_device_id || !approver_ephemeral_pubkey || !wrapped_secret) return res.status(400).json({ error: 'Missing fields' });
+  if (!key || !approver_device_id || !approver_ephemeral_pubkey || !wrapped_secret) return res.status(400).json({ error: 'Missing fields' });
   const hasOwnDevice = await dal.get('SELECT 1 FROM secret_chat_devices WHERE chat_id = ? AND user_id = ? AND device_id = ?', chatId, req.user.id, approver_device_id);
   if (!hasOwnDevice) return res.status(403).json({ error: 'This device has no access to grant from' });
   const reqRow = await dal.get(`
     SELECT * FROM secret_key_requests WHERE id = ? AND chat_id = ? AND code_hash = ? AND status = 'pending' AND expires_at > unixepoch()
-  `, requestId, chatId, hashCode(code));
+  `, requestId, chatId, key);
   if (!reqRow) return res.status(404).json({ error: 'Код не найден или истёк' });
   if (reqRow.requester_user_id === req.user.id) return res.status(403).json({ error: 'Нельзя подтвердить собственный запрос' });
   await dal.run(`

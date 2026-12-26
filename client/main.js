@@ -1,5 +1,5 @@
 const shareFrame = require('./shareframe');
-const { app, BrowserWindow, BrowserView, Tray, Menu, nativeImage, nativeTheme, Notification, ipcMain, net, safeStorage, screen, session, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, Tray, Menu, nativeImage, nativeTheme, Notification, ipcMain, net, safeStorage, screen, session, shell } = require('electron');
 
 if (process.platform === 'linux') {
   // Полностью отключаем все подсистемы sandbox: на некоторых конфигурациях
@@ -8,6 +8,7 @@ if (process.platform === 'linux') {
   // Приложение подключается только к своему серверу и локальным ресурсам —
   // sandbox-защита от недоверенного веб-контента здесь избыточна.
   app.commandLine.appendSwitch('no-sandbox');
+  app.commandLine.appendSwitch('gtk-version', '3');   // значок в трее использует GTK 3, смешивать с GTK 4 нельзя
   app.commandLine.appendSwitch('disable-gpu-sandbox');
   app.commandLine.appendSwitch('disable-setuid-sandbox');
   app.commandLine.appendSwitch('disable-namespace-sandbox');
@@ -309,7 +310,7 @@ const HA_DIR = HA_ROOT ? path.join(HA_ROOT, haOsUser()) : null;
 let mainWindow = null;
 
 // ── УЧЁТНЫЕ ЗАПИСИ ──
-// Каждая запись — отдельный экземпляр клиента (BrowserView) со своим хранилищем. Все работают
+// Каждая запись — отдельный экземпляр клиента (WebContentsView) со своим хранилищем. Все работают
 // одновременно: у скрытых живёт своё WebSocket-соединение, поэтому приходят и уведомления, и счётчики.
 // Первая запись ('main') живёт в обычном хранилище приложения — действующие входы не теряются;
 // добавленные получают собственный раздел persist:acc-<id>.
@@ -317,7 +318,7 @@ const ACCOUNTS_FILE = path.join(app.getPath('userData'), 'accounts.json');
 let accounts = [];                 // [{ id, partition, meta, unread, pending }]
 let activeAccountId = 'main';
 let prevActiveAccountId = 'main';  // куда вернуться, если добавление новой записи отменят
-const accountViews = new Map();    // id -> BrowserView
+const accountViews = new Map();    // id -> WebContentsView
 const wcAccount = new Map();       // webContents.id -> id записи
 
 // Журнал работы (userData/diag.log): понятные строки о записях, соединениях и обновлениях.
@@ -456,7 +457,7 @@ ipcMain.on('tb-zoom', () => {
 });
 
 function createAccountView(acc) {
-  const view = new BrowserView({ webPreferences: {
+  const view = new WebContentsView({ webPreferences: {
     preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false,
     partition: acc.partition || undefined,
     // Скрытые экземпляры должны жить как обычные: соединение и таймеры не засыпают
@@ -464,6 +465,7 @@ function createAccountView(acc) {
     additionalArguments: [`--account-id=${acc.id}`],
   } });
   accountViews.set(acc.id, view);
+  view.setBackgroundColor(windowBg());
   wcAccount.set(view.webContents.id, acc.id);
   attachInputMenu(view.webContents);
   diag(`Запись ${accLabel(acc.id)}: окно записи создано`);
@@ -474,7 +476,7 @@ function createAccountView(acc) {
 }
 
 // Все экземпляры прикреплены к окну и одного размера: переключение лишь выводит нужный наверх.
-// Снятый с окна BrowserView перестаёт отрисовываться, и после возврата вместо кадра оставался чёрный экран
+// Снятое с окна представление перестаёт отрисовываться, и после возврата вместо кадра оставался чёрный экран
 function fitViews() {
   if (!mainWindow) return;
   const [width, height] = mainWindow.getContentSize();
@@ -503,9 +505,7 @@ function showAccount(id) {
   const view = accountViews.get(id) || createAccountView(acc);
   if (activeAccountId !== id && !accounts.find(a => a.id === activeAccountId)?.pending) prevActiveAccountId = activeAccountId;
   activeAccountId = id;
-  if (!mainWindow.getBrowserViews().includes(view)) mainWindow.addBrowserView(view);
-  view.setAutoResize({ width: true, height: true });
-  mainWindow.setTopBrowserView(view);
+  mainWindow.contentView.addChildView(view);   // повторное добавление поднимает наверх
   fitViews();
   saveAccounts();
   broadcastAccounts();
@@ -517,7 +517,7 @@ function destroyAccount(id) {
   const acc = accounts.find(a => a.id === id);
   const view = accountViews.get(id);
   if (view) {
-    try { mainWindow?.removeBrowserView(view); } catch {}
+    try { mainWindow?.contentView.removeChildView(view); } catch {}
     wcAccount.delete(view.webContents.id);
     accountViews.delete(id);
     try { view.webContents.close({ waitForBeforeUnload: false }); } catch {}
@@ -581,7 +581,10 @@ function windowBg(dark) {
   if (t === 'navy') return BG_NAVY;
   return systemDark() ? BG_NAVY : BG_LIGHT;
 }
-function refreshWindowBg() { if (mainWindow && !mainWindow.isDestroyed()) { try { mainWindow.setBackgroundColor(windowBg()); } catch {} } }
+function refreshWindowBg() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try { mainWindow.setBackgroundColor(windowBg()); for (const v of accountViews.values()) v.setBackgroundColor(windowBg()); } catch {}
+}
 applyTitleTheme();
 nativeTheme.on('updated', refreshWindowBg);   // системная тема сменилась — подложка окна при теме «Система» следует за ней
 ipcMain.handle('app-settings-get', () => appSettings);
@@ -730,7 +733,9 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: bounds?.width ?? 1100, height: bounds?.height ?? 720,
     x: bounds?.x, y: bounds?.y,
-    minWidth: 1000, minHeight: 700,
+    // На ноутбуке с масштабом 125–150 % рабочая область меньше 1000×700: окно обязано в неё помещаться
+    minWidth: Math.min(1000, screen.getPrimaryDisplay().workAreaSize.width),
+    minHeight: Math.min(700, screen.getPrimaryDisplay().workAreaSize.height),
     title: 'Electron',
     // Linux: без скруглённой тёмной подложки — только стрелка, как у значка в трее
     icon: path.join(_ASSETS, process.platform === 'linux' ? 'icon-arrow-512.png' : 'icon-512.png'),
@@ -747,8 +752,7 @@ function createWindow() {
   // запись остаётся не в сети, пока на неё не нажмут
   for (const acc of accounts) {
     const view = accountViews.get(acc.id) || createAccountView(acc);
-    mainWindow.addBrowserView(view);
-    view.setAutoResize({ width: true, height: true });
+    mainWindow.contentView.addChildView(view);
   }
   showAccount(activeAccountId);
   // Страницы живут в отдельных экземплярах, у самого окна загрузки нет и 'ready-to-show' не приходит —
@@ -772,6 +776,7 @@ function createWindow() {
   mainWindow.on('focus', () => {
     if (unreadCount === 0) stopBlink();
     if (process.platform === 'win32') mainWindow.flashFrame(false);
+    accountViews.get(activeAccountId)?.webContents.focus();   // фокус окна сам не переходит в представление
     broadcastToViews('window-focus', true);
   });
   mainWindow.on('blur', () => {
@@ -798,11 +803,17 @@ function createTray() {
 }
 
 // IPC
+const liveNotifications = new Set();   // держим ссылку, пока на уведомление можно нажать
 ipcMain.on('notify', (e, { title, body, chatId }) => {
   if (!Notification.isSupported()) return;
   const accId = accountIdOf(e);
   const n = new Notification({ title, body });
+  liveNotifications.add(n);
+  if (liveNotifications.size > 50) liveNotifications.delete(liveNotifications.values().next().value);
+  n.on('close', () => liveNotifications.delete(n));
+  n.on('failed', (_, error) => diag(`ОШИБКА: уведомление не показано (${error})`));
   n.on('click', () => {
+    liveNotifications.delete(n);
     mainWindow?.show();
     mainWindow?.focus();
     // Уведомление может прийти от записи, которая сейчас не открыта — переключаемся на неё
@@ -1086,20 +1097,55 @@ ipcMain.handle('set-autostart', (_, enabled) => {
   }
 });
 
+// Загрузки вложений. Подписка на will-download одна на сессию, каждая загрузка находит свою по адресу:
+// отдельный once() на каждый вызов при параллельных загрузках перехватывал чужие файлы
+const dlQueues = new WeakMap();   // session -> ожидающие начала загрузки
+const dlBusy = new Set();         // пути файлов, которые пишутся прямо сейчас
+function downloadQueue(ses) {
+  let q = dlQueues.get(ses);
+  if (q) return q;
+  dlQueues.set(ses, q = []);
+  ses.on('will-download', (event, item) => {
+    const i = q.findIndex(j => j.url === item.getURLChain()[0]);
+    if (i < 0) return;   // не наша (например, ссылка в странице) — обычное поведение
+    const job = q.splice(i, 1)[0];
+    clearTimeout(job.timer);
+    item.setSavePath(job.dest);
+    item.once('done', (__, state) => {
+      dlBusy.delete(job.dest);
+      if (state === 'completed') job.resolve(job.dest);
+      else job.reject(new Error('Download failed: ' + state));
+    });
+  });
+  return q;
+}
+// Одноимённый файл не перезаписываем: «отчёт.pdf», «отчёт (1).pdf»…
+function freeDownloadPath(name) {
+  const dir = app.getPath('downloads'), ext = path.extname(name), base = name.slice(0, name.length - ext.length);
+  let dest = path.join(dir, name);
+  for (let n = 1; dlBusy.has(dest) || fs.existsSync(dest); n++) dest = path.join(dir, `${base} (${n})${ext}`);
+  return dest;
+}
+
 ipcMain.handle('download-file', (e, { url, filename }) => {
   // Имя приходит от отправителя вложения: только последний сегмент, без «..» и служебных символов
   if (!/^https?:\/\//i.test(String(url || ''))) return Promise.reject(new Error('Bad url'));
   const safeName = path.basename(String(filename || '')).replace(/[\x00-\x1f<>:"|?*]/g, '_').replace(/^\.+$/, '') || 'file';
-  const dest = path.join(app.getPath('downloads'), safeName);
+  const href = new URL(url).href;   // так адрес записывает и сам Chromium
+  const q = downloadQueue(e.sender.session);
+  const dest = freeDownloadPath(safeName);
+  dlBusy.add(dest);
   return new Promise((resolve, reject) => {
-    e.sender.session.once('will-download', (event, item) => {
-      item.setSavePath(dest);
-      item.once('done', (__, state) => {
-        if (state === 'completed') resolve(dest);
-        else reject(new Error('Download failed: ' + state));
-      });
-    });
-    e.sender.downloadURL(url);
+    const job = { url: href, dest, resolve, reject };
+    // Загрузка так и не началась (отказ сервера до ответа) — не держим вызвавшего вечно
+    job.timer = setTimeout(() => {
+      const i = q.indexOf(job);
+      if (i >= 0) q.splice(i, 1);
+      dlBusy.delete(dest);
+      reject(new Error('Download did not start'));
+    }, 30000);
+    q.push(job);
+    e.sender.downloadURL(href);
   });
 });
 
@@ -1408,6 +1454,8 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 app.whenReady().then(() => {
+  // Без системного шифрования (обычно Linux без связки ключей) файлы сессии и ключей пишутся открытым текстом
+  if (!safeStorage.isEncryptionAvailable()) diag('ВНИМАНИЕ: системное шифрование недоступно, сессия и ключи секретных чатов сохраняются на диск без шифрования');
   // Регистрация адреса electron-messenger:// в системе (для собранного приложения; из исходников — с путём к скрипту)
   try {
     if (process.defaultApp) { if (process.argv.length >= 2) app.setAsDefaultProtocolClient(DEEP_PROTO, process.execPath, [path.resolve(process.argv[1])]); }

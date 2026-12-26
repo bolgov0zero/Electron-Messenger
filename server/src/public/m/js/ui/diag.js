@@ -14,7 +14,7 @@ B.ui.diag = (function () {
     return '<div class="gh">Связь</div><div class="grp glass">' + cell('Сервер', S.server) + cell('WebSocket', ws) + cell('Чатов загружено', S.chats.length) + cell('Непрочитанных', B.chats.totalUnread()) + '</div>' +
       '<div class="gh">Устройство</div><div class="grp glass">' + cell('Запуск', B.pwa.standalone ? 'как приложение (PWA)' : 'во вкладке браузера') + cell('Service worker', B.pwa.sw) + cell('Окно', innerWidth + ' × ' + innerHeight) +
         cell('Видимая область', vv ? Math.round(vv.width) + ' × ' + Math.round(vv.height) : '—') + cell('Экран', screen.width + ' × ' + screen.height + ' @' + devicePixelRatio) + cell('Масштаб оболочки', sc.toFixed(3)) + cell('safe-area сверху / снизу', inset('top') + ' / ' + inset('bottom')) + '</div>' +
-      '<div class="gh">Звонки</div><div class="grp glass"><div class="cell"><span class="cl">Данные о соединении в звонке</span><button class="tg" data-tg="diag" role="switch" aria-checked="' + !!(window.Calls && Calls.local.get('diag')) + '"></button></div></div><div class="gf">Поверх звонка показываются скорость, потери, задержка и путь связи. Пригодится, если видео или звук идут плохо.</div>' +
+      '<div class="gh">Звонки</div><div class="grp glass"><div class="cell"><span class="cl">Данные о соединении в звонке</span><button class="tg" data-tg="diag" role="switch" aria-label="Данные о соединении в звонке" aria-checked="' + !!(window.Calls && Calls.local.get('diag')) + '"></button></div></div><div class="gf">Поверх звонка показываются скорость, потери, задержка и путь связи. Пригодится, если видео или звук идут плохо.</div>' +
       '<button class="abtn" data-r>' + I('upd') + 'Перезагрузить приложение</button>';
   }
   function open() {

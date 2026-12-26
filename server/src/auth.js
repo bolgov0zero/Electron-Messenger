@@ -55,7 +55,7 @@ async function resolveUser(token) {
   // Токен-вызов 2FA (purpose: totp_setup/totp_verify) — не настоящая сессия,
   // иначе его можно было бы подсунуть сюда как Bearer-токен и обойти 2FA целиком
   if (payload.purpose) throw new AuthError('invalid');
-  const user = await dal.get('SELECT id, username, display_name, is_admin, is_manager, banned, must_change_password, sessions_valid_from, is_bot FROM users WHERE id = ?', payload.id);
+  const user = await dal.get('SELECT id, username, display_name, is_admin, is_manager, banned, must_change_password, sessions_valid_from, is_bot, totp_required, pw_version, pw_keep FROM users WHERE id = ?', payload.id);
   if (!user) throw new AuthError(payload.guest ? 'guest_expired' : 'user_not_found');   // гостя по окончании срока удаляют целиком
   // Гость (is_bot = 3): доступ только пока действует его ссылка; о закрытии клиент узнаёт по коду guest_expired
   if (user.is_bot === 3) {
@@ -67,10 +67,15 @@ async function resolveUser(token) {
   // iat в секундах, как и отметка. Сравнение нестрогое: токен, выданный в ту же
   // секунду, что и отзыв, тоже считаем отозванным — иначе он проскочит
   if (user.sessions_valid_from && payload.iat <= user.sessions_valid_from) throw new AuthError('revoked');
+  // Пароль сменили — токены, выданные под старый, закрыты. Исключение — тот, с которым человек сам его сменил (pw_keep).
+  // Токены устройств (dk) закрываются вместе с их ключами, см. ниже
+  if (!payload.dk && (payload.pv || 0) !== (user.pw_version || 0) && tokenHash(token) !== user.pw_keep) throw new AuthError('revoked');
   // Токен, выданный устройству по его ключу (dk — номер ключа): ключ отозван — токен тоже закрыт (см. devices.js)
   if (payload.dk && !(await require('./devices').alive(payload.dk))) throw new AuthError('revoked');
-  return { ...user, is_admin: !!user.is_admin, is_manager: !user.is_admin && !!user.is_manager, is_service: user.is_bot === require('./spaces').SERVICE, must_change_password: !!user.must_change_password, dk: payload.dk || null };
+  return { ...user, is_admin: !!user.is_admin, is_manager: !user.is_admin && !!user.is_manager, is_service: user.is_bot === require('./spaces').SERVICE, must_change_password: !!user.must_change_password, dk: payload.dk || null, mfa: !!payload.mfa, totp_required: !!user.totp_required, pw_version: user.pw_version || 0 };
 }
+
+const tokenHash = token => crypto.createHash('sha256').update(String(token)).digest('hex');
 
 // Служебному администратору открыто только то, чем пользуется панель администрирования; всё остальное (чат) закрыто по умолчанию.
 // Новый запрос панели вне /api/admin нужно добавить сюда
@@ -117,8 +122,17 @@ async function authMiddleware(req, res, next) {
   next();
 }
 
+// Если у учётной записи включена двухфакторная защита, админские действия доступны только по токену, выданному
+// после кода: иначе вход «как в чат» (без context: 'admin') давал бы полный доступ к API админки по одному паролю
+function mfaMissing(req, res) {
+  if (!req.user?.totp_required || req.user.mfa) return false;
+  res.status(401).json({ error: 'Войдите в админку с кодом подтверждения', code: 'mfa_required' });
+  return true;
+}
+
 function adminMiddleware(req, res, next) {
   if (!req.user?.is_admin) return res.status(403).json({ error: 'Forbidden' });
+  if (mfaMissing(req, res)) return;
   next();
 }
 
@@ -127,6 +141,7 @@ function adminMiddleware(req, res, next) {
 // а что именно ему можно — решает managerGate в routes/admin.js (запрещено всё, чего нет в списке).
 function staffMiddleware(req, res, next) {
   if (!req.user?.is_admin && !req.user?.is_manager) return res.status(403).json({ error: 'Forbidden' });
+  if (mfaMissing(req, res)) return;
   next();
 }
 
@@ -140,4 +155,4 @@ async function wsAuth(token) {
 // Токен гостя действует ровно до конца ссылки
 function signGuestToken(payload, ttlSec) { return jwt.sign(payload, SECRET, { expiresIn: Math.max(1, Math.floor(ttlSec)) }); }
 
-module.exports = { SERVICE_TEXT, init, signToken, signGuestToken, verifyToken, signChallengeToken, verifyChallengeToken, authMiddleware, adminMiddleware, staffMiddleware, wsAuth, AuthError };
+module.exports = { SERVICE_TEXT, init, signToken, signGuestToken, verifyToken, signChallengeToken, verifyChallengeToken, authMiddleware, adminMiddleware, staffMiddleware, mfaMissing, resolveUser, tokenHash, wsAuth, AuthError };

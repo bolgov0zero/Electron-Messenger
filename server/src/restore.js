@@ -93,7 +93,7 @@ function apply(file, opts) {
       // ── люди ──
       if (o.users) {
         const cur = new Map(db.prepare('SELECT id, username, password_hash, banned, is_admin FROM main.users').all().map(u => [u.username, u]));
-        const ucols = common('users').filter(c => !['id', 'username', 'created_at', 'last_seen_at', 'sessions_valid_from'].includes(c));
+        const ucols = common('users').filter(c => !['id', 'username', 'created_at', 'last_seen_at', 'sessions_valid_from', 'pw_version', 'pw_keep'].includes(c));
         const icols = common('users').filter(c => c !== 'id');
         const upd = ucols.length ? db.prepare(`UPDATE main.users SET ${ucols.map(c => `${c} = @${c}`).join(', ')}, sessions_valid_from = CASE WHEN @relog = 1 THEN unixepoch() ELSE sessions_valid_from END WHERE id = @id`) : null;
         const ins = db.prepare(`INSERT INTO main.users (${icols.join(', ')}) VALUES (${icols.map(c => '@' + c).join(', ')})`);

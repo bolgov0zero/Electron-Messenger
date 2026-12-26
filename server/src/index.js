@@ -29,7 +29,7 @@ ExpressLayer.prototype.handle_request = function (req, res, next) {
 };
 // Доверяем первому прокси (nginx): req.ip берётся из X-Forwarded-For корректно,
 // а не из самодельного разбора заголовка, который можно подделать
-app.set('trust proxy', 1);
+app.set('trust proxy', require('./netutil').TRUST);
 const server = http.createServer(app);
 
 app.use((req, res, next) => {
@@ -191,6 +191,15 @@ app.get(['/beta', '/beta/*'], (req, res) => res.redirect(301, '/m/' + (req.origi
 app.use('/modules', express.static(path.join(__dirname, 'public/modules'), { maxAge: '30d' }));
 // Имя файла — timestamp+случайная строка, при новой загрузке никогда не переиспользуется,
 // поэтому старое имя гарантированно не сменит содержимое: можно кэшировать надолго
+// Файлы пользователей лежат на том же домене, что и клиенты: страница, открытая по прямой ссылке, получила бы доступ
+// к сессии. Поэтому в браузере открываются только картинки, звук, видео, PDF и текст, остальное отдаётся на скачивание,
+// а всё кроме PDF — ещё и в «песочнице» без скриптов (PDF в ней Chrome не показывает)
+const INLINE_EXT = /\.(jpe?g|png|gif|webp|avif|bmp|heic|mp4|m4v|mov|webm|ogg|oga|mp3|m4a|wav|pdf|txt)$/i;
+const safeFileHeaders = (res, filePath) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (!/\.pdf$/i.test(filePath)) res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox");
+  if (!INLINE_EXT.test(filePath)) res.setHeader('Content-Disposition', 'attachment');
+};
 // Зашифрованные файлы секретных чатов — только для участников чата, без публичного доступа
 app.get('/files/enc_:name', require('./auth').authMiddleware, async (req, res) => {
   if (!/^[\w.\-]+$/.test(req.params.name)) return res.status(404).end();
@@ -201,7 +210,9 @@ app.get('/files/enc_:name', require('./auth').authMiddleware, async (req, res) =
   if (!row || !(await dal.get('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?', row.chat_id, req.user.id)))
     return res.status(404).end();
   res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
-  res.sendFile(path.join(FILES_DIR, `enc_${req.params.name}`), err => { if (err) res.status(404).end(); });
+  const file = path.join(FILES_DIR, `enc_${req.params.name}`);
+  safeFileHeaders(res, file);
+  res.sendFile(file, err => { if (err) res.status(404).end(); });
 });
 // Превью картинки для ленты мобильного клиента: 720 px по ширине, webp. Делается при первом запросе и лежит рядом с файлом
 // (имя_p.webp), поэтому и старые вложения получают превью без переделки. Оригинал остаётся для просмотра на весь экран
@@ -230,11 +241,14 @@ app.get('/fp/:name', async (req, res) => {
 });
 // Файлы лежат на том же домене, что и клиенты: страница, открытая прямо по ссылке, получила бы доступ к токену пользователя.
 // nosniff запрещает браузеру считать файл страницей по содержимому, а типы, которые браузер исполняет (html, svg, xml, js), отдаются только на скачивание
-const ACTIVE_EXT = /\.(x?html?|svgz?|xml|xsl|xslt|js|mjs|jsx|hta|mht|mhtml|swf)$/i;
-const safeFileHeaders = (res, filePath) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  if (ACTIVE_EXT.test(filePath)) { res.setHeader('Content-Disposition', 'attachment'); }
-};
+// Зашифрованные файлы отдаёт только маршрут выше, с проверкой участника. Статика раскодирует адрес сама
+// (/files/%65nc_…) и обходила бы проверку, поэтому смотрим на уже раскодированное имя
+app.use('/files', (req, res, next) => {
+  let name;
+  try { name = path.posix.basename(path.posix.normalize(decodeURIComponent(req.path))); } catch { return res.status(400).end(); }
+  if (/^enc_/i.test(name)) return res.status(404).end();
+  next();
+});
 app.use('/files', express.static(FILES_DIR, { maxAge: '1y', immutable: true, setHeaders: safeFileHeaders }));
 app.use('/lp', express.static(require('./linkprev').DIR, { maxAge: '1y', immutable: true, setHeaders: safeFileHeaders }));
 
@@ -253,7 +267,7 @@ boot.push(() => modulesRouter.init());
 app.use('/api/modules', modulesRouter.user);
 const callsRouter = require('./routes/calls');
 app.use('/api/calls', callsRouter.user);
-require('./calls').init();
+boot.push(() => require('./calls').init());   // чистит журнал в базе — после её подключения
 app.use('/api/admin/calls', callsRouter.admin);
 const callLinksRouter = require('./routes/calllinks');
 app.use('/api/calllinks', callLinksRouter.user);
