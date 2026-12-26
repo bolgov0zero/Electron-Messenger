@@ -5,6 +5,7 @@ import '../core/account_session.dart';
 import '../core/models.dart';
 import '../core/socket.dart';
 import 'chat_row.dart';
+import 'chat_view.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
@@ -78,11 +79,18 @@ class _HomePageState extends State<HomePage> {
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SizedBox(width: 376, child: _sidebar(t)),
           const SizedBox(width: 10),
-          Expanded(child: _Panel(child: const _EmptyState())),
+          Expanded(child: _Panel(child: _main())),
         ]),
       ),
       _ConnectionToast(visible: account.link != LinkState.online),
     ]);
+  }
+
+  Widget _main() {
+    final conversation = account.conversation;
+    final chat = conversation == null ? null : account.chats.where((c) => c.id == conversation.chatId).firstOrNull;
+    if (conversation == null || chat == null) return const _EmptyState();
+    return ChatView(key: ValueKey(chat.id), account: account, chat: chat, conversation: conversation);
   }
 
   Widget _sidebar(Tokens t) {
@@ -140,7 +148,9 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 8), child: _segments(t)),
-          Expanded(child: ListView(padding: const EdgeInsets.symmetric(horizontal: 8), children: rows)),
+          Expanded(
+            child: ScrollGutter(builder: (context, gutter) => ListView(padding: EdgeInsets.only(left: 8, right: 8 + gutter), children: rows)),
+          ),
           _TabBar(),
         ]),
       ),

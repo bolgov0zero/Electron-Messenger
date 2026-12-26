@@ -2,6 +2,7 @@
 //   CHAT_SMOKE_SERVER/USER/PASSWORD — войти, если нет сохранённого входа (только тестовая учётная запись)
 //   CHAT_SMOKE_SECONDS — через сколько секунд сохранить снимок (CHAT_SMOKE_SHOT) и выйти
 //   CHAT_SMOKE_THEME=light|dark — тема независимо от системной; снимок всегда с двойной плотностью
+//   CHAT_SMOKE_OPEN=название или номер — открыть этот чат; CHAT_SMOKE_SEND=текст — отправить в него сообщение
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -23,7 +24,20 @@ void runSmoke(AccountSession account, GlobalKey shot) {
   final env = Platform.environment;
   var last = '';
   var tried = false;
+  var opened = false;
   account.addListener(() {
+    final wanted = env['CHAT_SMOKE_OPEN'];
+    if (wanted != null && !opened && account.phase == Phase.signedIn && account.link.name == 'online' && account.chats.isNotEmpty) {
+      final chat = account.chats.where((c) => c.title(account.userId) == wanted || '${c.id}' == wanted).firstOrNull;
+      if (chat != null) {
+        opened = true;
+        scheduleMicrotask(() {
+          account.openChat(chat.id);
+          final text = env['CHAT_SMOKE_SEND'];
+          if (text != null) Timer(const Duration(seconds: 2), () => account.sendText(chat.id, text));
+        });
+      }
+    }
     final now = 'вход=${account.phase.name} связь=${account.link.name} чатов=${account.chats.length}';
     if (now != last) stdout.writeln('SMOKE $now');
     last = now;

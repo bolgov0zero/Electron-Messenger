@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -7,7 +8,9 @@ import 'package:flutter/foundation.dart';
 import '../platform/system_info.dart';
 import 'api.dart';
 import 'chat_cache.dart';
+import 'conversation.dart';
 import 'models.dart';
+import 'outbox.dart';
 import 'secret_store.dart';
 import 'server_address.dart';
 import 'socket.dart';
@@ -40,6 +43,18 @@ class AccountSession extends ChangeNotifier {
   Phase phase = Phase.loading;
   Session? session;
   List<Chat> chats = const [];
+  /// Открытая переписка; null — не открыт ни один чат.
+  Conversation? conversation;
+  /// Неотправленные сообщения.
+  late final Outbox outbox = Outbox(send: send);
+  /// Набранное и не отправленное — по чатам.
+  final drafts = <int, String>{};
+  /// Кто сейчас печатает: чат → имена.
+  final typing = <int, Map<String, Timer>>{};
+  /// «в сети N из M» открытой группы.
+  final online = <int, ({int online, int total})>{};
+  /// Когда человека видели в последний раз, секунды.
+  Map<int, int> lastSeen = {};
   /// Кто в сети: номер человека → online | away.
   Map<int, String> presence = {};
   /// У кого есть фото: 'u5' или 'c3' → версия файла.
@@ -147,6 +162,7 @@ class AccountSession extends ChangeNotifier {
   void _enter(Session next) {
     session = next;
     lastServer = next.server;
+    outbox.restore(File('${cache.dir.path}${Platform.pathSeparator}outbox-${next.userId}.json'));
     chats = cache.load(server: next.server, userId: next.userId);
     _refresh?.cancel();
     _refresh = Timer.periodic(refreshEvery, (_) => refreshToken());
@@ -309,7 +325,11 @@ class AccountSession extends ChangeNotifier {
     if (!r.ok) return;
     presence = {
       for (final e in r.map.entries)
-        if (e.value is Map && (e.value as Map)['status'] != 'offline') int.parse(e.key): (e.value as Map)['status'] as String,
+        if (e.value is Map) int.parse(e.key): (e.value as Map)['status'] as String? ?? 'offline',
+    };
+    lastSeen = {
+      for (final e in r.map.entries)
+        if (e.value is Map && (e.value as Map)['last_seen'] is num) int.parse(e.key): ((e.value as Map)['last_seen'] as num).toInt(),
     };
     _notify();
   }
@@ -330,6 +350,9 @@ class AccountSession extends ChangeNotifier {
     unawaited(loadChats());
     unawaited(_loadPresence());
     unawaited(_loadAvatars());
+    outbox.retryAll();
+    unawaited(conversation?.catchUp() ?? Future<void>.value());
+    _watch();
     unawaited(refreshToken().then((_) => _ensureKey()));
     // Статус — чуть позже: сразу после запуска окно ещё может считаться скрытым
     _status?.cancel();
@@ -347,6 +370,73 @@ class AccountSession extends ChangeNotifier {
   void _sendStatus() => _socket?.send({'type': 'set_status', 'status': _viewing ? 'online' : 'away'});
 
   /// Человек смотрит в окно или нет.
+  bool get viewing => _viewing;
+
+  // ── Открытый чат ──
+
+  void openChat(int chatId) {
+    if (conversation?.chatId == chatId) return;
+    conversation?.dispose();
+    conversation = Conversation(this, chatId);
+    unawaited(conversation!.load());
+    _watch();
+    _notify();
+  }
+
+  void closeChat() {
+    if (conversation == null) return;
+    conversation!.dispose();
+    conversation = null;
+    _watch();
+    _notify();
+  }
+
+  // Сервер присылает «в сети N из M» только для открытой группы
+  void _watch() {
+    final id = conversation?.chatId;
+    final chat = id == null ? null : chats.where((c) => c.id == id).firstOrNull;
+    send(chat != null && chat.type != 'direct' ? {'type': 'watch_chat', 'chat_id': id} : {'type': 'unwatch_chat'});
+  }
+
+  /// Отправить текст в чат: через очередь, чтобы не потерять при обрыве.
+  void sendText(int chatId, String text) {
+    drafts.remove(chatId);
+    outbox.add(chatId, text);
+    _notify();
+  }
+
+  /// Сообщить «печатает» — не чаще раза в две секунды.
+  var _typedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  void sendTyping(int chatId) {
+    final now = DateTime.now();
+    if (now.difference(_typedAt) < const Duration(seconds: 2)) return;
+    _typedAt = now;
+    send({'type': 'typing', 'chat_id': chatId});
+  }
+
+  void clearUnread(int chatId) {
+    final i = chats.indexWhere((c) => c.id == chatId);
+    if (i < 0 || chats[i].unread == 0) return;
+    chats = [...chats]..[i] = Chat({...chats[i].json, 'unread': 0});
+    _saveCache();
+    _notify();
+  }
+
+  void _typing(Map<String, dynamic> event) {
+    final chat = (event['chat_id'] as num?)?.toInt(), name = event['sender_name'] as String?;
+    if (chat == null || name == null) return;
+    final names = typing.putIfAbsent(chat, () => {});
+    names.remove(name)?.cancel();
+    names[name] = Timer(const Duration(seconds: 5), () => _stopTyping(chat, name));
+    _notify();
+  }
+
+  void _stopTyping(int chat, String name) {
+    typing[chat]?.remove(name)?.cancel();
+    if (typing[chat]?.isEmpty ?? false) typing.remove(chat);
+    _notify();
+  }
+
   set viewing(bool value) {
     if (_viewing == value) return;
     _viewing = value;
@@ -372,9 +462,26 @@ class AccountSession extends ChangeNotifier {
 
   void _onEvent(Map<String, dynamic> event) {
     final type = event['type'] as String? ?? '';
+    if (type == 'typing') {
+      _typing(event);
+    } else if (type == 'chat_online') {
+      final chat = (event['chat_id'] as num?)?.toInt();
+      if (chat != null) {
+        online[chat] = (online: (event['online'] as num).toInt(), total: (event['total'] as num).toInt());
+        _notify();
+      }
+    } else if (type == 'send_rejected') {
+      final chat = (event['chat_id'] as num?)?.toInt();
+      if (chat != null) outbox.reject(chat);
+    }
+    conversation?.apply(event);
     if (type == 'message') {
       final message = event['message'] as Map<String, dynamic>?;
       if (message == null) return;
+      final clientId = message['client_id'];
+      if (clientId is String) outbox.remove(clientId);
+      final from = message['sender_name'] as String?;
+      if (from != null) _stopTyping((message['chat_id'] as num).toInt(), from);
       if ((message['sender_id'] as num?)?.toInt() != userId) send({'type': 'delivered', 'message_id': message['id']});
       final next = applyMessage(chats, message, userId);
       if (next == null) {
@@ -388,7 +495,8 @@ class AccountSession extends ChangeNotifier {
       final id = (event['user_id'] as num?)?.toInt();
       if (id != null) {
         final status = event['status'] as String? ?? 'offline';
-        status == 'offline' ? presence.remove(id) : presence[id] = status;
+        presence[id] = status;
+        if (event['last_seen'] is num) lastSeen[id] = (event['last_seen'] as num).toInt();
         _notify();
       }
     } else if (type == 'avatar_updated') {
@@ -435,6 +543,11 @@ class AccountSession extends ChangeNotifier {
     _reload?.cancel();
     _status?.cancel();
     chats = const [];
+    conversation?.dispose();
+    conversation = null;
+    outbox.clear();
+    drafts.clear();
+    lastSeen = {};
     presence = {};
     avatars = const {};
     final key = _decode(await store.read('device_key'))['key'];

@@ -1,4 +1,5 @@
 // Повторяющиеся элементы клиента: кнопка, поле ввода, иконочная кнопка. Размеры — из «кита» flat.css.
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
@@ -209,4 +210,113 @@ class PlainInput extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Высота абзаца как в браузере: Flutter округляет строку до целой точки (20,59 → 21), и лента из многих
+/// сообщений расходится с нынешним клиентом. Блок занимает ровно «число строк × [line]».
+class ExactLines extends SingleChildRenderObjectWidget {
+  const ExactLines({super.key, required this.line, required Widget super.child});
+
+  final double line;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderExactLines(line);
+
+  @override
+  void updateRenderObject(BuildContext context, covariant RenderObject renderObject) => (renderObject as _RenderExactLines).line = line;
+}
+
+class _RenderExactLines extends RenderProxyBox {
+  _RenderExactLines(this._line);
+
+  double _line;
+  set line(double value) {
+    if (value == _line) return;
+    _line = value;
+    markNeedsLayout();
+  }
+
+  double _exact(double height) => (height / _line.roundToDouble()).round() * _line;
+
+  @override
+  void performLayout() {
+    child!.layout(constraints, parentUsesSize: true);
+    size = constraints.constrain(Size(child!.size.width, _exact(child!.size.height)));
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) => _exact(super.computeMinIntrinsicHeight(width));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => _exact(super.computeMaxIntrinsicHeight(width));
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final s = child!.getDryLayout(constraints);
+    return constraints.constrain(Size(s.width, _exact(s.height)));
+  }
+}
+
+/// Полоса прокрутки как в клиенте: 5 точек, ползунок виден только пока мышь над областью.
+class AppScrollBehavior extends MaterialScrollBehavior {
+  const AppScrollBehavior();
+
+  @override
+  Widget buildScrollbar(BuildContext context, Widget child, ScrollableDetails details) =>
+      axisDirectionToAxis(details.direction) == Axis.vertical ? _ThinScrollbar(controller: details.controller!, child: child) : child;
+}
+
+class _ThinScrollbar extends StatefulWidget {
+  const _ThinScrollbar({required this.controller, required this.child});
+
+  final ScrollController controller;
+  final Widget child;
+
+  @override
+  State<_ThinScrollbar> createState() => _ThinScrollbarState();
+}
+
+class _ThinScrollbarState extends State<_ThinScrollbar> {
+  var _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Tokens.of(context).muted;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: RawScrollbar(
+        controller: widget.controller,
+        thumbVisibility: true,
+        thickness: 5,
+        radius: const Radius.circular(9),
+        thumbColor: muted.withValues(alpha: _hovered ? muted.a * .3 : 0),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Сообщает, есть ли что прокручивать: тогда клиент на Electron отдаёт полосе 5 точек ширины.
+class ScrollGutter extends StatefulWidget {
+  const ScrollGutter({super.key, required this.builder});
+
+  final Widget Function(BuildContext context, double gutter) builder;
+
+  @override
+  State<ScrollGutter> createState() => _ScrollGutterState();
+}
+
+class _ScrollGutterState extends State<ScrollGutter> {
+  var _gutter = 0.0;
+
+  @override
+  Widget build(BuildContext context) => NotificationListener<ScrollMetricsNotification>(
+        onNotification: (n) {
+          final gutter = n.metrics.axis == Axis.vertical && n.metrics.maxScrollExtent - n.metrics.minScrollExtent > 0 ? 5.0 : 0.0;
+          if (gutter != _gutter) setState(() => _gutter = gutter);
+          return false;
+        },
+        child: widget.builder(context, _gutter),
+      );
 }

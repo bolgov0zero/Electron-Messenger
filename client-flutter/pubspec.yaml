@@ -66,21 +66,51 @@ flutter:
     - family: Medeo0
       fonts:
         - asset: assets/fonts/MedeoSansVariable.cyrillic.ttf
+        - asset: assets/fonts/MedeoSansVariable-Italic.cyrillic.ttf
+          style: italic
     - family: Medeo1
       fonts:
         - asset: assets/fonts/MedeoSansVariable.latin.ttf
+        - asset: assets/fonts/MedeoSansVariable-Italic.latin.ttf
+          style: italic
     - family: Medeo2
       fonts:
         - asset: assets/fonts/MedeoSansVariable.latin-ext.ttf
+        - asset: assets/fonts/MedeoSansVariable-Italic.latin-ext.ttf
+          style: italic
     - family: Medeo3
       fonts:
         - asset: assets/fonts/MedeoSansVariable.cyrillic-ext.ttf
+        - asset: assets/fonts/MedeoSansVariable-Italic.cyrillic-ext.ttf
+          style: italic
     - family: Medeo4
       fonts:
         - asset: assets/fonts/MedeoSansVariable.symbols.ttf
+        - asset: assets/fonts/MedeoSansVariable-Italic.symbols.ttf
+          style: italic
     - family: Medeo5
       fonts:
         - asset: assets/fonts/MedeoSansVariable.vietnamese.ttf
+        - asset: assets/fonts/MedeoSansVariable-Italic.vietnamese.ttf
+          style: italic
+    - family: Mono0
+      fonts:
+        - asset: assets/fonts/MedeoMonoVariable.cyrillic.ttf
+    - family: Mono1
+      fonts:
+        - asset: assets/fonts/MedeoMonoVariable.latin.ttf
+    - family: Mono2
+      fonts:
+        - asset: assets/fonts/MedeoMonoVariable.latin-ext.ttf
+    - family: Mono3
+      fonts:
+        - asset: assets/fonts/MedeoMonoVariable.cyrillic-ext.ttf
+    - family: Mono4
+      fonts:
+        - asset: assets/fonts/MedeoMonoVariable.symbols.ttf
+    - family: Mono5
+      fonts:
+        - asset: assets/fonts/MedeoMonoVariable.vietnamese.ttf
     - family: Noto0
       fonts:
         - asset: assets/fonts/noto-emoji-0.ttf

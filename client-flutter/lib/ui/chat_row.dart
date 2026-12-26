@@ -1,11 +1,11 @@
 // Строка списка чатов (renderChatRow): высота 66, аватарка 48, имя 14.5/600, подпись 13.
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/format.dart';
+import '../core/markup.dart';
 import '../core/models.dart';
+import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
@@ -26,8 +26,11 @@ class ChatRow extends StatelessWidget {
     final mine = message != null && (message['deleted'] ?? 0) == 0 && (message['sender_id'] as num?)?.toInt() == myId;
     final status = mine ? message['status'] : null;
     final preview = uiText(13, 400, t.text2, line: 17);
+    final active = account.conversation?.chatId == chat.id;
+    final typing = account.typing[chat.id]?.keys.toList();
+    final draft = active ? null : account.drafts[chat.id];
     return Hover(
-      onTap: () {},
+      onTap: () => account.openChat(chat.id),
       builder: (context, hovered) => Container(
         height: 66,
         margin: EdgeInsets.zero,
@@ -35,7 +38,13 @@ class ChatRow extends StatelessWidget {
           Positioned.fill(
             top: 1,
             bottom: 1,
-            child: DecoratedBox(decoration: BoxDecoration(color: hovered ? t.hover : null, borderRadius: BorderRadius.circular(16))),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: active ? t.sel : (hovered ? t.hover : null),
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: active ? t.selShadow : null,
+              ),
+            ),
           ),
           Positioned(left: 12, top: 9, child: ChatAvatar(account: account, chat: chat, myId: myId)),
           Positioned(
@@ -49,7 +58,7 @@ class ChatRow extends StatelessWidget {
                 child: Row(children: [
                   Expanded(child: Line(chat.title(myId), uiText(14.5, 600, t.text, line: 19))),
                   if (chat.pinned) ...[const SizedBox(width: 5), Ic(AppIcon.pin, size: 12, color: t.muted.withValues(alpha: t.muted.a * .7))],
-                  if (status is Map) ...[const SizedBox(width: 5), _Ticks(status: status.cast<String, dynamic>())],
+                  if (status is Map) ...[const SizedBox(width: 5), Ticks(status: status.cast<String, dynamic>())],
                   if (message != null) ...[
                     const SizedBox(width: 5),
                     Text(listTime(chat.lastSentAt), style: tabular(uiText(11.6, 600, unread > 0 ? t.accentInk : t.muted, line: 15)), textScaler: TextScaler.noScaling),
@@ -61,11 +70,16 @@ class ChatRow extends StatelessWidget {
                 height: unread > 0 ? 22 : 19,
                 child: Row(children: [
                   Expanded(
-                    child: chat.secret
+                    // «печатает…» и черновик вытесняют последнее сообщение
+                    child: typing != null
+                        ? Line(typingLabel(typing, withName: chat.type != 'direct'), preview.copyWith(color: t.accentInk))
+                        : draft != null
+                        ? Line(draft, preview, prefix: 'Черновик: ', prefixStyle: preview.copyWith(color: t.danger))
+                        : chat.secret
                         ? const Align(alignment: Alignment.centerLeft, child: _SecretTag())
-                        // Подпись в браузере стоит чуть ниже середины своей строки: на Mac на 2 точки, на Windows и Linux на 1
+                        // Подпись в браузере стоит на точку ниже середины своей строки
                         : Transform.translate(
-                            offset: Offset(0, Platform.isMacOS ? 2 : 1),
+                            offset: const Offset(0, 1),
                             child: Line(previewText(message), preview, prefix: mine ? 'Вы: ' : null, prefixStyle: preview),
                           ),
                   ),
@@ -112,8 +126,11 @@ class _SecretTag extends StatelessWidget {
 }
 
 /// Галочки у своего последнего сообщения (renderStatus).
-class _Ticks extends StatelessWidget {
-  const _Ticks({required this.status});
+class Ticks extends StatelessWidget {
+  const Ticks({super.key, required this.status, this.color});
+
+  /// Цвет непрочитанных галочек; по умолчанию — как в списке чатов.
+  final Color? color;
 
   final Map<String, dynamic> status;
 
@@ -123,74 +140,45 @@ class _Ticks extends StatelessWidget {
     int n(String k) => (status[k] as num?)?.toInt() ?? 0;
     final total = n('total'), read = n('read'), delivered = n('delivered');
     if (total == 0) return const SizedBox.shrink();
-    final color = read >= total
-        ? const Color(0xFF3EA6FF)
-        : delivered > 0 || read > 0
-            ? t.muted
-            : t.muted.withValues(alpha: t.muted.a * .45);
-    return Ic(delivered > 0 || read > 0 ? AppIcon.tickDouble : AppIcon.tickSent, size: 13, height: 6.5, color: color);
+    const blue = Color(0xFF3EA6FF);
+    final base = color ?? t.muted;
+    Widget tick(AppIcon icon, Color tint) => Ic(icon, size: 13, height: 6.5, color: tint);
+    if (read >= total) return tick(AppIcon.tickDouble, blue);
+    // Прочитали не все: синяя только первая галочка
+    if (read > 0) return Stack(children: [tick(AppIcon.tickSecond, base), tick(AppIcon.tickFirst, blue)]);
+    if (delivered > 0) return tick(AppIcon.tickDouble, base);
+    return tick(AppIcon.tickSent, base.withValues(alpha: base.a * .45));
   }
 }
 
-/// Аватарка: фото, если есть, иначе буквы на градиенте; точка «в сети» у личного чата.
+/// Аватарка чата с точкой «в сети» у личного.
 class ChatAvatar extends StatelessWidget {
-  const ChatAvatar({super.key, required this.account, required this.chat, required this.myId});
+  const ChatAvatar({super.key, required this.account, required this.chat, required this.myId, this.size = 48, this.fontSize = 16});
 
   final AccountSession account;
   final Chat chat;
   final int myId;
-
-  static const _colors = {
-    'blue': (Color(0xFF4F46E5), Color(0xFF332D95)),
-    'green': (Color(0xFF059669), Color(0xFF036144)),
-    'purple': (Color(0xFF7C3AED), Color(0xFF51269A)),
-    'orange': (Color(0xFFD97706), Color(0xFF8D4D04)),
-  };
-
-  // --tag-N-av из style.css; второй цвет градиента — 65 % первого и чёрный
-  static const _tags = [
-    0xFF394374, 0xFF309130, 0xFFA16436, 0xFF388A84, 0xFFA13664, 0xFF8436A1, 0xFF617439, //
-    0xFF367DA1, 0xFF743939, 0xFF2B8251, 0xFF2B2B82, 0xFF917E30, 0xFF743972, 0xFFA14436,
-  ];
-
-  (Color, Color) get _gradient {
-    // chatAvatarClass(): комната всегда оранжевая, группа всегда зелёная
-    if (chat.type == 'room') return _colors['orange']!;
-    if (chat.type == 'group') return _colors['green']!;
-    final peer = chat.peer(myId);
-    final name = avatarColorName(peer != null ? (peer['id'] as num).toInt() : chat.id, peer?['tag'] as String?);
-    if (name.startsWith('tag-')) {
-      final c = Color(_tags[int.parse(name.substring(4)) - 1]);
-      return (c, Color.lerp(Colors.black, c, .65)!);
-    }
-    return _colors[name]!;
-  }
+  final double size, fontSize;
 
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     final peer = chat.peer(myId);
-    final url = peer != null ? account.avatarUrl('users', (peer['id'] as num).toInt()) : account.avatarUrl('chats', chat.id);
-    final status = peer != null && !chat.system ? account.presence[(peer['id'] as num).toInt()] : null;
-    final (from, to) = _gradient;
-    final room = chat.type == 'room';
-    final shape = BorderRadius.circular(room ? 16 : 24);
-    final letters = Center(child: Text(initials(chat.title(myId)), style: uiText(16, 700, Colors.white, line: 20), textScaler: TextScaler.noScaling));
+    final peerId = (peer?['id'] as num?)?.toInt();
+    final url = peerId != null ? account.avatarUrl('users', peerId) : account.avatarUrl('chats', chat.id);
+    var status = peerId != null && !chat.system ? account.presence[peerId] : null;
+    if (status == 'offline') status = null;
+    // chatAvatarClass(): комната всегда оранжевая, группа всегда зелёная
+    final color = chat.type == 'room'
+        ? 'orange'
+        : chat.type == 'group'
+            ? 'green'
+            : avatarColorName(peerId ?? chat.id, peer?['tag'] as String?);
     return SizedBox(
-      width: 48,
-      height: 48,
+      width: size,
+      height: size,
       child: Stack(clipBehavior: Clip.none, children: [
-        Positioned.fill(
-          child: ClipRRect(
-            borderRadius: shape,
-            child: DecoratedBox(
-              decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [from, to])),
-              child: url == null
-                  ? letters
-                  : Image.network(url.toString(), fit: BoxFit.cover, filterQuality: FilterQuality.medium, gaplessPlayback: true, errorBuilder: (_, _, _) => letters),
-            ),
-          ),
-        ),
+        Avatar(size: size, fontSize: fontSize, radius: chat.type == 'room' ? size / 3 : null, letters: initials(chat.title(myId)), color: color, url: url),
         if (status != null)
           Positioned(
             right: -2.5,

@@ -18,6 +18,11 @@ class Tokens {
     required this.accentFill,
     required this.accentInk,
     required this.accentSoft,
+    required this.chatBg,
+    required this.bubbleBg,
+    required this.chip,
+    required this.headerShadow,
+    required this.bubbleShadow,
     required this.danger,
     required this.online,
     required this.panelShadow,
@@ -30,6 +35,9 @@ class Tokens {
   final bool dark;
   final Color appBg, sideBg, surf2, text, text2, muted, sel, hover, line;
   final Color accent, accentFill, accentInk, accentSoft, danger, online;
+  /// Фон переписки, пузырь собеседника и плашки (дата, «печатает»).
+  final Color chatBg, bubbleBg, chip;
+  final List<BoxShadow> headerShadow, bubbleShadow;
   final List<BoxShadow> panelShadow, popShadow, barShadowUp, segmentShadow, selShadow;
 
   static const away = Color(0xFFFF9F0A);
@@ -49,6 +57,11 @@ class Tokens {
     accentFill: const Color(0xFF157965),
     accentInk: const Color(0xFF157965),
     accentSoft: const Color(0xFFE0F1EC),
+    chatBg: const Color(0xFFF7F5F1),
+    bubbleBg: const Color(0xFFFFFFFF),
+    chip: const Color(0xFFE3E1DD),
+    headerShadow: [cssShadow(0, 8, 20, const Color(0x2E3C2814), spread: -10)],
+    bubbleShadow: [cssShadow(0, 1, 2, const Color(0x173C2814))],
     danger: const Color(0xFFD23A3A),
     online: const Color(0xFF34C759),
     panelShadow: [cssShadow(0, 1, 2, const Color(0x0D3C2814)), cssShadow(0, 10, 30, const Color(0x123C2814))],
@@ -73,6 +86,11 @@ class Tokens {
     accentFill: const Color(0xFF177A69),
     accentInk: const Color(0xFF69E2CD),
     accentSoft: const Color(0xFF1A383C),
+    chatBg: const Color(0xFF0F1B27),
+    bubbleBg: const Color(0xFF213040),
+    chip: const Color(0xFF242D39),
+    headerShadow: [cssShadow(0, 8, 20, const Color(0x80000000), spread: -10)],
+    bubbleShadow: const [],
     danger: const Color(0xFFEF6F6F),
     online: const Color(0xFF30D158),
     panelShadow: [cssShadow(0, 1, 2, const Color(0x4D000000)), cssShadow(0, 10, 30, const Color(0x59000000))],
@@ -99,6 +117,10 @@ final List<String> emojiFamilies = [for (var i = 0; i < 10; i++) 'Noto$i'];
 
 /// font-variant-numeric: tabular-nums.
 TextStyle tabular(TextStyle style) => style.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+
+/// Моноширинный шрифт клиента (--ff-mono) для кода.
+TextStyle monoText(double size, Color color, {required double line}) => uiText(size, 400, color, line: line)
+    .copyWith(fontFamily: 'Mono0', fontFamilyFallback: const ['Mono1', 'Mono2', 'Mono3', 'Mono4', 'Mono5', 'Menlo', 'Consolas', 'DejaVu Sans Mono']);
 
 /// [line] — высота строки в точках, как её посчитал Chromium.
 TextStyle uiText(double size, int weight, Color color, {double? line, double spacing = 0}) => TextStyle(

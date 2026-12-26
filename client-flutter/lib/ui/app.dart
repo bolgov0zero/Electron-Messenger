@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../core/account_session.dart';
+import 'design/controls.dart';
 import 'design/tokens.dart';
 import 'home_page.dart';
 import 'login_page.dart';
@@ -59,6 +60,7 @@ class _ChatAppState extends State<ChatApp> {
         theme: _theme(Brightness.light, Tokens.light),
         darkTheme: _theme(Brightness.dark, Tokens.darkTheme),
         themeMode: widget.themeMode,
+        scrollBehavior: const AppScrollBehavior(),
         builder: (context, child) {
           final t = Tokens.of(context);
           return Stack(children: [

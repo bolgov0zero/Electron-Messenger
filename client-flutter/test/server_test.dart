@@ -162,6 +162,63 @@ void main() {
     stop(s);
   });
 
+  test('переписка: история, отправка, «печатает», правка, удаление, прочтение, очередь без связи', () async {
+    final s = session();
+    await s.start();
+    await until(() => s.link == LinkState.online && s.chats.isNotEmpty, 'подключение и список чатов');
+    s.viewing = true;
+    final chat = s.chats.firstWhere((c) => c.title(s.userId) == 'Борис');
+    final ws = await boris();
+    void say(Map<String, dynamic> event) => ws.add(jsonEncode(event));
+
+    s.openChat(chat.id);
+    final conversation = s.conversation!;
+    await until(() => !conversation.loading, 'история загружена');
+    expect(conversation.error, isNull);
+
+    String stamp() => '${DateTime.now().microsecondsSinceEpoch}';
+    final mine = 'моё ${stamp()}';
+    s.sendText(chat.id, mine);
+    await until(() => conversation.messages.any((m) => m.text == mine) && s.outbox.forChat(chat.id).isEmpty, 'своё сообщение принято');
+    expect(conversation.messages.last.status, isNotNull);
+
+    say({'type': 'typing', 'chat_id': chat.id});
+    await until(() => s.typing[chat.id]?.containsKey('Борис') ?? false, '«печатает»');
+
+    final theirs = 'ответ ${stamp()}';
+    say({'type': 'message', 'chat_id': chat.id, 'text': theirs, 'client_id': 'test${stamp()}'});
+    await until(() => conversation.messages.any((m) => m.text == theirs), 'чужое сообщение в открытой переписке');
+    expect(s.typing[chat.id], isNull, reason: 'прислал — значит, уже не печатает');
+    final id = conversation.messages.last.id;
+
+    say({'type': 'edit_message', 'message_id': id, 'text': '$theirs!'});
+    await until(() => conversation.messages.any((m) => m.id == id && m.text == '$theirs!' && m.edited), 'правка');
+    say({'type': 'delete_message', 'message_id': id});
+    await until(() => conversation.messages.any((m) => m.id == id && m.deleted), 'удаление');
+
+    conversation.markRead(id);
+    await until(() => s.chats.firstWhere((c) => c.id == chat.id).unread == 0, 'непрочитанных нет');
+
+    // Обрыв: сообщение ждёт в очереди и уходит само, когда связь вернулась, — без дубля
+    proxy.cut();
+    await until(() => s.link != LinkState.online, 'обрыв замечен');
+    final later = 'без связи ${stamp()}';
+    s.sendText(chat.id, later);
+    expect(s.outbox.forChat(chat.id), hasLength(1));
+    proxy.down = false;
+    await until(() => s.outbox.forChat(chat.id).isEmpty && conversation.messages.any((m) => m.text == later), 'ушло после переподключения');
+    expect(conversation.messages.where((m) => m.text == later), hasLength(1));
+
+    // Заново открытый чат берёт то же самое из истории сервера
+    s.closeChat();
+    s.openChat(chat.id);
+    await until(() => !s.conversation!.loading, 'история заново');
+    expect(s.conversation!.messages.where((m) => m.text == later), hasLength(1));
+
+    await ws.close();
+    stop(s);
+  });
+
   test('повторный запуск — без пароля, по сохранённому входу', () async {
     final s = session();
     await s.start();

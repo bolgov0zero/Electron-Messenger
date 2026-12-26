@@ -1,0 +1,205 @@
+// Открытая переписка: история с догрузкой в обе стороны, живые изменения и отметки «прочитано».
+// Поведение — openChat(), renderMessages() и sendRead() из client/src/app.js.
+import 'package:flutter/foundation.dart';
+
+import 'account_session.dart';
+import 'outbox.dart';
+
+/// Сообщения одного автора не дальше минуты друг от друга идут одной серией (GROUP_WINDOW_SEC).
+const groupWindowSeconds = 60;
+
+class Message {
+  const Message(this.json);
+
+  final Map<String, dynamic> json;
+
+  int get id => (json['id'] as num).toInt();
+  int get chatId => (json['chat_id'] as num?)?.toInt() ?? 0;
+  int? get senderId => (json['sender_id'] as num?)?.toInt();
+  String get senderName => json['sender_name'] as String? ?? 'Удалённый аккаунт';
+  String? get senderTag => json['sender_tag'] as String?;
+  int get sentAt => (json['sent_at'] as num?)?.toInt() ?? 0;
+  String get text => json['text'] as String? ?? '';
+  bool get deleted => json['deleted'] == 1 || json['deleted'] == true;
+  bool get edited => !deleted && json['edited_at'] != null;
+  bool get system => json['sender_username'] == '__system__' && !deleted;
+  String? get systemKind => json['system_kind'] as String?;
+  int? get replyTo => (json['reply_to_id'] as num?)?.toInt();
+  String? get clientId => json['client_id'] as String?;
+  Map<String, dynamic>? get status => json['status'] as Map<String, dynamic>?;
+  Map<String, dynamic>? get attachment => json['attachment'] as Map<String, dynamic>?;
+
+  DateTime get time => DateTime.fromMillisecondsSinceEpoch(sentAt * 1000);
+
+  Message merge(Map<String, dynamic> changes) => Message({...json, ...changes});
+
+  bool sameDay(Message other) {
+    final a = time, b = other.time;
+    return a.year == b.year && a.month == b.month && a.day == b.day;
+  }
+
+  /// Продолжает ли серию предыдущего сообщения.
+  bool follows(Message? previous) =>
+      previous != null && !system && !previous.system && previous.senderId == senderId && sameDay(previous) && (sentAt - previous.sentAt).abs() < groupWindowSeconds;
+}
+
+class Conversation extends ChangeNotifier {
+  Conversation(this.account, this.chatId) {
+    account.outbox.addListener(_changed);
+  }
+
+  final AccountSession account;
+  final int chatId;
+
+  static const _page = 50;
+
+  List<Message> messages = [];
+  bool loading = true;
+  bool hasMore = false;
+  bool hasMoreAfter = false;
+  int? firstUnreadId;
+  String? error;
+
+  var _loadingOlder = false, _loadingNewer = false;
+  var _readSent = 0;
+  var _disposed = false;
+
+  /// Отправляемые и неотправленные сообщения этого чата — в конце переписки.
+  List<Pending> get pending => hasMoreAfter ? const [] : account.outbox.forChat(chatId);
+
+  Future<List<Message>?> _fetch(String query) async {
+    final r = await account.request('GET', '/messages/chat/$chatId?limit=$_page$query');
+    if (_disposed) return null;
+    if (!r.ok) {
+      error = r.error ?? 'Нет соединения с сервером';
+      return null;
+    }
+    error = null;
+    if (query.contains('before=')) {
+      hasMore = r.map['hasMore'] == true;
+    } else if (query.contains('after=')) {
+      hasMoreAfter = r.map['hasMoreAfter'] == true;
+    } else {
+      hasMore = r.map['hasMore'] == true;
+      hasMoreAfter = r.map['hasMoreAfter'] == true;
+      firstUnreadId = (r.map['first_unread_id'] as num?)?.toInt();
+    }
+    return [for (final m in (r.map['messages'] as List).cast<Map<String, dynamic>>()) Message(m)];
+  }
+
+  /// Первая загрузка; открывается на первом непрочитанном, если оно есть.
+  Future<void> load() async {
+    final page = await _fetch('&anchor=unread');
+    if (_disposed) return;
+    loading = false;
+    if (page != null) {
+      // Сообщения, пришедшие по сокету, пока грузилась страница, не теряются
+      final live = messages.where((m) => page.isEmpty || m.id > page.last.id);
+      messages = [...page, if (!hasMoreAfter) ...live];
+    }
+    _changed();
+  }
+
+  Future<void> loadOlder() async {
+    if (_loadingOlder || !hasMore || messages.isEmpty) return;
+    _loadingOlder = true;
+    final page = await _fetch('&before=${messages.first.id}');
+    _loadingOlder = false;
+    if (page == null) return;
+    messages = [...page.where((m) => m.id < messages.first.id), ...messages];
+    _changed();
+  }
+
+  Future<void> loadNewer() async {
+    if (_loadingNewer || !hasMoreAfter || messages.isEmpty) return;
+    _loadingNewer = true;
+    final page = await _fetch('&after=${messages.last.id}');
+    _loadingNewer = false;
+    if (page == null) return;
+    messages = [...messages, ...page.where((m) => m.id > messages.last.id)];
+    _changed();
+  }
+
+  /// После переподключения: дочитать то, что пришло без нас.
+  Future<void> catchUp() async {
+    if (loading || hasMoreAfter) return;
+    if (messages.isEmpty) return load();
+    final r = await account.request('GET', '/messages/chat/$chatId?limit=200&after=${messages.last.id}');
+    if (_disposed || !r.ok) return;
+    final fresh = [for (final m in (r.map['messages'] as List).cast<Map<String, dynamic>>()) Message(m)];
+    messages = [...messages, ...fresh.where((m) => m.id > messages.last.id)];
+    hasMoreAfter = r.map['hasMoreAfter'] == true;
+    _changed();
+  }
+
+  void apply(Map<String, dynamic> event) {
+    switch (event['type']) {
+      case 'message':
+        final m = Message(event['message'] as Map<String, dynamic>);
+        if (m.chatId != chatId || hasMoreAfter) return;
+        final i = messages.indexWhere((x) => x.id == m.id);
+        messages = i < 0 ? [...messages, m] : ([...messages]..[i] = m);
+      case 'message_edited':
+        final m = Message(event['message'] as Map<String, dynamic>);
+        if (m.chatId != chatId) return;
+        messages = [for (final x in messages) x.id == m.id ? x.merge(m.json) : x];
+      case 'message_deleted':
+        final id = (event['message_id'] as num?)?.toInt();
+        messages = [for (final x in messages) x.id == id ? x.merge({'deleted': 1, 'text': '', 'attachment': null}) : x];
+      case 'status_update':
+        final m = event['message'] as Map<String, dynamic>;
+        final id = (m['id'] as num?)?.toInt();
+        if (m['status'] == null) return;
+        messages = [for (final x in messages) x.id == id ? x.merge({'status': m['status']}) : x];
+      case 'status_range':
+        if ((event['chat_id'] as num?)?.toInt() != chatId) return;
+        _applyRange(event);
+      default:
+        return;
+    }
+    _changed();
+  }
+
+  // Один читатель отметил диапазон своих сообщений: счётчики растут на единицу, но не больше числа получателей
+  final _applied = <String>{};
+
+  void _applyRange(Map<String, dynamic> e) {
+    final from = (e['min_id'] as num).toInt(), to = (e['max_id'] as num).toInt();
+    final kind = e['kind'], reader = e['reader_id'];
+    messages = [
+      for (final m in messages)
+        if (m.id >= from && m.id <= to && m.senderId == account.userId && m.status != null && _applied.add('$kind:$reader:${m.id}'))
+          m.merge({'status': _bumped(m.status!, kind == 'read')})
+        else
+          m,
+    ];
+  }
+
+  static Map<String, dynamic> _bumped(Map<String, dynamic> status, bool read) {
+    int n(String k) => (status[k] as num?)?.toInt() ?? 0;
+    final total = n('total');
+    final readCount = read ? (n('read') + 1).clamp(0, total) : n('read');
+    final delivered = read ? (n('delivered') < readCount ? readCount : n('delivered')) : (n('delivered') + 1).clamp(0, total);
+    return {...status, 'read': readCount, 'delivered': delivered};
+  }
+
+  /// «Прочитано до сообщения [id]»: уходит по мере показа, пока человек смотрит в окно.
+  void markRead(int id) {
+    if (!account.viewing || id <= _readSent) return;
+    if (account.send({'type': 'read', 'chat_id': chatId, 'up_to': id})) {
+      _readSent = id;
+      account.clearUnread(chatId);
+    }
+  }
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    account.outbox.removeListener(_changed);
+    super.dispose();
+  }
+}

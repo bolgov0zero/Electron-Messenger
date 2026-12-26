@@ -1,0 +1,69 @@
+// Аватарка: фото, если есть, иначе буквы на градиенте (.av и .av-… в style.css).
+import 'package:material_ui/material_ui.dart';
+
+import 'tokens.dart';
+
+const _colors = {
+  'blue': (Color(0xFF4F46E5), Color(0xFF332D95)),
+  'green': (Color(0xFF059669), Color(0xFF036144)),
+  'purple': (Color(0xFF7C3AED), Color(0xFF51269A)),
+  'orange': (Color(0xFFD97706), Color(0xFF8D4D04)),
+};
+
+// --tag-N-av из style.css; второй цвет градиента — 65 % первого и чёрный
+const _tagAvatars = [
+  0xFF394374, 0xFF309130, 0xFFA16436, 0xFF388A84, 0xFFA13664, 0xFF8436A1, 0xFF617439, //
+  0xFF367DA1, 0xFF743939, 0xFF2B8251, 0xFF2B2B82, 0xFF917E30, 0xFF743972, 0xFFA14436,
+];
+
+// --tag-N: цвет имени человека с тегом (светлая и тёмная тема)
+const _tagLight = [
+  0xFF293260, 0xFF227722, 0xFF834E25, 0xFF21736F, 0xFF83254E, 0xFF6A2583, 0xFF4E6029, //
+  0xFF225B77, 0xFF832525, 0xFF29764A, 0xFF1E1E6B, 0xFF796722, 0xFF60295F, 0xFF603129,
+];
+const _tagDark = [
+  0xFFA3ABD2, 0xFF62DA62, 0xFFDD9D6D, 0xFF62DAD2, 0xFFE593B7, 0xFFD196E6, 0xFFC8DF9A, //
+  0xFFA6C4D3, 0xFFD6A4A4, 0xFF6CDA9C, 0xFFA7A7EA, 0xFFDAC262, 0xFFDD9DDA, 0xFFE4978B,
+];
+
+/// Цвет имени по названию из avatarColorName(); без тега — обычный цвет текста.
+Color nameColor(String name, Tokens t) =>
+    name.startsWith('tag-') ? Color((t.dark ? _tagDark : _tagLight)[int.parse(name.substring(4)) - 1]) : t.text;
+
+(Color, Color) avatarGradient(String name) {
+  if (name.startsWith('tag-')) {
+    final c = Color(_tagAvatars[int.parse(name.substring(4)) - 1]);
+    return (c, Color.lerp(Colors.black, c, .65)!);
+  }
+  return _colors[name]!;
+}
+
+class Avatar extends StatelessWidget {
+  const Avatar({super.key, required this.size, required this.letters, required this.color, this.url, this.fontSize = 16, this.radius});
+
+  final double size;
+  final String letters;
+  final String color;
+  final Uri? url;
+  final double fontSize;
+  final double? radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final (from, to) = avatarGradient(color);
+    final text = Center(child: Text(letters, style: uiText(fontSize, 700, Colors.white, line: (fontSize * 1.3).roundToDouble()), textScaler: TextScaler.noScaling));
+    return SizedBox(
+      width: size,
+      height: size,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius ?? size / 2),
+        child: DecoratedBox(
+          decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [from, to])),
+          child: url == null
+              ? text
+              : Image.network(url.toString(), fit: BoxFit.cover, filterQuality: FilterQuality.medium, gaplessPlayback: true, errorBuilder: (_, _, _) => text),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,538 @@
+// Одно сообщение в ленте (renderMsgIRC и стили .irc-… / .msg-bubble). Размеры сняты с нынешнего клиента.
+import 'dart:math';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart';
+
+import '../core/account_session.dart';
+import '../core/conversation.dart';
+import '../core/format.dart';
+import '../core/markup.dart';
+import '../core/outbox.dart';
+import 'chat_row.dart' show Ticks;
+import 'design/avatar.dart';
+import 'design/controls.dart';
+import 'design/emoji.dart';
+import 'design/icons.dart';
+import 'design/tokens.dart';
+
+String clock(int seconds) {
+  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+}
+
+/// Плашка посередине: дата или «Непрочитанные сообщения».
+class DividerPill extends StatelessWidget {
+  const DividerPill(this.label, {super.key, this.unread = false, this.first = false});
+
+  final String label;
+  final bool unread, first;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    // .date-divider: по 6 точек сверху и снизу (плюс промежуток ленты); самая верхняя плашка «прилипает» на 2 точки ниже
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Transform.translate(
+        offset: Offset(0, first ? 2 : 0),
+        child: Center(
+        child: Container(
+          height: 24,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(color: unread ? t.accentSoft : t.chip, borderRadius: BorderRadius.circular(10)),
+          child: Center(
+            widthFactor: 1,
+            child: Text(label, style: uiText(12, 600, unread ? t.accentInk : t.text2, line: 16), textScaler: TextScaler.noScaling),
+          ),
+        ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Служебная строка: добавили или убрали участника, объявление.
+class SystemNote extends StatelessWidget {
+  const SystemNote(this.message, {super.key});
+
+  final Message message;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final (icon, background, color) = switch (message.systemKind) {
+      'member_add' => (AppIcon.memberAdd, t.accentSoft, t.accentInk),
+      'member_remove' => (AppIcon.memberRemove, t.chip, t.text2),
+      _ => (AppIcon.bell, Color.lerp(t.sideBg, t.danger, .11)!, t.danger),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(10)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Ic(icon, size: 13, color: color),
+            const SizedBox(width: 6),
+            Flexible(
+              child: ExactLines(
+                line: 16.2,
+                child: Text.rich(TextSpan(children: emojiSpans(message.text, uiText(12, 400, color, line: 16.2))), textScaler: TextScaler.noScaling),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(clock(message.sentAt), style: uiText(11, 400, color.withValues(alpha: .6), line: 15), textScaler: TextScaler.noScaling),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Данные для пузыря: своё сообщение с сервера или ещё не отправленное.
+class MessageRow extends StatelessWidget {
+  const MessageRow({
+    super.key,
+    required this.account,
+    required this.message,
+    required this.mine,
+    required this.first,
+    required this.tail,
+    required this.group,
+    this.pending,
+  });
+
+  final AccountSession account;
+  final Message message;
+  final bool mine;
+
+  /// Первое и последнее в серии.
+  final bool first, tail;
+
+  /// Группа или комната: имя и аватарка собеседника.
+  final bool group;
+  final Pending? pending;
+
+  @override
+  Widget build(BuildContext context) {
+    final avatarColumn = group && !mine;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 1),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final content = min(560.0, constraints.maxWidth * .82);
+        final bubble = _Bubble(account: account, message: message, mine: mine, first: first, tail: tail, group: group, pending: pending);
+        final column = Column(crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start, children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: content),
+            child: avatarColumn
+                ? Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    // Аватарка только у последнего в серии, место под неё держат все
+                    SizedBox(
+                      width: 36,
+                      height: tail ? 36 : 0,
+                      child: tail
+                          ? Avatar(
+                              size: 36,
+                              fontSize: 12,
+                              letters: initials(message.senderName),
+                              color: avatarColorName(message.senderId ?? 0, message.senderTag),
+                              url: message.senderId == null ? null : account.avatarUrl('users', message.senderId!),
+                            )
+                          : null,
+                    ),
+                    const SizedBox(width: 12),
+                    Flexible(child: bubble),
+                  ])
+                : bubble,
+          ),
+          if (pending?.state == SendState.failed) _FailNote(account: account, clientId: pending!.clientId),
+        ]);
+        // Ещё не принятое сервером — бледнее (.msg-optimistic)
+        return pending == null ? column : Opacity(opacity: .6, child: column);
+      }),
+    );
+  }
+}
+
+const _failRed = Color(0xFFE5484D);
+
+class _FailNote extends StatelessWidget {
+  const _FailNote({required this.account, required this.clientId});
+
+  final AccountSession account;
+  final String clientId;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    Widget link(String label, VoidCallback onTap) => Hover(
+          onTap: onTap,
+          builder: (context, hovered) => Text(label,
+              style: uiText(12, 600, t.accent, line: 17).copyWith(decoration: hovered ? TextDecoration.underline : TextDecoration.none),
+              textScaler: TextScaler.noScaling),
+        );
+    final plain = uiText(12, 400, _failRed, line: 17);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 3, 4, 0),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Text('Не отправлено · ', style: plain, textScaler: TextScaler.noScaling),
+        link('Повторить', () => account.outbox.retry(clientId)),
+        Text(' · ', style: plain, textScaler: TextScaler.noScaling),
+        link('Удалить', () => account.outbox.remove(clientId)),
+      ]),
+    );
+  }
+}
+
+class _Bubble extends StatelessWidget {
+  const _Bubble({
+    required this.account,
+    required this.message,
+    required this.mine,
+    required this.first,
+    required this.tail,
+    required this.group,
+    this.pending,
+  });
+
+  final AccountSession account;
+  final Message message;
+  final bool mine, first, tail, group;
+  final Pending? pending;
+
+  // Углы как в Telegram: внутри серии срезаны, у последнего — «хвостик»
+  BorderRadius get _radius {
+    const big = Radius.circular(18), small = Radius.circular(5), none = Radius.zero;
+    final top = first ? big : small;
+    final bottom = tail ? none : small;
+    return mine
+        ? BorderRadius.only(topLeft: big, bottomLeft: big, topRight: top, bottomRight: bottom)
+        : BorderRadius.only(topRight: big, bottomRight: big, topLeft: top, bottomLeft: bottom);
+  }
+
+  String get _metaTime => clock(message.sentAt);
+
+  // У неотправленного — одна галочка «отправлено», как в клиенте
+  Map<String, dynamic>? get _status => pending != null ? const {'delivered': 0, 'read': 0, 'total': 1} : message.status;
+
+  Widget _meta(BuildContext context, Color color) {
+    final status = _status;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (message.edited) ...[Text('изм.', style: uiText(11.5, 400, color, line: 16.33), textScaler: TextScaler.noScaling), const SizedBox(width: 4)],
+      Text(_metaTime, style: tabular(uiText(11.5, 400, color, line: 16.33)), textScaler: TextScaler.noScaling),
+      const SizedBox(width: 4),
+      if (mine && status != null) Ticks(status: status, color: const Color(0xD9FFFFFF)),
+    ]);
+  }
+
+  /// Место в конце последней строки, чтобы время не легло на буквы: у клиента оно постоянное
+  /// (.irc-text::after — 50 у чужих, 60 у своих, «изм.» ещё 28).
+  double get _reserve => (mine ? 60.0 : 50.0) + (message.edited ? 28 : 0);
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final color = mine ? Colors.white : t.text;
+    final metaColor = mine ? const Color(0xEBFFFFFF) : t.text2;
+    final style = uiText(14.5, 400, color, line: 20.59);
+    final deleted = message.deleted;
+    final emojiOnly = !deleted && message.attachment == null && message.replyTo == null && isEmojiOnly(message.text);
+
+    if (emojiOnly) {
+      return Hover(
+        cursor: MouseCursor.defer,
+        builder: (context, hovered) => Stack(children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(12, 7, 12 + _reserve, 6.04),
+            child: ExactLines(
+              line: 64.4,
+              child: Text.rich(TextSpan(children: emojiSpans(message.text.trim(), uiText(56, 400, color, line: 64.4))), textScaler: TextScaler.noScaling),
+            ),
+          ),
+          Positioned(
+            right: 12,
+            bottom: 4.3,
+            child: Opacity(
+              opacity: hovered ? 1 : 0,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                decoration: BoxDecoration(color: mine ? t.accentFill : t.chip, borderRadius: BorderRadius.circular(8)),
+                child: _meta(context, mine ? metaColor : t.text2),
+              ),
+            ),
+          ),
+        ]),
+      );
+    }
+
+    final showName = group && !mine && first && !deleted;
+    final blocks = deleted ? const <Block>[] : parseMessage(cleanText(message.text));
+    final attachment = deleted ? null : message.attachment;
+
+    final body = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      if (showName)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: ExactLines(
+            line: 15.6,
+            child: Line(message.senderName, uiText(13, 600, nameColor(avatarColorName(message.senderId ?? 0, message.senderTag), t), line: 15.6)),
+          ),
+        ),
+      if (message.replyTo != null && !deleted) _Reply(message: message, mine: mine, myId: account.userId),
+      // Вложения показываются целиком на этапе 5 — пока их названием, чтобы ничего не пропадало из виду
+      if (attachment != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2.54),
+          child: Line(
+              (attachment['mime'] as String? ?? '').startsWith('image/') ? '🖼 ${attachment['name'] ?? 'Изображение'}' : '📎 ${attachment['name'] ?? 'Файл'}',
+              style),
+        ),
+      if (deleted)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2.54),
+          // .irc-deleted вложен дважды: прозрачность .55 умножается сама на себя
+          child: Opacity(
+            opacity: .3025,
+            child: ExactLines(
+              line: 20.59,
+              child: Text('Сообщение удалено', style: style.copyWith(color: t.text, fontStyle: FontStyle.italic), textScaler: TextScaler.noScaling),
+            ),
+          ),
+        ),
+      for (final (i, block) in blocks.indexed)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2.54),
+          child: block.code != null
+              ? _CodeBlock(code: block.code!, mine: mine)
+              : _RichText(runs: block.runs, style: style, mine: mine, reserve: i == blocks.length - 1 ? _reserve : 0),
+        ),
+    ]);
+
+    return CustomPaint(
+      painter: tail ? _Tail(mine: mine, color: mine ? t.accentFill : t.bubbleBg) : null,
+      child: Container(
+        decoration: BoxDecoration(color: mine ? t.accentFill : t.bubbleBg, borderRadius: _radius, boxShadow: mine ? null : t.bubbleShadow),
+        foregroundDecoration: pending?.state == SendState.failed
+            ? BoxDecoration(borderRadius: _radius, border: Border.all(color: _failRed, width: 1.5, strokeAlign: -1 / 3))
+            : null,
+        child: Stack(children: [
+          Padding(padding: const EdgeInsets.fromLTRB(12, 7, 12, 3.5), child: IntrinsicWidth(child: body)),
+          if (!deleted) Positioned(right: 12, bottom: 4.3, child: _meta(context, metaColor)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// «Хвостик» у последнего пузыря серии: тот же контур, что маска в стилях клиента.
+class _Tail extends CustomPainter {
+  _Tail({required this.mine, required this.color});
+
+  final bool mine;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(9, 0)
+      ..lineTo(9, 13)
+      ..lineTo(1, 13)
+      ..cubicTo(5, 12.5, 9, 9, 9, 0)
+      ..close();
+    canvas.save();
+    if (mine) {
+      canvas.translate(size.width + 8, size.height - 13);
+      canvas.scale(-1, 1);
+    } else {
+      canvas.translate(-8, size.height - 13);
+    }
+    canvas.drawPath(path, Paint()..color = color);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_Tail old) => old.mine != mine || old.color != color;
+}
+
+class _Reply extends StatelessWidget {
+  const _Reply({required this.message, required this.mine, required this.myId});
+
+  final Message message;
+  final bool mine;
+  final int myId;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final json = message.json;
+    final gone = json['reply_deleted'] == 1 || json['reply_deleted'] == true;
+    final authorId = (json['reply_sender_id'] as num?)?.toInt();
+    final tag = json['reply_sender_tag'] as String?;
+    final color = authorId == myId
+        ? t.accent
+        : (tag == null || tag.isEmpty ? t.accent : nameColor(avatarColorName(authorId ?? 0, tag), t));
+    final attachment = json['reply_attachment'] as Map?;
+    var text = gone ? 'Сообщение удалено' : (json['reply_quote'] as String? ?? json['reply_text'] as String? ?? '');
+    if (text.isEmpty && attachment != null) text = '📎 ${attachment['name'] ?? 'Файл'}';
+    text = plainText(text).replaceAll(RegExp(r'\s*\n\s*'), ' ');
+    final bar = mine ? Colors.white : color;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      decoration: BoxDecoration(color: mine ? const Color(0x2E000000) : color.withValues(alpha: .12), borderRadius: BorderRadius.circular(8)),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(children: [
+        Positioned(left: 0, top: 0, bottom: 0, child: Container(width: 3, color: bar)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(13, 5, 10, 5),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            ExactLines(
+              line: 17.75,
+              child: Line(json['reply_sender_name'] as String? ?? '', uiText(12.5, 600, mine ? const Color(0xF2FFFFFF) : color, line: 17.75)),
+            ),
+            ExactLines(
+              line: 18.46,
+              child: Text.rich(
+                TextSpan(children: emojiSpans(text, uiText(13, 400, mine ? const Color(0xEBFFFFFF) : t.text2, line: 18.46))),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textScaler: TextScaler.noScaling,
+              ),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class _CodeBlock extends StatelessWidget {
+  const _CodeBlock({required this.code, required this.mine});
+
+  final String code;
+  final bool mine;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final color = mine ? Colors.white : t.text;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      margin: const EdgeInsets.only(bottom: 16),
+      decoration: BoxDecoration(color: mine ? const Color(0x2E000000) : t.surf2, borderRadius: BorderRadius.circular(8)),
+      child: Text(code, style: monoText(12.5, color, line: 18), textScaler: TextScaler.noScaling),
+    );
+  }
+}
+
+/// Текст с разметкой; в конце последней строки держится место под время.
+class _RichText extends StatefulWidget {
+  const _RichText({required this.runs, required this.style, required this.mine, required this.reserve});
+
+  final List<Run> runs;
+  final TextStyle style;
+  final bool mine;
+  final double reserve;
+
+  @override
+  State<_RichText> createState() => _RichTextState();
+}
+
+class _RichTextState extends State<_RichText> {
+  final _links = <TapGestureRecognizer>[];
+  final _revealed = <int>{};
+
+  @override
+  void dispose() {
+    for (final r in _links) {
+      r.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    for (final r in _links) {
+      r.dispose();
+    }
+    _links.clear();
+    final spans = <InlineSpan>[];
+    for (final (i, run) in widget.runs.indexed) {
+      var style = widget.style;
+      if (run.bold) style = style.copyWith(fontWeight: FontWeight.w700, fontVariations: const [FontVariation('wght', 700)]);
+      if (run.italic) style = style.copyWith(fontStyle: FontStyle.italic);
+      if (run.code) {
+        spans.add(WidgetSpan(
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5),
+            decoration: BoxDecoration(
+                color: widget.mine ? const Color(0x33FFFFFF) : t.accent.withValues(alpha: .12), borderRadius: BorderRadius.circular(6)),
+            child: Text(run.text, style: monoText(12.76, widget.style.color!, line: 19), textScaler: TextScaler.noScaling),
+          ),
+        ));
+      } else if (run.secret && !_revealed.contains(i)) {
+        spans.add(WidgetSpan(
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              onTap: () => setState(() => _revealed.add(i)),
+              child: CustomPaint(
+                foregroundPainter: _Grain(widget.style.color!),
+                child: Text(run.text, style: style.copyWith(color: Colors.transparent), textScaler: TextScaler.noScaling),
+              ),
+            ),
+          ),
+        ));
+      } else if (run.link != null) {
+        // Открытие ссылок — этап 8 (запуск внешней программы); пока ссылка только выделена
+        final recognizer = TapGestureRecognizer()..onTap = () {};
+        _links.add(recognizer);
+        final color = widget.mine ? Colors.white : t.accentInk;
+        spans.add(TextSpan(
+            text: run.text,
+            recognizer: recognizer,
+            mouseCursor: SystemMouseCursors.click,
+            style: style.copyWith(color: color, decoration: TextDecoration.underline, decorationColor: color)));
+      } else {
+        spans.addAll(emojiSpans(run.text, style));
+      }
+    }
+    if (widget.reserve > 0) spans.add(WidgetSpan(child: SizedBox(width: widget.reserve, height: 1)));
+    return SelectionArea(
+      child: ExactLines(
+        line: 20.59,
+        child: Text.rich(
+          TextSpan(children: spans),
+          strutStyle: StrutStyle.fromTextStyle(widget.style, forceStrutHeight: true),
+          textScaler: TextScaler.noScaling,
+        ),
+      ),
+    );
+  }
+}
+
+/// Зернистая завеса над секретом (в клиенте — движущиеся частицы на canvas; здесь неподвижные).
+class _Grain extends CustomPainter {
+  _Grain(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final random = Random(size.width.round());
+    final paint = Paint();
+    for (var i = 0; i < size.width * size.height / 14; i++) {
+      paint.color = color.withValues(alpha: .25 + random.nextDouble() * .6);
+      canvas.drawCircle(Offset(random.nextDouble() * size.width, 2 + random.nextDouble() * (size.height - 4)), .7, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Grain old) => old.color != color;
+}
