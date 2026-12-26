@@ -10,7 +10,10 @@ import 'package:flutter/foundation.dart';
 enum SendState { sending, failed }
 
 class Pending {
-  Pending({required this.clientId, required this.chatId, required this.text, required this.createdAt, this.state = SendState.sending});
+  Pending({required this.clientId, required this.chatId, required this.text, required this.createdAt, this.state = SendState.sending, this.extra = const {}, this.view = const {}});
+
+  /// Что уходит на сервер вместе с текстом (ответ, пересылка) и что показывать, пока сообщение в пути.
+  final Map<String, dynamic> extra, view;
 
   final String clientId;
   final int chatId;
@@ -19,9 +22,9 @@ class Pending {
   SendState state;
   Timer? _timeout;
 
-  Map<String, dynamic> get payload => {'type': 'message', 'chat_id': chatId, 'text': text, 'client_id': clientId};
+  Map<String, dynamic> get payload => {'type': 'message', 'chat_id': chatId, 'text': text, 'client_id': clientId, ...extra};
 
-  Map<String, dynamic> toJson() => {'cid': clientId, 'chat': chatId, 'text': text, 'at': createdAt};
+  Map<String, dynamic> toJson() => {'cid': clientId, 'chat': chatId, 'text': text, 'at': createdAt, if (extra.isNotEmpty) 'extra': extra, if (view.isNotEmpty) 'view': view};
 }
 
 class Outbox extends ChangeNotifier {
@@ -45,7 +48,13 @@ class Outbox extends ChangeNotifier {
     try {
       for (final x in (jsonDecode(from.readAsStringSync()) as List).cast<Map<String, dynamic>>()) {
         _items.add(Pending(
-            clientId: x['cid'] as String, chatId: x['chat'] as int, text: x['text'] as String, createdAt: x['at'] as int, state: SendState.failed));
+            clientId: x['cid'] as String,
+            chatId: x['chat'] as int,
+            text: x['text'] as String,
+            createdAt: x['at'] as int,
+            state: SendState.failed,
+            extra: (x['extra'] as Map?)?.cast<String, dynamic>() ?? const {},
+            view: (x['view'] as Map?)?.cast<String, dynamic>() ?? const {}));
       }
     } catch (_) {
       // очереди нет или файл испорчен
@@ -53,9 +62,9 @@ class Outbox extends ChangeNotifier {
     notifyListeners();
   }
 
-  void add(int chatId, String text) {
+  void add(int chatId, String text, {Map<String, dynamic> extra = const {}, Map<String, dynamic> view = const {}}) {
     final id = 'c${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}${_random.nextInt(1 << 30).toRadixString(36)}';
-    final item = Pending(clientId: id, chatId: chatId, text: text, createdAt: DateTime.now().millisecondsSinceEpoch ~/ 1000);
+    final item = Pending(clientId: id, chatId: chatId, text: text, createdAt: DateTime.now().millisecondsSinceEpoch ~/ 1000, extra: extra, view: view);
     _items.add(item);
     _save();
     _flush(item);

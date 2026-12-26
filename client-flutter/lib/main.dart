@@ -45,7 +45,10 @@ Future<void> main() async {
   );
   await loadEmoji();
   final shot = GlobalKey();
-  runApp(RepaintBoundary(key: shot, child: ChatApp(account: account, themeMode: smokeEnabled ? smokeTheme : ThemeMode.system)));
+  final app = ChatApp(account: account, themeMode: smokeEnabled ? smokeTheme : ThemeMode.system);
+  // Пока снимается экран для сверки, мышь не действует: окно проверки появляется поверх работы человека
+  final capturing = smokeEnabled && Platform.environment.containsKey('CHAT_SMOKE_SHOT');
+  runApp(RepaintBoundary(key: shot, child: capturing ? AbsorbPointer(child: app) : app));
   if (smokeEnabled) runSmoke(account, shot);
   unawaited(account.start());
 }

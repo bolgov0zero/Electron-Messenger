@@ -1,8 +1,10 @@
 // Одно сообщение в ленте (renderMsgIRC и стили .irc-… / .msg-bubble). Размеры сняты с нынешнего клиента.
 import 'dart:math';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/conversation.dart';
@@ -90,8 +92,20 @@ class SystemNote extends StatelessWidget {
   }
 }
 
+/// Что можно сделать с сообщением мышью.
+class MessageActions {
+  const MessageActions({required this.menu, required this.reply, required this.react, required this.jump});
+
+  /// Правый клик: сообщение и выделенный в нём фрагмент.
+  final void Function(Message message, String? selected) menu;
+  final void Function(Message message) reply;
+  final void Function(int messageId, String emoji) react;
+  /// Нажатие на цитату — переход к исходному сообщению.
+  final void Function(int messageId) jump;
+}
+
 /// Данные для пузыря: своё сообщение с сервера или ещё не отправленное.
-class MessageRow extends StatelessWidget {
+class MessageRow extends StatefulWidget {
   const MessageRow({
     super.key,
     required this.account,
@@ -101,6 +115,9 @@ class MessageRow extends StatelessWidget {
     required this.tail,
     required this.group,
     this.pending,
+    this.actions,
+    this.bubbleKey,
+    this.highlight = 0,
   });
 
   final AccountSession account;
@@ -114,43 +131,104 @@ class MessageRow extends StatelessWidget {
   final bool group;
   final Pending? pending;
 
+  /// null — строка только показывается (копия под меню) или сообщение ещё не на сервере.
+  final MessageActions? actions;
+  final Key? bubbleKey;
+  /// Растёт при каждом переходе к этому сообщению: пузырь подсвечивается.
+  final int highlight;
+
+  @override
+  State<MessageRow> createState() => _MessageRowState();
+}
+
+class _MessageRowState extends State<MessageRow> {
+  String? _selected;
+  // Клик по реакции или цитате — не половина двойного клика по сообщению
+  var _claimed = false;
+  Duration? _lastDown;
+  Offset _lastAt = Offset.zero;
+
+  void _down(PointerDownEvent e) {
+    final actions = widget.actions;
+    final claimed = _claimed;
+    _claimed = false;
+    if (actions == null || widget.message.deleted) return;
+    final macControl = defaultTargetPlatform == TargetPlatform.macOS && HardwareKeyboard.instance.isControlPressed;
+    if (e.buttons == kSecondaryMouseButton || (e.buttons == kPrimaryMouseButton && macControl)) {
+      actions.menu(widget.message, _selected);
+      return;
+    }
+    if (e.buttons != kPrimaryMouseButton || claimed) {
+      _lastDown = null;
+      return;
+    }
+    final last = _lastDown;
+    if (last != null && e.timeStamp - last < const Duration(milliseconds: 400) && (e.position - _lastAt).distance < 6) {
+      _lastDown = null;
+      actions.reply(widget.message);
+    } else {
+      _lastDown = e.timeStamp;
+      _lastAt = e.position;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final avatarColumn = group && !mine;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 1),
-      child: LayoutBuilder(builder: (context, constraints) {
-        final content = min(560.0, constraints.maxWidth * .82);
-        final bubble = _Bubble(account: account, message: message, mine: mine, first: first, tail: tail, group: group, pending: pending);
-        final column = Column(crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start, children: [
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: content),
-            child: avatarColumn
-                ? Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                    // Аватарка только у последнего в серии, место под неё держат все
-                    SizedBox(
-                      width: 36,
-                      height: tail ? 36 : 0,
-                      child: tail
-                          ? Avatar(
-                              size: 36,
-                              fontSize: 12,
-                              letters: initials(message.senderName),
-                              color: avatarColorName(message.senderId ?? 0, message.senderTag),
-                              url: message.senderId == null ? null : account.avatarUrl('users', message.senderId!),
-                            )
-                          : null,
-                    ),
-                    const SizedBox(width: 12),
-                    Flexible(child: bubble),
-                  ])
-                : bubble,
-          ),
-          if (pending?.state == SendState.failed) _FailNote(account: account, clientId: pending!.clientId),
-        ]);
-        // Ещё не принятое сервером — бледнее (.msg-optimistic)
-        return pending == null ? column : Opacity(opacity: .6, child: column);
-      }),
+    final message = widget.message, mine = widget.mine, tail = widget.tail, pending = widget.pending, account = widget.account;
+    final avatarColumn = widget.group && !mine;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _down,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 1),
+        child: LayoutBuilder(builder: (context, constraints) {
+          final content = min(560.0, constraints.maxWidth * .82);
+          final bubble = KeyedSubtree(
+            key: widget.bubbleKey,
+            child: _Bubble(
+              account: account,
+              message: message,
+              mine: mine,
+              first: widget.first,
+              tail: tail,
+              group: widget.group,
+              pending: pending,
+              actions: widget.actions,
+              highlight: widget.highlight,
+              claim: () => _claimed = true,
+              onSelection: (text) => _selected = text,
+            ),
+          );
+          final column = Column(crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start, children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: content),
+              child: avatarColumn
+                  ? Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                      // Аватарка только у последнего в серии, место под неё держат все
+                      SizedBox(
+                        width: 36,
+                        height: tail ? 36 : 0,
+                        child: tail
+                            ? Avatar(
+                                size: 36,
+                                fontSize: 12,
+                                letters: initials(message.senderName),
+                                color: avatarColorName(message.senderId ?? 0, message.senderTag),
+                                url: message.senderId == null ? null : account.avatarUrl('users', message.senderId!),
+                              )
+                            : null,
+                      ),
+                      const SizedBox(width: 12),
+                      Flexible(child: bubble),
+                    ])
+                  : bubble,
+            ),
+            if (pending?.state == SendState.failed) _FailNote(account: account, clientId: pending!.clientId),
+          ]);
+          // Ещё не принятое сервером — бледнее (.msg-optimistic)
+          return pending == null ? column : Opacity(opacity: .6, child: column);
+        }),
+      ),
     );
   }
 }
@@ -193,13 +271,21 @@ class _Bubble extends StatelessWidget {
     required this.first,
     required this.tail,
     required this.group,
+    required this.claim,
+    required this.onSelection,
     this.pending,
+    this.actions,
+    this.highlight = 0,
   });
 
   final AccountSession account;
   final Message message;
   final bool mine, first, tail, group;
   final Pending? pending;
+  final MessageActions? actions;
+  final int highlight;
+  final VoidCallback claim;
+  final ValueChanged<String?> onSelection;
 
   // Углы как в Telegram: внутри серии срезаны, у последнего — «хвостик»
   BorderRadius get _radius {
@@ -218,7 +304,16 @@ class _Bubble extends StatelessWidget {
 
   Widget _meta(BuildContext context, Color color) {
     final status = _status;
+    final forwards = message.forwardCount;
+    final markColor = mine ? color : Tokens.of(context).muted;
     return Row(mainAxisSize: MainAxisSize.min, children: [
+      // «Переслали N раз» — перед временем (.fwd-mark)
+      if (forwards > 0) ...[
+        Ic(AppIcon.forwardMark, size: 12, color: markColor),
+        const SizedBox(width: 2),
+        Text('$forwards', style: tabular(uiText(11, 600, markColor, line: 14)), textScaler: TextScaler.noScaling),
+        const SizedBox(width: 7),
+      ],
       if (message.edited) ...[Text('изм.', style: uiText(11.5, 400, color, line: 16.33), textScaler: TextScaler.noScaling), const SizedBox(width: 4)],
       Text(_metaTime, style: tabular(uiText(11.5, 400, color, line: 16.33)), textScaler: TextScaler.noScaling),
       const SizedBox(width: 4),
@@ -227,8 +322,11 @@ class _Bubble extends StatelessWidget {
   }
 
   /// Место в конце последней строки, чтобы время не легло на буквы: у клиента оно постоянное
-  /// (.irc-text::after — 50 у чужих, 60 у своих, «изм.» ещё 28).
-  double get _reserve => (mine ? 60.0 : 50.0) + (message.edited ? 28 : 0);
+  /// (.irc-text::after — 50 у чужих, 60 у своих, «изм.» ещё 28, отметка пересылок ещё 27 и по 7 за цифру).
+  double get _reserve =>
+      (mine ? 60.0 : 50.0) +
+      (message.edited ? 28 : 0) +
+      (message.forwardCount > 0 ? 27 + 7 * ('${message.forwardCount}'.length - 1) : 0);
 
   @override
   Widget build(BuildContext context) {
@@ -237,10 +335,25 @@ class _Bubble extends StatelessWidget {
     final metaColor = mine ? const Color(0xEBFFFFFF) : t.text2;
     final style = uiText(14.5, 400, color, line: 20.59);
     final deleted = message.deleted;
-    final emojiOnly = !deleted && message.attachment == null && message.replyTo == null && isEmojiOnly(message.text);
+    final forward = message.forward;
+    final emojiOnly = !deleted && message.attachment == null && message.replyTo == null && forward == null && isEmojiOnly(message.text);
+    final reactions = message.reactions;
+    Widget chips({bool card = false}) => Wrap(spacing: 4, runSpacing: 4, children: [
+          for (final r in reactions)
+            _ReactionChip(
+              reaction: r,
+              mine: r.users.contains(account.userId),
+              ownBubble: mine,
+              card: card,
+              onTap: actions == null
+                  ? null
+                  : () => actions!.react(message.id, r.emoji),
+              claim: claim,
+            ),
+        ]);
 
     if (emojiOnly) {
-      return Hover(
+      final big = Hover(
         cursor: MouseCursor.defer,
         builder: (context, hovered) => Stack(children: [
           Padding(
@@ -264,6 +377,12 @@ class _Bubble extends StatelessWidget {
           ),
         ]),
       );
+      final highlighted = _Highlight(serial: highlight, radius: BorderRadius.circular(18), child: big);
+      if (reactions.isEmpty) return highlighted;
+      return Column(crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        highlighted,
+        Padding(padding: const EdgeInsets.only(top: 4), child: chips(card: true)),
+      ]);
     }
 
     final showName = group && !mine && first && !deleted;
@@ -279,7 +398,15 @@ class _Bubble extends StatelessWidget {
             child: Line(message.senderName, uiText(13, 600, nameColor(avatarColorName(message.senderId ?? 0, message.senderTag), t), line: 15.6)),
           ),
         ),
-      if (message.replyTo != null && !deleted) _Reply(message: message, mine: mine, myId: account.userId),
+      if (message.replyTo != null && !deleted)
+        _Reply(
+          message: message,
+          mine: mine,
+          myId: account.userId,
+          claim: claim,
+          onTap: actions == null ? null : () => actions!.jump(message.replyTo!),
+        ),
+      if (forward != null) _Forward(data: forward, mine: mine),
       // Вложения показываются целиком на этапе 5 — пока их названием, чтобы ничего не пропадало из виду
       if (attachment != null)
         Padding(
@@ -300,16 +427,27 @@ class _Bubble extends StatelessWidget {
             ),
           ),
         ),
+      // С реакциями время уходит в их строку: ни запаса в тексте, ни отступа под ним
       for (final (i, block) in blocks.indexed)
         Padding(
-          padding: const EdgeInsets.only(bottom: 2.54),
+          padding: EdgeInsets.only(bottom: reactions.isNotEmpty && i == blocks.length - 1 ? 0 : 2.54),
           child: block.code != null
               ? _CodeBlock(code: block.code!, mine: mine)
-              : _RichText(runs: block.runs, style: style, mine: mine, reserve: i == blocks.length - 1 ? _reserve : 0),
+              : _RichText(
+                  runs: block.runs,
+                  style: style,
+                  mine: mine,
+                  reserve: reactions.isEmpty && i == blocks.length - 1 ? _reserve : 0,
+                  onSelection: onSelection,
+                ),
         ),
+      if (reactions.isNotEmpty) Padding(padding: EdgeInsets.fromLTRB(0, 1, _reserve, 3), child: chips()),
     ]);
 
-    return CustomPaint(
+    return _Highlight(
+      serial: highlight,
+      radius: _radius,
+      child: CustomPaint(
       painter: tail ? _Tail(mine: mine, color: mine ? t.accentFill : t.bubbleBg) : null,
       child: Container(
         decoration: BoxDecoration(color: mine ? t.accentFill : t.bubbleBg, borderRadius: _radius, boxShadow: mine ? null : t.bubbleShadow),
@@ -317,12 +455,181 @@ class _Bubble extends StatelessWidget {
             ? BoxDecoration(borderRadius: _radius, border: Border.all(color: _failRed, width: 1.5, strokeAlign: -1 / 3))
             : null,
         child: Stack(children: [
-          Padding(padding: const EdgeInsets.fromLTRB(12, 7, 12, 3.5), child: IntrinsicWidth(child: body)),
-          if (!deleted) Positioned(right: 12, bottom: 4.3, child: _meta(context, metaColor)),
+          Padding(
+            // Без своего текста (только пересланное или вложение) время получает отдельное место снизу
+            padding: EdgeInsets.fromLTRB(12, 7, 12, !deleted && blocks.isEmpty ? 26 : 3.5),
+            child: IntrinsicWidth(child: body),
+          ),
+          // Рядом с реакциями время стоит выше — на середине их строки
+          if (!deleted) Positioned(right: 12, bottom: reactions.isEmpty ? 4.3 : 10, child: _meta(context, metaColor)),
         ]),
+      ),
       ),
     );
   }
+}
+
+/// Реакция под текстом: эмодзи и сколько человек.
+class _ReactionChip extends StatelessWidget {
+  const _ReactionChip({required this.reaction, required this.mine, required this.ownBubble, required this.card, required this.onTap, required this.claim});
+
+  final Reaction reaction;
+  final bool mine, ownBubble, card;
+  final VoidCallback? onTap;
+  final VoidCallback claim;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final (Color background, Color color) = card
+        ? (mine ? (t.accentFill, Colors.white) : (t.bubbleBg, t.text))
+        : ownBubble
+            ? (mine ? (Colors.white, t.accentFill) : (const Color(0x2E000000), Colors.white))
+            : mine
+                ? (t.accentFill, Colors.white)
+                : (Color.lerp(t.bubbleBg, t.text.withValues(alpha: 1), .08)!, t.text);
+    return Listener(
+      onPointerDown: (_) => claim(),
+      child: Hover(
+        onTap: onTap,
+        builder: (context, hovered) => Container(
+          height: 24,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: hovered && !mine ? Color.alphaBlend(color.withValues(alpha: .08), background) : background,
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: card && !mine ? t.bubbleShadow : null,
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(
+              width: 16,
+              child: Text.rich(TextSpan(children: emojiSpans(reaction.emoji, uiText(14, 400, color, line: 14))),
+                  textScaler: TextScaler.noScaling, maxLines: 1, softWrap: false, overflow: TextOverflow.visible),
+            ),
+            const SizedBox(width: 3),
+            Text('${reaction.count}', style: uiText(12.5, 700, color, line: 12.5), textScaler: TextScaler.noScaling),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Шапка пересланного: «Переслано от …» и исходный текст.
+class _Forward extends StatelessWidget {
+  const _Forward({required this.data, required this.mine});
+
+  final Map<String, dynamic> data;
+  final bool mine;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final attachment = data['attachment'] as Map?;
+    var text = data['text'] as String? ?? '';
+    if (text.isEmpty && attachment != null) text = '📎 ${attachment['name'] ?? 'Файл'}';
+    final color = mine ? Colors.white : t.accentInk;
+    final name = uiText(13, 600, color, line: 18.46);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        ExactLines(
+          line: 18.46,
+          child: Text.rich(
+            TextSpan(style: name, children: [
+              const TextSpan(text: 'Переслано от '),
+              TextSpan(text: data['name'] as String? ?? '', style: uiText(13, 700, color, line: 18.46)),
+            ]),
+            textScaler: TextScaler.noScaling,
+          ),
+        ),
+        if (text.isNotEmpty)
+          ExactLines(
+            line: 20.59,
+            child: Text.rich(TextSpan(children: emojiSpans(plainText(text), uiText(14.5, 400, mine ? const Color(0xEBFFFFFF) : t.text2, line: 20.59))),
+                textScaler: TextScaler.noScaling),
+          ),
+      ]),
+    );
+  }
+}
+
+/// Подсветка сообщения, к которому перешли (@keyframes msgHighlight).
+class _Highlight extends StatefulWidget {
+  const _Highlight({required this.serial, required this.radius, required this.child});
+
+  final int serial;
+  final BorderRadius radius;
+  final Widget child;
+
+  @override
+  State<_Highlight> createState() => _HighlightState();
+}
+
+class _HighlightState extends State<_Highlight> with SingleTickerProviderStateMixin {
+  late final _animation = AnimationController(vsync: this, duration: const Duration(milliseconds: 1900), value: 1);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.serial > 0) _animation.forward(from: 0);
+  }
+
+  @override
+  void didUpdateWidget(_Highlight old) {
+    super.didUpdateWidget(old);
+    if (widget.serial > 0 && widget.serial != old.serial) _animation.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _animation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(painter: _Glow(_animation, Tokens.of(context).accent, widget.radius), child: widget.child);
+}
+
+class _Glow extends CustomPainter {
+  _Glow(this.time, this.color, this.radius) : super(repaint: time);
+
+  final Animation<double> time;
+  final Color color;
+  final BorderRadius radius;
+
+  // Ключевые кадры: доля времени, ширина и непрозрачность обводки, ширина и непрозрачность расходящегося кольца
+  static const _frames = [
+    (0.0, 0.0, 0.0, 0.0, .38),
+    (.12, 2.0, 1.0, 0.0, .38),
+    (.5, 2.0, 1.0, 12.0, 0.0),
+    (.78, 2.0, .9, 12.0, 0.0),
+    (1.0, 2.0, 0.0, 12.0, 0.0),
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final v = time.value;
+    if (v >= 1) return;
+    var i = 1;
+    while (v > _frames[i].$1) {
+      i++;
+    }
+    final a = _frames[i - 1], b = _frames[i];
+    final k = const Cubic(.3, .6, .3, 1).transform((v - a.$1) / (b.$1 - a.$1));
+    double mix(double x, double y) => x + (y - x) * k;
+    final box = radius.toRRect(Offset.zero & size);
+    void ring(double width, double alpha) {
+      if (width > 0 && alpha > 0) canvas.drawDRRect(box.inflate(width), box, Paint()..color = color.withValues(alpha: alpha));
+    }
+
+    ring(mix(a.$4, b.$4), mix(a.$5, b.$5));
+    ring(mix(a.$2, b.$2), mix(a.$3, b.$3));
+  }
+
+  @override
+  bool shouldRepaint(_Glow old) => old.color != color || old.radius != radius;
 }
 
 /// «Хвостик» у последнего пузыря серии: тот же контур, что маска в стилях клиента.
@@ -356,11 +663,13 @@ class _Tail extends CustomPainter {
 }
 
 class _Reply extends StatelessWidget {
-  const _Reply({required this.message, required this.mine, required this.myId});
+  const _Reply({required this.message, required this.mine, required this.myId, required this.claim, this.onTap});
 
   final Message message;
   final bool mine;
   final int myId;
+  final VoidCallback claim;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -377,7 +686,7 @@ class _Reply extends StatelessWidget {
     if (text.isEmpty && attachment != null) text = '📎 ${attachment['name'] ?? 'Файл'}';
     text = plainText(text).replaceAll(RegExp(r'\s*\n\s*'), ' ');
     final bar = mine ? Colors.white : color;
-    return Container(
+    final box = Container(
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(color: mine ? const Color(0x2E000000) : color.withValues(alpha: .12), borderRadius: BorderRadius.circular(8)),
       clipBehavior: Clip.antiAlias,
@@ -402,6 +711,10 @@ class _Reply extends StatelessWidget {
           ]),
         ),
       ]),
+    );
+    return Listener(
+      onPointerDown: (_) => claim(),
+      child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(onTap: onTap, child: box)),
     );
   }
 }
@@ -428,8 +741,9 @@ class _CodeBlock extends StatelessWidget {
 
 /// Текст с разметкой; в конце последней строки держится место под время.
 class _RichText extends StatefulWidget {
-  const _RichText({required this.runs, required this.style, required this.mine, required this.reserve});
+  const _RichText({required this.runs, required this.style, required this.mine, required this.reserve, required this.onSelection});
 
+  final ValueChanged<String?> onSelection;
   final List<Run> runs;
   final TextStyle style;
   final bool mine;
@@ -505,6 +819,8 @@ class _RichTextState extends State<_RichText> {
     }
     if (widget.reserve > 0) spans.add(WidgetSpan(child: SizedBox(width: widget.reserve, height: 1)));
     return SelectionArea(
+      onSelectionChanged: (content) => widget.onSelection(content?.plainText),
+      contextMenuBuilder: (context, state) => const SizedBox.shrink(),
       child: ExactLines(
         line: 20.59,
         child: Text.rich(

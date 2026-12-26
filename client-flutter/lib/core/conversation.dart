@@ -8,6 +8,8 @@ import 'outbox.dart';
 /// Сообщения одного автора не дальше минуты друг от друга идут одной серией (GROUP_WINDOW_SEC).
 const groupWindowSeconds = 60;
 
+typedef Reaction = ({String emoji, int count, Set<int> users});
+
 class Message {
   const Message(this.json);
 
@@ -28,6 +30,22 @@ class Message {
   String? get clientId => json['client_id'] as String?;
   Map<String, dynamic>? get status => json['status'] as Map<String, dynamic>?;
   Map<String, dynamic>? get attachment => json['attachment'] as Map<String, dynamic>?;
+  /// От кого переслано: {user_id, name, text, attachment, is_bot}.
+  Map<String, dynamic>? get forward => deleted ? null : json['forward_data'] as Map<String, dynamic>?;
+
+  /// Сколько раз сообщение переслали.
+  int get forwardCount => deleted ? 0 : (json['forward_count'] as num?)?.toInt() ?? 0;
+
+  List<Reaction> get reactions => deleted
+      ? const []
+      : [
+          for (final r in (json['reactions'] as List? ?? const []).cast<Map<String, dynamic>>())
+            (
+              emoji: r['reaction'] as String,
+              count: (r['count'] as num).toInt(),
+              users: {for (final id in '${r['user_ids'] ?? ''}'.split(',')) int.tryParse(id) ?? 0},
+            )
+        ];
 
   DateTime get time => DateTime.fromMillisecondsSinceEpoch(sentAt * 1000);
 
@@ -60,6 +78,83 @@ class Conversation extends ChangeNotifier {
   int? firstUnreadId;
   String? error;
 
+  /// Закреплённые сообщения чата, свежие первыми.
+  List<Map<String, dynamic>> pins = [];
+
+  // Что сейчас делает поле ввода: отвечает, правит или пересылает
+  Message? replyTo;
+  String? replyQuote;
+  Message? editing;
+  Map<String, dynamic>? forward;
+
+  void setReply(Message message, {String? quote}) {
+    replyTo = message;
+    replyQuote = quote;
+    editing = null;
+    _changed();
+  }
+
+  void setEditing(Message message) {
+    editing = message;
+    replyTo = null;
+    forward = null;
+    _changed();
+  }
+
+  void setForward(Map<String, dynamic> data) {
+    forward = data;
+    editing = null;
+    _changed();
+  }
+
+  void cancelReply() {
+    replyTo = null;
+    replyQuote = null;
+    _changed();
+  }
+
+  void cancelEditing() {
+    editing = null;
+    _changed();
+  }
+
+  void cancelForward() {
+    forward = null;
+    _changed();
+  }
+
+  /// Куда лента должна перейти и подсветить; [jumpSerial] растёт с каждым запросом.
+  int? jumpId;
+  var jumpSerial = 0;
+
+  /// Перейти к сообщению: если его нет в загруженном, берётся окно истории вокруг него.
+  Future<void> jumpToMessage(int id) async {
+    if (!messages.any((m) => m.id == id)) {
+      final page = await _fetch('&around=$id');
+      if (_disposed || page == null) return;
+      messages = page;
+    }
+    // Удалённое или скрытое: встаём на ближайшее после него
+    final target = messages.where((m) => m.id >= id).firstOrNull ?? messages.lastOrNull;
+    if (target == null) return;
+    jumpId = target.id;
+    jumpSerial++;
+    _changed();
+  }
+
+  /// Вернуться к последним сообщениям, если лента ушла в глубь истории.
+  Future<void> loadLatest() async {
+    loading = true;
+    messages = [];
+    _changed();
+    final page = await _fetch('');
+    if (_disposed) return;
+    loading = false;
+    if (page != null) messages = page;
+    firstUnreadId = null;
+    _changed();
+  }
+
   var _loadingOlder = false, _loadingNewer = false;
   var _readSent = 0;
   var _disposed = false;
@@ -75,6 +170,7 @@ class Conversation extends ChangeNotifier {
       return null;
     }
     error = null;
+    if (r.map['pins'] is List) pins = (r.map['pins'] as List).cast<Map<String, dynamic>>();
     if (query.contains('before=')) {
       hasMore = r.map['hasMore'] == true;
     } else if (query.contains('after=')) {
@@ -146,6 +242,15 @@ class Conversation extends ChangeNotifier {
       case 'message_deleted':
         final id = (event['message_id'] as num?)?.toInt();
         messages = [for (final x in messages) x.id == id ? x.merge({'deleted': 1, 'text': '', 'attachment': null}) : x];
+      case 'forward_count':
+        final id = (event['message_id'] as num?)?.toInt();
+        messages = [for (final x in messages) x.id == id ? x.merge({'forward_count': event['count']}) : x];
+      case 'reaction_update':
+        final id = (event['message_id'] as num?)?.toInt();
+        messages = [for (final x in messages) x.id == id ? x.merge({'reactions': event['counts']}) : x];
+      case 'pins_updated':
+        if ((event['chat_id'] as num?)?.toInt() != chatId) return;
+        pins = (event['pins'] as List? ?? const []).cast<Map<String, dynamic>>();
       case 'status_update':
         final m = event['message'] as Map<String, dynamic>;
         final id = (m['id'] as num?)?.toInt();

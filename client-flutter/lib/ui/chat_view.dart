@@ -1,16 +1,24 @@
-// Открытый чат: шапка, лента и поле ввода поверх неё (.chat-main).
+// Открытый чат: шапка, лента и поле ввода поверх неё (.chat-main), меню сообщения, закреплённые, переход
+// к сообщению и плавающая дата.
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/conversation.dart';
 import '../core/markup.dart';
 import '../core/models.dart';
+import '../smoke.dart';
 import 'chat_row.dart' show ChatAvatar;
 import 'composer.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
+import 'dialogs.dart';
+import 'message_menu.dart';
 import 'message_view.dart';
+import 'pin_bar.dart';
 
 class ChatView extends StatefulWidget {
   const ChatView({super.key, required this.account, required this.chat, required this.conversation});
@@ -25,14 +33,17 @@ class ChatView extends StatefulWidget {
 
 /// Элемент ленты: плашка или сообщение.
 class _Entry {
-  _Entry(this.widget, {this.message});
+  _Entry(this.widget, {this.message, this.day, this.divider = false});
 
   final Widget widget;
   final Message? message;
+  final DateTime? day;
+  /// Плашка даты (не сообщение).
+  final bool divider;
 }
 
 class _ChatViewState extends State<ChatView> {
-  static const _topPad = 88.0, _headerHeight = 68.0;
+  static const _topPad = 88.0, _headerHeight = 68.0, _stuckTop = 96.0;
 
   final _scroll = ScrollController();
   final _composerKey = GlobalKey();
@@ -48,6 +59,26 @@ class _ChatViewState extends State<ChatView> {
   int? _split;
   var _frameQueued = false;
 
+  final _bubbles = <int, GlobalKey>{};
+  final _days = <DateTime, GlobalKey>{};
+  List<_Entry> _list = const [];
+  // Что нужно, чтобы нарисовать копию сообщения под меню
+  final _series = <int, ({Message message, bool first, bool tail})>{};
+
+  OverlayEntry? _menu;
+  final _menuKey = GlobalKey<MessageMenuState>();
+  int? _menuFor;
+
+  var _jumpSeen = 0;
+  int? _highlighted;
+  Timer? _highlightTimer;
+
+  // Плавающая дата: какой день прилип, где стоит и видна ли (гаснет через полторы секунды покоя)
+  DateTime? _stuckDay;
+  var _stuckAt = _stuckTop;
+  var _stuckShown = false;
+  Timer? _stuckIdle;
+
   Conversation get conversation => widget.conversation;
   AccountSession get account => widget.account;
 
@@ -56,20 +87,298 @@ class _ChatViewState extends State<ChatView> {
     super.initState();
     conversation.addListener(_update);
     _scroll.addListener(_scrolled);
+    HardwareKeyboard.instance.addHandler(_escape);
+    if (smokeEnabled) smokeCommand.addListener(_smoke);
     _afterFrame();
   }
 
   @override
   void dispose() {
     conversation.removeListener(_update);
+    HardwareKeyboard.instance.removeHandler(_escape);
+    if (smokeEnabled) smokeCommand.removeListener(_smoke);
+    _removeMenu();
+    _highlightTimer?.cancel();
+    _stuckIdle?.cancel();
     _scroll.dispose();
     super.dispose();
   }
 
   void _update() {
     if (!mounted) return;
+    // Лента перечитывается целиком (вернулись к последним): встаём заново
+    if (conversation.loading) {
+      _positioned = false;
+      _split = null;
+      _atBottom = true;
+    }
+    if (conversation.jumpSerial != _jumpSeen) {
+      _jumpSeen = conversation.jumpSerial;
+      _jump(conversation.jumpId!);
+    }
+    // Сообщение под меню удалили — меню больше ни к чему
+    if (_menuFor != null && conversation.messages.any((m) => m.id == _menuFor && m.deleted)) _menuKey.currentState?.close();
     setState(() {});
     _afterFrame();
+  }
+
+  // Escape разбирает открытое по одному уровню: меню, правка, сам чат
+  bool _escape(KeyEvent event) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape || !(ModalRoute.of(context)?.isCurrent ?? false)) return false;
+    if (_menu != null) {
+      _menuKey.currentState?.close();
+    } else if (conversation.editing != null) {
+      conversation.cancelEditing();
+    } else {
+      account.closeChat();
+    }
+    return true;
+  }
+
+  // Действие, заказанное проверкой без человека (CHAT_SMOKE_DO)
+  void _smoke() {
+    final parts = (smokeCommand.value ?? '').split(':');
+    final id = int.tryParse(parts.last);
+    // Переход работает и к сообщению, которого ещё нет в загруженном
+    if (parts.first == 'jump' && id != null) return unawaited(conversation.jumpToMessage(id));
+    final message = conversation.messages.where((m) => m.id == id).firstOrNull;
+    if (message == null) return;
+    switch (parts.first) {
+      case 'menu':
+        _openMenu(message, null);
+      case 'reply':
+        conversation.setReply(message);
+      case 'edit':
+        conversation.setEditing(message);
+      case 'forward':
+        unawaited(_forward(message));
+      case 'delete':
+        unawaited(_delete(message));
+    }
+  }
+
+  // ── Переход к сообщению ──
+
+  void _jump(int id) {
+    _split = id;
+    _atBottom = false;
+    _highlighted = id;
+    _highlightTimer?.cancel();
+    _highlightTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _highlighted = null);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      _positioned = true;
+      _scroll.jumpTo(0);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final row = _rows[id]?.currentContext?.size?.height;
+        if (!mounted || row == null) return;
+        // Середина сообщения — в середине ленты (scrollToMsg)
+        final p = _scroll.position;
+        // Сообщение у самого конца: ниже него меньше экрана, и середина недостижима
+        if (p.maxScrollExtent <= 0 && _split != conversation.messages.firstOrNull?.id) {
+          setState(() {
+            _split = conversation.messages.firstOrNull?.id;
+            _atBottom = true;
+            _positioned = false;
+          });
+          return _afterFrame();
+        }
+        _scroll.jumpTo((_topPad - p.viewportDimension / 2 + row / 2).clamp(p.minScrollExtent, p.maxScrollExtent));
+        setState(() => _atBottom = p.maxScrollExtent - p.pixels < 80);
+        _updateSticky();
+      });
+    });
+  }
+
+  void _toBottom() {
+    if (conversation.hasMoreAfter) {
+      conversation.loadLatest();
+    } else {
+      _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+    }
+  }
+
+  // ── Плавающая дата ──
+
+  void _updateSticky() {
+    final viewport = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (viewport == null || !viewport.hasSize || !mounted) return;
+    double? topOf(GlobalKey? key) {
+      final box = key?.currentContext?.findRenderObject() as RenderBox?;
+      return box == null || !box.attached || !box.hasSize ? null : box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+    }
+
+    DateTime? day;
+    var at = _stuckTop;
+    for (var i = 0; i < _list.length; i++) {
+      final e = _list[i];
+      final key = e.divider ? _days[e.day] : (e.message == null ? null : _rows[e.message!.id]);
+      final top = topOf(key);
+      if (top == null || e.day == null) continue;
+      final height = (key!.currentContext!.findRenderObject() as RenderBox).size.height;
+      if (top + height <= _stuckTop) continue;
+      if (e.divider && top + 6 >= _stuckTop - 2) {
+        // Плашка этого дня на своём месте; выше может тянуться предыдущий день
+        final previous = i > 0 ? _list[i - 1].day : null;
+        if (previous != null) {
+          day = previous;
+          at = (top - 4 - 30).clamp(double.negativeInfinity, _stuckTop);
+        }
+      } else {
+        day = e.day;
+        for (final next in _list.skip(i + 1)) {
+          if (!next.divider) continue;
+          final nextTop = topOf(_days[next.day]);
+          if (nextTop != null) at = (nextTop - 34).clamp(double.negativeInfinity, _stuckTop);
+          break;
+        }
+      }
+      break;
+    }
+    // Своя плашка дня ещё ниже места прилипания — прилипать нечему
+    final natural = day == null ? null : topOf(_days[day]);
+    if (natural != null && natural + 6 >= _stuckTop - 2) day = null;
+
+    if (day != _stuckDay || at != _stuckAt || !_stuckShown) {
+      setState(() {
+        _stuckDay = day;
+        _stuckAt = at;
+        _stuckShown = true;
+      });
+    }
+    _stuckIdle?.cancel();
+    _stuckIdle = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _stuckShown = false);
+    });
+  }
+
+  // ── Меню сообщения ──
+
+  void _removeMenu() {
+    _menu?.remove();
+    _menu?.dispose();
+    _menu = null;
+  }
+
+  void _openMenu(Message message, String? selected) {
+    if (_menu != null || message.system || message.deleted) return;
+    final overlay = Overlay.of(context, rootOverlay: true);
+    final space = overlay.context.findRenderObject() as RenderBox;
+    Rect? rectOf(BuildContext? c) {
+      final box = c?.findRenderObject() as RenderBox?;
+      return box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero, ancestor: space) & box.size;
+    }
+
+    final panel = rectOf(context), row = rectOf(_rows[message.id]?.currentContext), bubble = rectOf(_bubbles[message.id]?.currentContext);
+    final series = _series[message.id];
+    if (panel == null || row == null || bubble == null || series == null) return;
+
+    final mine = message.senderId == account.userId;
+    final chat = widget.chat;
+    final pinned = conversation.pins.any((p) => p['message_id'] == message.id);
+    final canEdit = mine && !chat.secret && DateTime.now().millisecondsSinceEpoch / 1000 - message.sentAt < account.editLimit;
+    final quote = selected?.trim() ?? '';
+
+    // Пункт закрывает меню и делает своё дело
+    MenuAction item(String label, AppIcon icon, void Function() run, {bool danger = false}) => MenuAction(label, icon, () {
+          _menuKey.currentState?.close();
+          run();
+        }, danger: danger);
+    void offline(bool sent) {
+      if (!sent) showActionToast(context, 'Нет связи с сервером');
+    }
+
+    final status = message.status ?? const {};
+    int n(String k) => (status[k] as num?)?.toInt() ?? 0;
+    final data = MessageMenuData(
+      panel: panel,
+      row: row,
+      bubble: bubble,
+      mine: mine,
+      clone: MessageRow(
+        account: account,
+        message: series.message,
+        mine: mine,
+        first: series.first,
+        tail: series.tail,
+        group: chat.type != 'direct',
+      ),
+      actions: [
+        item('Ответить', AppIcon.reply, () => conversation.setReply(message)),
+        if (quote.isNotEmpty && !chat.secret) item('Цитировать', AppIcon.quote, () => conversation.setReply(message, quote: quote)),
+        if (!chat.secret) item('Переслать', AppIcon.forward, () => unawaited(_forward(message))),
+        item('Скопировать', AppIcon.copy, () => unawaited(Clipboard.setData(ClipboardData(text: _copyText(message))))),
+      ],
+      pinActions: [
+        item(pinned ? 'Открепить' : 'Закрепить', AppIcon.pin, () => offline(pinned ? account.unpin(message.id) : account.pin(message.id))),
+        if (canEdit) item('Изменить', AppIcon.edit, () => conversation.setEditing(message)),
+      ],
+      dangerActions: [if (mine) item('Удалить', AppIcon.trash, () => unawaited(_delete(message)), danger: true)],
+      read: mine
+          ? ReadState(direct: chat.type == 'direct', read: n('read'), delivered: n('delivered'), total: n('total'), info: account.readInfo(message.id))
+          : null,
+      caption: '${dayLabel(message.time)}, ${clock(message.sentAt)}${message.edited ? ' · изменено' : ''}',
+      reacted: {for (final r in message.reactions) if (r.users.contains(account.userId)) r.emoji},
+      onReact: (emoji) {
+        _menuKey.currentState?.close();
+        offline(account.react(message.id, emoji));
+      },
+      onMoreReactions: () {
+        _menuKey.currentState?.close();
+        showActionToast(context, 'Остальные реакции пока не перенесены');
+      },
+    );
+
+    _menu = OverlayEntry(
+      builder: (context) => MessageMenu(
+        key: _menuKey,
+        data: data,
+        onClosed: () {
+          _removeMenu();
+          if (mounted) setState(() => _menuFor = null);
+        },
+      ),
+    );
+    overlay.insert(_menu!);
+    setState(() => _menuFor = message.id);
+  }
+
+  // Сообщение с блоком кода копируется исходной разметкой: ограждения сохраняют границы блока
+  String _copyText(Message message) {
+    final blocks = parseMessage(cleanText(message.text));
+    if (blocks.any((b) => b.code != null)) return message.text;
+    final body = blocks.map((b) => b.runs.map((r) => r.text).join()).join('\n');
+    return body.isNotEmpty ? body : '${message.forward?['text'] ?? messageSnippet(message)}';
+  }
+
+  Future<void> _delete(Message message) async {
+    if (!await confirmDialog(context, 'Удалить сообщение? Оно исчезнет у всех участников.')) return;
+    if (!mounted) return;
+    if (!account.deleteMessage(message.id)) showActionToast(context, 'Нет связи с сервером');
+  }
+
+  Future<void> _forward(Message message) async {
+    // Пересланное дальше остаётся от первого автора
+    final data = <String, dynamic>{
+      ...message.forward ??
+          {
+            'user_id': message.senderId,
+            'name': message.senderName,
+            'text': message.text.length > 200 ? message.text.substring(0, 200) : message.text,
+            'attachment': message.attachment,
+            'is_bot': message.json['sender_is_bot'] == true,
+          },
+      'src': message.id,
+    };
+    final session = account;
+    final target = await forwardDialog(context, session);
+    if (target == null) return;
+    final chatId = target.chatId ?? await session.directChat(target.userId!);
+    if (chatId == null) return;
+    session.openChat(chatId);
+    session.conversation?.setForward(data);
   }
 
   void _scrolled() {
@@ -77,6 +386,7 @@ class _ChatViewState extends State<ChatView> {
     final p = _scroll.position;
     final atBottom = p.maxScrollExtent - p.pixels < 80;
     if (atBottom != _atBottom) setState(() => _atBottom = atBottom);
+    _updateSticky();
     // Подгрузка заранее, за два экрана до края (feedEdge)
     if (p.pixels - p.minScrollExtent < 1400) conversation.loadOlder();
     if (p.maxScrollExtent - p.pixels < 1400) conversation.loadNewer();
@@ -101,12 +411,22 @@ class _ChatViewState extends State<ChatView> {
         return _afterFrame();
       }
       if (!_positioned) {
-        // Открытие: на первом непрочитанном, иначе в самом низу
-        _scroll.jumpTo(conversation.firstUnreadId != null ? 0.0.clamp(p.minScrollExtent, p.maxScrollExtent) : p.maxScrollExtent);
+        // Открытие: плашка «Непрочитанные» под шапкой (и закреплённым), но не выше, чем позволяет низ ленты
+        final unread = conversation.firstUnreadId;
+        final first = conversation.messages.firstOrNull?.id;
+        final inset = conversation.pins.isEmpty ? _headerHeight : _headerHeight + 58;
+        final target = _topPad + 6 - inset - 8;
+        if (unread != null && _split == unread && unread != first && (p.maxScrollExtent <= 0 || target > p.maxScrollExtent)) {
+          // Непрочитанного меньше экрана: делим ленту в начале и встаём вниз, как браузер
+          setState(() => _split = first);
+          return _afterFrame();
+        }
+        _scroll.jumpTo(unread != null && _split == unread ? target.clamp(p.minScrollExtent, p.maxScrollExtent) : p.maxScrollExtent);
         _positioned = true;
         _atBottom = p.maxScrollExtent - p.pixels < 80;
         setState(() {});
         _afterFrame();
+        WidgetsBinding.instance.addPostFrameCallback((_) => _updateSticky());
       } else if (_atBottom && p.pixels != p.maxScrollExtent) {
         // Длина списка сначала лишь оценка: после прыжка проверяем ещё раз
         _scroll.jumpTo(p.maxScrollExtent);
@@ -137,23 +457,51 @@ class _ChatViewState extends State<ChatView> {
     final entries = <_Entry>[];
     final pending = {
       for (final p in conversation.pending)
-        p: Message({'id': -p.createdAt, 'chat_id': p.chatId, 'sender_id': myId, 'sender_name': account.session!.displayName, 'text': p.text, 'sent_at': p.createdAt}),
+        p: Message({
+          ...p.view,
+          ...p.extra,
+          'id': -p.createdAt,
+          'chat_id': p.chatId,
+          'sender_id': myId,
+          'sender_name': account.session!.displayName,
+          'text': p.text,
+          'sent_at': p.createdAt,
+        }),
     };
     final all = [...conversation.messages, ...pending.values];
     Message? previous;
+    final actions = MessageActions(
+      menu: _openMenu,
+      reply: conversation.setReply,
+      react: (id, emoji) {
+        if (!account.react(id, emoji)) showActionToast(context, 'Нет связи с сервером');
+      },
+      jump: (id) => unawaited(conversation.jumpToMessage(id)),
+    );
     for (var i = 0; i < all.length; i++) {
       final m = all[i];
+      final day = DateTime(m.time.year, m.time.month, m.time.day);
       if (previous == null || !m.sameDay(previous)) {
-        entries.add(_Entry(DividerPill(dayLabel(m.time), first: entries.isEmpty)));
+        // Прилипшую плашку заменяет плавающая
+        final stuck = _stuckDay == day;
+        entries.add(_Entry(
+          KeyedSubtree(
+            key: _days.putIfAbsent(day, GlobalKey.new),
+            child: Opacity(opacity: stuck ? 0 : 1, child: DividerPill(dayLabel(m.time), first: entries.isEmpty)),
+          ),
+          day: day,
+          divider: true,
+        ));
         previous = null;
       }
       if (m.id == conversation.firstUnreadId) {
-        entries.add(_Entry(const DividerPill('Непрочитанные сообщения', unread: true), message: m));
+        entries.add(_Entry(const DividerPill('Непрочитанные сообщения', unread: true), message: m, day: day));
         previous = null;
       }
       final first = !m.follows(previous);
       final tail = i + 1 >= all.length || !all[i + 1].follows(m);
       final waiting = i >= conversation.messages.length ? pending.keys.elementAt(i - conversation.messages.length) : null;
+      if (waiting == null) _series[m.id] = (message: m, first: first, tail: tail);
       final Widget row = m.system
           ? SystemNote(m)
           : MessageRow(
@@ -164,10 +512,18 @@ class _ChatViewState extends State<ChatView> {
               tail: tail,
               group: group,
               pending: waiting,
+              actions: waiting == null ? actions : null,
+              bubbleKey: waiting == null ? _bubbles.putIfAbsent(m.id, GlobalKey.new) : null,
+              highlight: _highlighted == m.id ? _jumpSeen : 0,
             );
       entries.add(_Entry(
-        KeyedSubtree(key: waiting == null ? _rows.putIfAbsent(m.id, GlobalKey.new) : ValueKey(waiting.clientId), child: row),
+        KeyedSubtree(
+          key: waiting == null ? _rows.putIfAbsent(m.id, GlobalKey.new) : ValueKey(waiting.clientId),
+          // Пока открыто меню, сообщение рисуется копией над затемнением
+          child: _menuFor == m.id ? Opacity(opacity: 0, child: row) : row,
+        ),
         message: m,
+        day: day,
       ));
       previous = m;
     }
@@ -177,7 +533,7 @@ class _ChatViewState extends State<ChatView> {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
-    final entries = _entries();
+    final entries = _list = _entries();
     if (!conversation.loading) _split ??= conversation.firstUnreadId ?? conversation.messages.firstOrNull?.id;
     var split = 0;
     final splitAt = _split;
@@ -224,10 +580,38 @@ class _ChatViewState extends State<ChatView> {
             ),
           ),
         ),
+        if (_stuckDay != null)
+          Positioned(
+            left: side.left,
+            right: side.right,
+            top: _stuckAt - 6,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 250),
+                opacity: _stuckShown ? 1 : 0,
+                child: DividerPill(dayLabel(_stuckDay!)),
+              ),
+            ),
+          ),
         if (conversation.loading) const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))),
         if (!conversation.loading && entries.isEmpty)
           Center(
             child: Text(conversation.error ?? 'Нет сообщений', style: uiText(13.5, 400, t.text2, line: 18), textScaler: TextScaler.noScaling),
+          ),
+        // Строка закреплённого лежит поверх ленты и не сдвигает её
+        if (conversation.pins.isNotEmpty)
+          Positioned(
+            left: 12,
+            right: 12,
+            top: _headerHeight + 10,
+            height: 48,
+            child: PinBar(
+              pins: conversation.pins,
+              onOpen: (id) => unawaited(conversation.jumpToMessage(id)),
+              onUnpin: (id) {
+                if (!account.unpin(id)) showActionToast(context, 'Нет связи с сервером');
+              },
+            ),
           ),
         Positioned(left: 0, right: 0, top: 0, height: _headerHeight, child: _Header(account: account, chat: widget.chat)),
         Positioned(
@@ -240,24 +624,43 @@ class _ChatViewState extends State<ChatView> {
               return true;
             },
             child: SizeChangedLayoutNotifier(
-              child: KeyedSubtree(key: _composerKey, child: Composer(account: account, chatId: widget.chat.id)),
+              child: KeyedSubtree(key: _composerKey, child: Composer(account: account, chatId: widget.chat.id, conversation: conversation)),
             ),
           ),
         ),
         _Typing(account: account, chat: widget.chat, bottom: _composerHeight - 8),
-        if (!_atBottom && _positioned)
+        // Кнопка «вниз» со счётчиком непрочитанных (#scroll-bottom-btn)
+        if ((!_atBottom || conversation.hasMoreAfter) && _positioned)
           Positioned(
-            right: 14,
+            right: 20,
             bottom: _composerHeight + 14,
             child: Hover(
-              onTap: () => _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut),
-              builder: (context, hovered) => Container(
-                width: 36,
-                height: 36,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(12), boxShadow: t.panelShadow),
-                child: Ic(AppIcon.down, size: 18, color: hovered ? t.text : t.text2),
-              ),
+              onTap: _toBottom,
+              builder: (context, hovered) => Stack(clipBehavior: Clip.none, children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(12), boxShadow: t.panelShadow),
+                  child: Ic(AppIcon.scrollDown, size: 20, color: hovered ? t.accent : t.text2),
+                ),
+                if (widget.chat.unread > 0)
+                  Positioned(
+                    top: -7,
+                    right: -4,
+                    child: Container(
+                      height: 20,
+                      constraints: const BoxConstraints(minWidth: 20),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      decoration: BoxDecoration(color: t.accentFill, borderRadius: BorderRadius.circular(10)),
+                      child: Center(
+                        widthFactor: 1,
+                        child: Text(widget.chat.unread > 99 ? '99+' : '${widget.chat.unread}',
+                            style: uiText(11, 700, Colors.white, line: 20), textScaler: TextScaler.noScaling),
+                      ),
+                    ),
+                  ),
+              ]),
             ),
           ),
       ]),

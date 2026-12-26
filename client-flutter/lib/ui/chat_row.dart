@@ -153,7 +153,10 @@ class Ticks extends StatelessWidget {
 
 /// Аватарка чата с точкой «в сети» у личного.
 class ChatAvatar extends StatelessWidget {
-  const ChatAvatar({super.key, required this.account, required this.chat, required this.myId, this.size = 48, this.fontSize = 16});
+  const ChatAvatar({super.key, required this.account, required this.chat, required this.myId, this.size = 48, this.fontSize = 16, this.dot = true});
+
+  /// Точка «в сети» у личного чата.
+  final bool dot;
 
   final AccountSession account;
   final Chat chat;
@@ -179,7 +182,7 @@ class ChatAvatar extends StatelessWidget {
       height: size,
       child: Stack(clipBehavior: Clip.none, children: [
         Avatar(size: size, fontSize: fontSize, radius: chat.type == 'room' ? size / 3 : null, letters: initials(chat.title(myId)), color: color, url: url),
-        if (status != null)
+        if (dot && status != null)
           Positioned(
             right: -2.5,
             bottom: -2.5,

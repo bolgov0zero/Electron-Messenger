@@ -78,6 +78,17 @@ at(await say('pavel', g, 'Смотрю'), day(0, 11, 3));
 await pause();
 ws.anna.send(JSON.stringify({ type: 'read', chat_id: g }));
 await pause();
+// Реакции в личном чате и два закреплённых в группе
+const react = (who, message_id, reaction) => ws[who].send(JSON.stringify({ type: 'react', message_id, reaction }));
+react('anna', long, '👍');
+react('olga', long, '👍');
+react('olga', long, '🔥');
+react('olga', times.find(([m]) => m === edited)[0], '❤️');
+const inGroup = times.slice(-5).map(([m]) => m);
+ws.anna.send(JSON.stringify({ type: 'pin_message', message_id: inGroup[1] }));
+await pause();
+ws.anna.send(JSON.stringify({ type: 'pin_message', message_id: inGroup[3] }));
+await pause();
 for (const s of Object.values(ws)) s.close();
 
 const db = join(root, '.testdata', 'chat.db');

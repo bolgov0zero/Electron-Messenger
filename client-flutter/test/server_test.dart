@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:electron_messenger/core/account_session.dart';
 import 'package:electron_messenger/core/api.dart';
 import 'package:electron_messenger/core/chat_cache.dart';
+import 'package:electron_messenger/core/conversation.dart';
 import 'package:electron_messenger/core/format.dart';
 import 'package:electron_messenger/core/secret_store.dart';
 import 'package:electron_messenger/core/server_address.dart';
@@ -100,8 +101,10 @@ void main() {
     return r.map['token'] as String;
   }
 
+  // Один вход на все соединения: частые входы сервер ограничивает
+  String? borisToken;
   Future<WebSocket> boris() async {
-    final ws = await WebSocket.connect(address.socket(await tokenOf('boris', users['boris'] as String)).toString());
+    final ws = await WebSocket.connect(address.socket(borisToken ??= await tokenOf('boris', users['boris'] as String)).toString());
     ws.listen((_) {});
     return ws;
   }
@@ -174,6 +177,8 @@ void main() {
     s.openChat(chat.id);
     final conversation = s.conversation!;
     await until(() => !conversation.loading, 'история загружена');
+    // Непрочитанного с прошлых запусков больше страницы — чат открывается в глубине, как у человека
+    if (conversation.hasMoreAfter) await conversation.loadLatest();
     expect(conversation.error, isNull);
 
     String stamp() => '${DateTime.now().microsecondsSinceEpoch}';
@@ -213,9 +218,93 @@ void main() {
     s.closeChat();
     s.openChat(chat.id);
     await until(() => !s.conversation!.loading, 'история заново');
+    if (s.conversation!.hasMoreAfter) await s.conversation!.loadLatest();
     expect(s.conversation!.messages.where((m) => m.text == later), hasLength(1));
 
     await ws.close();
+    stop(s);
+  });
+
+  test('действия: ответ, реакция, правка, закрепление, пересылка, «кто прочитал», переход вглубь истории', () async {
+    final s = session();
+    await s.start();
+    await until(() => s.link == LinkState.online && s.chats.isNotEmpty, 'подключение и список чатов');
+    final chat = s.chats.firstWhere((c) => c.title(s.userId) == 'Борис');
+    s.openChat(chat.id);
+    final c = s.conversation!;
+    await until(() => !c.loading, 'история загружена');
+    if (c.hasMoreAfter) await c.loadLatest();
+    String stamp() => '${DateTime.now().microsecondsSinceEpoch}';
+    Message byText(String text) => c.messages.firstWhere((m) => m.text == text);
+    Future<void> sent(String text) => until(() => c.messages.any((m) => m.text == text), 'сообщение «$text» на сервере');
+
+    final first = 'начало ${stamp()}';
+    s.sendText(chat.id, first);
+    await sent(first);
+    final id = byText(first).id;
+
+    final answer = 'ответ ${stamp()}';
+    s.sendText(chat.id, answer, extra: {'reply_to_id': id});
+    await sent(answer);
+    expect(byText(answer).replyTo, id);
+    expect(byText(answer).json['reply_text'], first);
+
+    s.react(id, '👍');
+    await until(() => byText(first).reactions.length == 1, 'реакция появилась');
+    expect(byText(first).reactions.single.users, {s.userId});
+    s.react(id, '👍');
+    await until(() => byText(first).reactions.isEmpty, 'повторное нажатие снимает');
+
+    s.pin(id);
+    await until(() => c.pins.any((p) => p['message_id'] == id), 'закреплено');
+    s.editMessage(id, '$first!');
+    await until(() => c.messages.any((m) => m.id == id && m.edited), 'исправлено');
+    await until(() => c.pins.firstWhere((p) => p['message_id'] == id)['text'] == '$first!', 'плашка закреплённого обновилась');
+    s.unpin(id);
+    await until(() => c.pins.every((p) => p['message_id'] != id), 'откреплено');
+
+    final forwarded = 'пересылаю ${stamp()}';
+    s.sendText(chat.id, forwarded, extra: {
+      'forward_data': {'user_id': s.userId, 'name': 'Анна', 'text': first, 'src': id}
+    });
+    await sent(forwarded);
+    expect(byText(forwarded).forward?['name'], 'Анна');
+
+    final info = await s.readInfo(id);
+    expect(info?['chat_type'], 'direct');
+    final people = await s.loadUsers();
+    expect(people.any((u) => u['username'] == 'boris'), isTrue);
+    final boriss = people.firstWhere((u) => u['username'] == 'boris');
+    expect(await s.directChat((boriss['id'] as num).toInt()), chat.id);
+
+    // Больше страницы истории: четыре соединения, чтобы не упереться в ограничение частоты
+    final sockets = [for (var i = 0; i < 4; i++) await boris()];
+    final marker = stamp();
+    for (var i = 0; i < 60; i++) {
+      sockets[i % 4].add(jsonEncode({'type': 'message', 'chat_id': chat.id, 'text': 'объём $marker $i', 'client_id': 'bulk$marker$i'}));
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    await until(() => c.messages.where((m) => m.text.startsWith('объём $marker')).length == 60, 'все 60 пришли');
+    s.closeChat();
+    s.openChat(chat.id);
+    final again = s.conversation!;
+    await until(() => !again.loading, 'история заново');
+    if (again.hasMoreAfter) await again.loadLatest();
+    if (!again.messages.any((m) => m.id == id)) {
+      await again.jumpToMessage(id);
+      expect(again.hasMoreAfter, isTrue, reason: 'показано окно вокруг сообщения, не конец чата');
+    } else {
+      await again.jumpToMessage(id);
+    }
+    expect(again.jumpId, id);
+    expect(again.messages.any((m) => m.id == id), isTrue);
+    await again.loadLatest();
+    expect(again.hasMoreAfter, isFalse);
+    expect(again.messages.last.text, startsWith('объём $marker'));
+
+    for (final ws in sockets) {
+      await ws.close();
+    }
     stop(s);
   });
 

@@ -226,6 +226,11 @@ class AccountSession extends ChangeNotifier {
     final token = r.map['token'], user = r.map['user'];
     if (r.ok && token is String && user is Map<String, dynamic>) {
       await _storeKey(server, r.map);
+      // Вышли, пока сохранялся новый ключ: вход не возвращаем
+      if (epoch != _epoch) {
+        await store.delete('device_key');
+        return false;
+      }
       final current = session;
       if (current != null && current.server == server) {
         session = current.copyWith(token: token, user: user);
@@ -242,10 +247,12 @@ class AccountSession extends ChangeNotifier {
   /// Ключ по действующему входу: если его нет (вход перенесён или сменили пароль).
   Future<void> _ensureKey() async {
     final s = session;
+    final epoch = _epoch;
     if (s == null || _decode(await store.read('device_key'))['server'] == s.server) return;
     final r = await request('POST', '/auth/device-keys', {'device': await _devicePayload(), 'device_key': true});
-    if (!r.ok || session?.server != s.server) return;
+    if (!r.ok || epoch != _epoch || session?.server != s.server) return;
     await _storeKey(s.server, r.map);
+    if (epoch != _epoch) return store.delete('device_key');
     final token = r.map['token'];
     if (token is String) {
       session = session!.copyWith(token: token);
@@ -257,8 +264,10 @@ class AccountSession extends ChangeNotifier {
   Future<bool> refreshToken() async {
     final s = session;
     if (s == null) return false;
-    if (await keyLogin()) return true;
     final epoch = _epoch;
+    if (await keyLogin()) return true;
+    // Пока шёл обмен ключа, могли выйти
+    if (epoch != _epoch || session == null) return false;
     final r = await api.send(_server, 'GET', '/auth/refresh', token: s.token);
     final token = r.map['token'];
     if (epoch != _epoch || !r.ok || token is! String) return false;
@@ -399,10 +408,43 @@ class AccountSession extends ChangeNotifier {
   }
 
   /// Отправить текст в чат: через очередь, чтобы не потерять при обрыве.
-  void sendText(int chatId, String text) {
+  void sendText(int chatId, String text, {Map<String, dynamic> extra = const {}, Map<String, dynamic> view = const {}}) {
     drafts.remove(chatId);
-    outbox.add(chatId, text);
+    outbox.add(chatId, text, extra: extra, view: view);
     _notify();
+  }
+
+  // ── Действия над сообщением ──
+
+  /// Сколько секунд после отправки своё сообщение можно изменить (присылает сервер).
+  var editLimit = 120;
+
+  bool react(int messageId, String reaction) => send({'type': 'react', 'message_id': messageId, 'reaction': reaction});
+  bool pin(int messageId) => send({'type': 'pin_message', 'message_id': messageId});
+  bool unpin(int messageId) => send({'type': 'unpin_message', 'message_id': messageId});
+  bool deleteMessage(int messageId) => send({'type': 'delete_message', 'message_id': messageId});
+  bool editMessage(int messageId, String text) => send({'type': 'edit_message', 'message_id': messageId, 'text': text});
+
+  /// Кто получил и прочитал сообщение; null — нет связи.
+  Future<Map<String, dynamic>?> readInfo(int messageId) async {
+    final r = await request('GET', '/messages/$messageId/info');
+    return r.ok ? r.map : null;
+  }
+
+  /// Люди, которым можно переслать.
+  Future<List<Map<String, dynamic>>> loadUsers() async {
+    final r = await request('GET', '/users');
+    final data = r.data;
+    return r.ok && data is List ? data.cast<Map<String, dynamic>>() : const [];
+  }
+
+  /// Личный чат с человеком: открыть существующий или создать.
+  Future<int?> directChat(int userId) async {
+    final r = await request('POST', '/chats/direct', {'user_id': userId});
+    if (!r.ok) return null;
+    final id = (r.map['id'] ?? r.map['chat_id']) as num?;
+    await loadChats();
+    return id?.toInt();
   }
 
   /// Сообщить «печатает» — не чаще раза в две секунды.
@@ -462,7 +504,10 @@ class AccountSession extends ChangeNotifier {
 
   void _onEvent(Map<String, dynamic> event) {
     final type = event['type'] as String? ?? '';
-    if (type == 'typing') {
+    if (type == 'connected') {
+      final limit = (event['edit_time_limit'] as num?)?.toInt() ?? 0;
+      editLimit = limit > 0 ? limit : 120;
+    } else if (type == 'typing') {
       _typing(event);
     } else if (type == 'chat_online') {
       final chat = (event['chat_id'] as num?)?.toInt();

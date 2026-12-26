@@ -2,6 +2,7 @@
 //   CHAT_SMOKE_SERVER/USER/PASSWORD — войти, если нет сохранённого входа (только тестовая учётная запись)
 //   CHAT_SMOKE_SECONDS — через сколько секунд сохранить снимок (CHAT_SMOKE_SHOT) и выйти
 //   CHAT_SMOKE_THEME=light|dark — тема независимо от системной; снимок всегда с двойной плотностью
+//   CHAT_SMOKE_DO=menu:номер|reply:номер|edit:номер|forward:номер|delete:номер|jump:номер — действие в открытом чате
 //   CHAT_SMOKE_OPEN=название или номер — открыть этот чат; CHAT_SMOKE_SEND=текст — отправить в него сообщение
 import 'dart:async';
 import 'dart:io';
@@ -13,6 +14,9 @@ import 'package:material_ui/material_ui.dart';
 import 'core/account_session.dart';
 
 const smokeEnabled = bool.fromEnvironment('SMOKE');
+
+/// Действие для снимка: его выполняет открытый чат.
+final smokeCommand = ValueNotifier<String?>(null);
 
 ThemeMode get smokeTheme => switch (Platform.environment['CHAT_SMOKE_THEME']) {
       'light' => ThemeMode.light,
@@ -33,6 +37,8 @@ void runSmoke(AccountSession account, GlobalKey shot) {
         opened = true;
         scheduleMicrotask(() {
           account.openChat(chat.id);
+          final action = env['CHAT_SMOKE_DO'];
+          if (action != null) Timer(const Duration(seconds: 3), () => smokeCommand.value = action);
           final text = env['CHAT_SMOKE_SEND'];
           if (text != null) Timer(const Duration(seconds: 2), () => account.sendText(chat.id, text));
         });
