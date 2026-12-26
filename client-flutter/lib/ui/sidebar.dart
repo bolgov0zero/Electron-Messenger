@@ -16,7 +16,11 @@ import 'design/icons.dart';
 import 'design/tokens.dart';
 import 'contacts.dart';
 import 'nav.dart';
+import '../core/appearance.dart';
+import 'popup.dart';
+import 'announce.dart';
 import 'people_dialogs.dart';
+import 'dialogs.dart';
 import 'settings/kit.dart';
 import 'settings/settings_list.dart';
 
@@ -76,6 +80,8 @@ class _SidebarState extends State<Sidebar> {
       case 'topic' when parts.length == 3:
         account.openRoom(int.parse(parts[1]));
         account.openChat(id!);
+      case 'headmenu':
+        _menu();
       case 'folder':
         account.selectFolder(id);
       case 'find':
@@ -302,16 +308,18 @@ class _SidebarState extends State<Sidebar> {
   }
 
   // Меню под стрелкой: пока в нём только выход — в нынешнем клиенте он в настройках, они следующей частью этапа 3
-  Future<void> _menu() async {
-    final t = Tokens.of(context);
-    final chosen = await showMenu<String>(
-      context: context,
-      position: const RelativeRect.fromLTRB(230, 62, 800, 0),
-      color: t.sideBg,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      items: [PopupMenuItem(value: 'logout', height: 38, child: Text('Выйти из учётной записи', style: uiText(13, 500, t.danger)))],
-    );
-    if (chosen == 'logout') await account.logout(intentional: true);
+  final _menuKey = GlobalKey();
+
+  // Меню под стрелкой: узкий столбец значков с подписями сбоку
+  void _menu() {
+    final box = _menuKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final at = box.localToGlobal(Offset(box.size.width / 2, box.size.height + 6));
+    showHeadMenu(context, at, [
+      HeadItem(AppIcon.sidebarHide, 'Скрыть панель', () => showActionToast(context, 'Скрытие панели появится вместе с треем')),
+      HeadItem(Tokens.of(context).dark ? AppIcon.sun : AppIcon.moonFill, 'Сменить тему', () => appearance.change(theme: Tokens.of(context).dark ? ThemeChoice.light : ThemeChoice.navy)),
+      if (account.announcements.allowed) HeadItem(AppIcon.megaphone, 'Отправить объявление', () => announceDialog(context, account)),
+    ]);
   }
 
   // Шапка 56: название слева, меню и новый чат справа
@@ -324,7 +332,7 @@ class _SidebarState extends State<Sidebar> {
             const SizedBox(width: 6),
             Text('MESSENGER', style: uiText(13, 700, t.accentInk, line: 17, spacing: .9), textScaler: TextScaler.noScaling),
             const Spacer(),
-            IconBtn(icon: (color) => Ic(AppIcon.chevron, size: 16, color: color), onTap: _menu),
+            IconBtn(key: _menuKey, icon: (color) => Ic(AppIcon.chevron, size: 16, color: color), onTap: _menu),
             const SizedBox(width: 2),
             // На контактах кнопка добавляет контакт, в остальных вкладках — новый чат
             IconBtn(

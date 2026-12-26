@@ -24,6 +24,8 @@ const login = async (u, p) => {
 };
 const token = { anna: await login('anna', acc.users.anna), olga: await login('olga', seed), pavel: await login('pavel', seed), admin: await login('admin', acc.admin) };
 const mine = await api(token.anna, 'GET', '/chats');
+// Право отправлять объявления — чтобы проверить окно объявления
+await api(token.admin, 'PATCH', `/admin/users/${ids.anna}/announce`, { allowed: true });
 
 // Две папки с чатами — для полосы слева, меню «В папку» и настроек
 if (!(await api(token.anna, 'GET', '/folders')).length) {

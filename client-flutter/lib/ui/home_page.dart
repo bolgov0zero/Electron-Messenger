@@ -16,6 +16,7 @@ import 'emoji_picker.dart';
 import 'nav.dart';
 import 'people_dialogs.dart';
 import 'folders.dart';
+import 'announce.dart';
 import 'settings/panes.dart';
 import 'sidebar.dart';
 
@@ -52,6 +53,10 @@ class _HomePageState extends State<HomePage> {
       _nav.settings(SettingsSection.values.asNameMap()[parts.last] ?? SettingsSection.profile);
     } else if (parts.first == 'tab') {
       _nav.open(SideTab.values.asNameMap()[parts.last] ?? SideTab.chats);
+    } else if (parts.first == 'popup') {
+      account.announcements.onEvent({'type': 'announcement', 'text': 'Сегодня в 18:00 перезагрузка сервера. Сохраните черновики.'});
+    } else if (parts.first == 'banner') {
+      account.announcements.show({'id': 999999, 'text': 'Сегодня в 18:00 перезагрузка сервера. Сохраните черновики.', 'expires_at': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 900});
     } else if (parts.first == 'win') {
       final id = int.tryParse(parts.last) ?? 0;
       if (parts[1] == 'addcontact' || parts[1] == 'chatkind') _nav.open(SideTab.contacts);
@@ -64,6 +69,9 @@ class _HomePageState extends State<HomePage> {
         'profile' => profileDialog(context, account, id, _nav),
         'group' => groupDialog(context, account, id, _nav),
         'foldernew' => folderDialog(context, account),
+        'announce' => announceDialog(context, account),
+        'anpick' => announceDialog(context, account, preset: 'pick'),
+        'anpopupkind' => announceDialog(context, account, preset: 'popup'),
         _ => Future<void>.value(),
       });
     }
@@ -98,6 +106,7 @@ class _HomePageState extends State<HomePage> {
         ]),
       ),
       _ConnectionToast(visible: account.link != LinkState.online),
+      Positioned.fill(child: AnnouncementLayer(account: account)),
     ]);
   }
 

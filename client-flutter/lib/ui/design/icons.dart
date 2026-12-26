@@ -78,6 +78,8 @@ class AppIcon {
   static const userPlus = AppIcon('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/>');
   static const globe = AppIcon('<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>', stroke: 2.2);
   static const camera = AppIcon('<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>');
+  static const sidebarHide = AppIcon('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>');
+  static const megaphone = AppIcon('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>');
   static const attach = AppIcon('<path d="M5 12h14"/><path d="M12 5v14"/>', stroke: 2.2);
   static const down = AppIcon('<path d="m6 9 6 6 6-6"/>');
   static const scrollDown = AppIcon('<path d="m6 9 6 6 6-6"/>', stroke: 2.5);

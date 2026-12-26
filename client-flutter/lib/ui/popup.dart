@@ -94,3 +94,75 @@ void showPopupCard(BuildContext context, Offset at, List<PopupItem?> items, {dou
   HardwareKeyboard.instance.addHandler(escape);
   overlay.insert(entry);
 }
+
+class HeadItem {
+  const HeadItem(this.icon, this.tip, this.onTap);
+
+  final AppIcon icon;
+  final String tip;
+  final VoidCallback onTap;
+}
+
+/// Меню под стрелкой в шапке (.head-menu): столбец значков по центру под [at], подписи слева.
+void showHeadMenu(BuildContext context, Offset at, List<HeadItem> items) {
+  final overlay = Overlay.of(context, rootOverlay: true);
+  late final OverlayEntry entry;
+  var open = true;
+  bool Function(KeyEvent)? keys;
+  void close() {
+    if (!open) return;
+    open = false;
+    HardwareKeyboard.instance.removeHandler(keys!);
+    entry.remove();
+  }
+
+  keys = (event) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) return false;
+    close();
+    return true;
+  };
+  entry = OverlayEntry(builder: (context) {
+    final t = Tokens.of(context);
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(children: [
+        Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTapDown: (_) => close())),
+        Positioned(
+          left: max(8, at.dx - 20),
+          top: at.dy,
+          child: Container(
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(16), boxShadow: t.popShadow),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              for (final (i, item) in items.indexed)
+                Padding(
+                  padding: EdgeInsets.only(top: i == 0 ? 0 : 2),
+                  child: Tooltip(
+                    message: item.tip,
+                    positionDelegate: (c) => Offset(c.target.dx - 25 - c.tooltipSize.width, c.target.dy - c.tooltipSize.height / 2),
+                    decoration: BoxDecoration(color: t.text, borderRadius: BorderRadius.circular(8)),
+                    textStyle: uiText(12, 600, t.sideBg, line: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    child: Hover(
+                      onTap: () {
+                        close();
+                        item.onTap();
+                      },
+                      builder: (context, hovered) => Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(color: hovered ? t.sel : null, shape: BoxShape.circle),
+                        child: Center(child: Ic(item.icon, size: 16, color: hovered ? t.text : t.text2)),
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  });
+  HardwareKeyboard.instance.addHandler(keys);
+  overlay.insert(entry);
+}

@@ -9,6 +9,7 @@
 //                |tab:имя|settings:раздел — вкладки и настройки
 //                |win:окно[:номер] — addcontact, newchat, newperson, newgroup, chatkind, profile, group, foldernew
 //                |ctxfolder:чат|folder:номер — меню «В папку», выбор папки
+//                |popup|banner|headmenu|win:announce|win:anpick|win:anpopupkind — объявления
 //   CHAT_SMOKE_MOUSE=1 — не отключать мышь (нужно для hover)
 //   CHAT_SMOKE_OPEN=название или номер — открыть этот чат; CHAT_SMOKE_SEND=текст — отправить в него сообщение
 import 'dart:async';

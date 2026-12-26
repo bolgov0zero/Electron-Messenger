@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../platform/system_info.dart';
+import 'announcements.dart';
 import 'api.dart';
 import 'chat_cache.dart';
 import 'conversation.dart';
@@ -63,6 +64,8 @@ class AccountSession extends ChangeNotifier {
   var spaces = <Map<String, dynamic>>[];
   Timer? _foldersReload;
   var _folderWrites = 0;
+  /// Объявления: права, всплывающее окно и полосы.
+  late final announcements = Announcements(request);
   /// Модули, которые включил администратор.
   var modules = <Map<String, dynamic>>[];
   Timer? _muteTimer;
@@ -388,6 +391,7 @@ class AccountSession extends ChangeNotifier {
     unawaited(loadPeople());
     unawaited(loadFolders());
     unawaited(loadSpaces());
+    unawaited(announcements.sync());
     unawaited(_loadPresence());
     unawaited(_loadAvatars());
     outbox.retryAll();
@@ -1098,6 +1102,7 @@ class AccountSession extends ChangeNotifier {
   };
 
   void _onEvent(Map<String, dynamic> event) {
+    if (announcements.onEvent(event)) return;
     final type = event['type'] as String? ?? '';
     if (type == 'connected') {
       final limit = (event['edit_time_limit'] as num?)?.toInt() ?? 0;
@@ -1237,6 +1242,7 @@ class AccountSession extends ChangeNotifier {
     blocked = {};
     blockedPeople = [];
     modules = [];
+    announcements.clear();
     people = [];
     folders = [];
     spaces = [];
