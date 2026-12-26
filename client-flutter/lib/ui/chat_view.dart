@@ -14,6 +14,7 @@ import '../core/models.dart';
 import '../platform/open_url.dart';
 import '../smoke.dart';
 import 'chat_row.dart' show ChatAvatar;
+import 'chat_menu.dart';
 import 'composer.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
@@ -854,7 +855,13 @@ class _ChatViewState extends State<ChatView> {
           right: 0,
           top: 0,
           height: _headerHeight,
-          child: _Header(account: account, chat: widget.chat, searching: _searching, onSearch: widget.chat.secret ? null : _toggleSearch),
+          child: _Header(
+              account: account,
+              chat: widget.chat,
+              searching: _searching,
+              onSearch: widget.chat.secret ? null : _toggleSearch,
+              onMenu: widget.chat.type == 'room' ? null : (at) => showChatMenu(context, account, widget.chat, at),
+            ),
         ),
         Positioned(
           left: 0,
@@ -938,7 +945,10 @@ class _ChatViewState extends State<ChatView> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.account, required this.chat, required this.searching, this.onSearch});
+  const _Header({required this.account, required this.chat, required this.searching, this.onSearch, this.onMenu});
+
+  /// «⋯»: меню чата у точки окна. У комнаты и темы кнопки нет.
+  final ValueChanged<Offset>? onMenu;
 
   final AccountSession account;
   final Chat chat;
@@ -954,6 +964,9 @@ class _Header extends StatelessWidget {
     final Widget subtitle;
     if (typing != null) {
       subtitle = Text(typingLabel(typing, withName: chat.type != 'direct'), style: sub.copyWith(color: t.accentInk), textScaler: TextScaler.noScaling);
+    } else if (chat.parentId != null) {
+      final online = account.online[chat.id];
+      subtitle = Text(online == null ? '# тема' : '# тема · в сети ${online.online} из ${online.total}', style: sub, textScaler: TextScaler.noScaling);
     } else if (chat.type != 'direct') {
       final online = account.online[chat.id];
       subtitle = Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1004,11 +1017,22 @@ class _Header extends StatelessWidget {
               height: 36,
               alignment: Alignment.center,
               decoration: BoxDecoration(color: searching ? t.accentSoft : (hovered ? t.hover : null), borderRadius: BorderRadius.circular(12)),
-              child: Ic(AppIcon.search, size: 18, color: searching ? t.accentInk : (hovered ? t.text : t.text2)),
+              child: Ic(AppIcon.search, size: 18, color: searching ? t.accentInk : t.text),
             ),
           ),
-          const SizedBox(width: 2),
-          action(AppIcon.more),
+          if (onMenu != null) ...[
+            const SizedBox(width: 2),
+            Builder(
+              builder: (context) => IconBtn(
+                key: const ValueKey('chat-menu'),
+                icon: (color) => Ic(AppIcon.more, size: 18, color: color),
+                onTap: () {
+                  final box = context.findRenderObject() as RenderBox;
+                  onMenu!(box.localToGlobal(Offset(box.size.width - 192, box.size.height + 6)));
+                },
+              ),
+            ),
+          ],
         ]),
       ),
     );

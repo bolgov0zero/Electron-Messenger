@@ -1,0 +1,523 @@
+// Боковая панель (#sidebar): шапка, поиск, фильтр, список чатов или темы комнаты, найденные сообщения и вкладки.
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../core/account_session.dart';
+import '../core/format.dart';
+import '../core/models.dart';
+import '../smoke.dart';
+import 'chat_menu.dart';
+import 'chat_row.dart';
+import 'design/avatar.dart';
+import 'design/controls.dart';
+import 'design/emoji.dart';
+import 'design/icons.dart';
+import 'design/tokens.dart';
+import 'dialogs.dart';
+
+enum ChatFilter {
+  all('Все', 'Нет чатов'),
+  unread('Новые', 'Нет новых сообщений'),
+  direct('Личные', 'Нет личных чатов'),
+  group('Группы', 'Нет групп');
+
+  const ChatFilter(this.label, this.empty);
+  final String label, empty;
+}
+
+class Sidebar extends StatefulWidget {
+  const Sidebar({super.key, required this.account});
+
+  final AccountSession account;
+
+  @override
+  State<Sidebar> createState() => _SidebarState();
+}
+
+class _SidebarState extends State<Sidebar> {
+  late var _filter = ChatFilter.values.asNameMap()[account.listFilter] ?? ChatFilter.all;
+  final _search = TextEditingController();
+  Timer? _searchTimer;
+  /// Найденные сообщения; null — поиск по ним не идёт.
+  List<Map<String, dynamic>>? _found;
+
+  AccountSession get account => widget.account;
+
+  @override
+  void initState() {
+    super.initState();
+    if (smokeEnabled) smokeCommand.addListener(_smoke);
+  }
+
+  @override
+  void dispose() {
+    if (smokeEnabled) smokeCommand.removeListener(_smoke);
+    _searchTimer?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+
+  // Действие, заказанное проверкой без человека (CHAT_SMOKE_DO)
+  void _smoke() {
+    final parts = (smokeCommand.value ?? '').split(':');
+    final id = int.tryParse(parts.last);
+    switch (parts.first) {
+      case 'room' when id != null:
+        account.openRoom(id);
+      case 'topic' when parts.length == 3:
+        account.openRoom(int.parse(parts[1]));
+        account.openChat(id!);
+      case 'find':
+        _search.text = parts.last;
+        _query(parts.last);
+      case 'filter':
+        setState(() => _filter = ChatFilter.values.asNameMap()[parts.last] ?? ChatFilter.all);
+      case 'ctx' || 'ctxmute' when id != null:
+        final chat = account.findChat(id);
+        // Точка — там же, где эталон щёлкает по строке: 150 вправо и 30 вниз от её угла
+        final box = _rows[id]?.currentContext?.findRenderObject() as RenderBox?;
+        if (chat != null && box != null) showChatMenu(context, account, chat, box.localToGlobal(const Offset(150, 30)), expandMute: parts.first == 'ctxmute');
+    }
+  }
+
+  final _rows = <int, GlobalKey>{};
+
+  void _query(String value) {
+    setState(() {});
+    _searchTimer?.cancel();
+    final query = value.trim();
+    if (query.length < 2) {
+      setState(() => _found = null);
+      return;
+    }
+    _searchTimer = Timer(const Duration(milliseconds: 300), () async {
+      final found = await account.searchMessages(query);
+      // Пока ждали ответ, запрос могли изменить
+      if (mounted && _search.text.trim() == query) setState(() => _found = found ?? const []);
+    });
+  }
+
+  void _clearSearch() {
+    _searchTimer?.cancel();
+    _search.clear();
+    setState(() => _found = null);
+  }
+
+  void _openFound(Map<String, dynamic> result) {
+    final chatId = (result['chat_id'] as num).toInt(), id = (result['id'] as num).toInt();
+    _clearSearch();
+    // Сообщение из темы: сначала открывается её комната
+    final room = account.topics.entries.where((e) => e.value.any((t) => t.id == chatId)).firstOrNull?.key;
+    if (room != null) {
+      account.openRoom(room);
+    } else {
+      account.activeRoom = null;
+    }
+    account.openChat(chatId);
+    unawaited(account.conversation?.jumpToMessage(id) ?? Future<void>.value());
+  }
+
+  // Открытый чат остаётся в списке при любом фильтре: иначе в «Новых» он исчез бы из-под курсора
+  bool _pass(Chat c) {
+    if (_filter == ChatFilter.all || c.id == account.conversation?.chatId || c.id == account.activeRoom) return true;
+    if (_filter == ChatFilter.unread) {
+      final n = account.unreadOf(c);
+      return n.unread + n.mentions > 0;
+    }
+    return c.type == (_filter == ChatFilter.direct ? 'direct' : 'group');
+  }
+
+  List<Widget> _list(Tokens t) {
+    final me = account.session!.userId;
+    final query = _search.text.trim().toLowerCase();
+    // Поиск идёт по всем чатам, а не только по отобранным фильтром
+    final chats = [for (final c in account.chats) if (c.title(me).toLowerCase().contains(query) && (query.isNotEmpty || _found != null || _pass(c))) c];
+    final rooms = [for (final c in chats) if (c.type == 'room') c]..sort((a, b) => _natural(a.title(me), b.title(me)));
+    final rest = [for (final c in chats) if (c.type != 'room') c]..sort((a, b) => b.lastSentAt - a.lastSentAt);
+    final pinned = [for (final c in rest) if (c.pinned) c];
+    final other = [for (final c in rest) if (!c.pinned) c];
+
+    Widget row(Chat c) => ChatRow(
+          key: _rows.putIfAbsent(c.id, GlobalKey.new),
+          account: account,
+          chat: c,
+          myId: me,
+          selected: account.conversation?.chatId == c.id || account.activeRoom == c.id,
+          onTap: c.hasTopics
+              ? () => account.openRoom(c.id)
+              : () {
+                  account.activeRoom = null;
+                  account.openChat(c.id);
+                },
+          onMenu: (at) => showChatMenu(context, account, c, at),
+        );
+    Widget note(String text) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Text(text, textAlign: TextAlign.center, style: uiText(13, 400, t.muted, line: 17), textScaler: TextScaler.noScaling),
+        );
+
+    return [
+      if (chats.isEmpty)
+        note(query.isEmpty && _found == null ? _filter.empty : 'Нет чатов')
+      else
+        for (final (label, group) in [('Комнаты', rooms), ('Закреплённые', pinned), ('Все чаты', other)])
+          if (group.isNotEmpty) ...[
+            SectionLabel(label: label, count: group.length),
+            for (final c in group) row(c),
+          ],
+      if (_found != null) ...[
+        SectionLabel(label: 'Сообщения', count: _found!.length),
+        if (_found!.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            child: Text('Ничего не найдено', style: uiText(13, 400, t.muted, line: 17), textScaler: TextScaler.noScaling),
+          )
+        else
+          for (final r in _found!) _result(t, me, r),
+      ],
+    ];
+  }
+
+  // Строка найденного сообщения (renderSearchRow)
+  Widget _result(Tokens t, int me, Map<String, dynamic> r) {
+    final chatId = (r['chat_id'] as num).toInt();
+    final chat = account.findChat(chatId);
+    final sender = r['sender_name'] as String? ?? '';
+    final senderId = (r['sender_id'] as num?)?.toInt() ?? 0;
+    final preview = uiText(13, 400, t.text2, line: 17);
+    final bold = preview.copyWith(fontWeight: FontWeight.w700, fontVariations: [FontVariation('wght', t.dark ? 675 : 700)]);
+    // Найденное во фрагменте стоит между знаками U+0001 и U+0002
+    final spans = <InlineSpan>[TextSpan(text: '$sender: ')];
+    for (final (i, part) in '${r['snippet'] ?? ''}'.replaceAll('\n', ' ').split('\u0001').indexed) {
+      final pieces = i == 0 ? ['', part] : part.split('\u0002');
+      if (pieces.first.isNotEmpty) spans.add(TextSpan(text: pieces.first, style: bold));
+      spans.add(TextSpan(text: pieces.skip(1).join()));
+    }
+    return _Row(
+      onTap: () => _openFound(r),
+      avatar: Avatar(size: 48, letters: initials(sender.isEmpty ? '?' : sender), color: avatarColorName(senderId, null)),
+      title: chat?.title(me) ?? sender,
+      time: _clock((r['sent_at'] as num).toInt()),
+      unread: 0,
+      preview: Text.rich(TextSpan(style: preview, children: spans), maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling),
+    );
+  }
+
+  // Темы комнаты (renderTopicsPanel)
+  List<Widget> _topics(Tokens t) {
+    final list = account.topics[account.activeRoom] ?? const <Chat>[];
+    final me = account.userId;
+    final preview = uiText(13, 400, t.text2, line: 17);
+    return [
+      if (list.isNotEmpty) SectionLabel(label: 'Темы', count: list.length),
+      for (final topic in list)
+        Builder(builder: (context) {
+          final m = topic.lastMessage;
+          var text = m == null ? 'Нет сообщений' : previewText({...m, 'forward_data': null});
+          if (text.length > 38) text = '${text.substring(0, 38)}…';
+          final deleted = m != null && (m['deleted'] == 1 || m['deleted'] == true);
+          final who = m == null || deleted
+              ? ''
+              : (m['sender_id'] as num?)?.toInt() == me
+                  ? 'Вы'
+                  : '${m['sender_name'] ?? ''}'.split(' ').first;
+          return _Row(
+            selected: account.conversation?.chatId == topic.id,
+            onTap: () => account.openChat(topic.id),
+            avatar: ChatAvatar(account: account, chat: topic, myId: me),
+            title: topic.title(me),
+            time: m == null ? '' : listTime(topic.lastSentAt),
+            unread: topic.unread,
+            mentions: topic.unreadMentions,
+            preview: Line(text, preview, prefix: who.isEmpty ? null : '$who: ', prefixStyle: preview),
+          );
+        }),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final room = account.activeRoom == null ? null : account.chats.where((c) => c.id == account.activeRoom).firstOrNull;
+    return Padding(
+      padding: const EdgeInsets.only(right: 2),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _header(t),
+        if (room != null) _roomHeader(t, room) else ...[_searchField(t), Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 8), child: _segments(t))],
+        Expanded(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 300),
+            switchInCurve: const Cubic(.22, 1, .36, 1),
+            // Темы въезжают справа
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: SlideTransition(position: Tween(begin: const Offset(.08, 0), end: Offset.zero).animate(animation), child: child),
+            ),
+            child: ScrollGutter(
+              key: ValueKey(room?.id),
+              builder: (context, gutter) => ListView(padding: EdgeInsets.only(left: 8, right: 8 + gutter), children: room != null ? _topics(t) : _list(t)),
+            ),
+          ),
+        ),
+        const _TabBar(),
+      ]),
+    );
+  }
+
+  // Меню под стрелкой: пока в нём только выход — в нынешнем клиенте он в настройках, они следующей частью этапа 3
+  Future<void> _menu() async {
+    final t = Tokens.of(context);
+    final chosen = await showMenu<String>(
+      context: context,
+      position: const RelativeRect.fromLTRB(230, 62, 800, 0),
+      color: t.sideBg,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      items: [PopupMenuItem(value: 'logout', height: 38, child: Text('Выйти из учётной записи', style: uiText(13, 500, t.danger)))],
+    );
+    if (chosen == 'logout') await account.logout(intentional: true);
+  }
+
+  // Шапка 56: название слева, меню и новый чат справа
+  Widget _header(Tokens t) => SizedBox(
+        height: 56,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 16, right: 14),
+          child: Row(children: [
+            Text('ELECTRON', style: uiText(13, 700, t.text, line: 17, spacing: .9), textScaler: TextScaler.noScaling),
+            const SizedBox(width: 6),
+            Text('MESSENGER', style: uiText(13, 700, t.accentInk, line: 17, spacing: .9), textScaler: TextScaler.noScaling),
+            const Spacer(),
+            IconBtn(icon: (color) => Ic(AppIcon.chevron, size: 16, color: color), onTap: _menu),
+            const SizedBox(width: 2),
+            IconBtn(
+                icon: (color) => Ic(AppIcon.plus, size: 16, color: color),
+                onTap: () => showActionToast(context, 'Новый чат в новом клиенте пока не создаётся')),
+          ]),
+        ),
+      );
+
+  // Шапка комнаты вместо поиска и фильтра: назад, название и сколько тем
+  Widget _roomHeader(Tokens t, Chat room) {
+    final n = account.topics[room.id]?.length ?? 0;
+    final word = n % 10 == 1 && n % 100 != 11 ? 'тема' : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'темы' : 'тем');
+    return SizedBox(
+      height: 54,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+        child: Row(children: [
+          Hover(
+            key: const ValueKey('room-back'),
+            onTap: account.leaveRoom,
+            builder: (context, hovered) => Container(
+              width: 40,
+              height: 40,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: hovered ? t.hover : t.surf2, borderRadius: BorderRadius.circular(12)),
+              child: Ic(AppIcon.back, size: 17, color: t.text),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 2.6),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(height: 18.75, child: Line(room.title(account.userId), uiText(15, 700, t.text, line: 19))),
+                const SizedBox(height: 1),
+                SizedBox(height: 15, child: Line('$n $word', uiText(12, 500, t.text2, line: 15))),
+              ]),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  // Поиск 54
+  Widget _searchField(Tokens t) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+        child: Container(
+          height: 40,
+          decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+          padding: const EdgeInsets.only(left: 15, right: 12),
+          child: Row(children: [
+            Ic(AppIcon.search, size: 14, color: t.text2),
+            const SizedBox(width: 8),
+            Expanded(child: PlainInput(controller: _search, style: uiText(13, 400, t.text, line: 17), placeholder: 'Поиск чатов...', onChanged: _query)),
+            if (_search.text.trim().isNotEmpty)
+              Hover(
+                key: const ValueKey('search-clear'),
+                onTap: _clearSearch,
+                builder: (context, hovered) => Padding(padding: const EdgeInsets.only(left: 8), child: Ic(AppIcon.close, size: 16, color: hovered ? t.text : t.muted)),
+              ),
+          ]),
+        ),
+      );
+
+  Widget _segments(Tokens t) => Container(
+        height: 34,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(14)),
+        child: Row(children: [
+          for (final (i, f) in ChatFilter.values.indexed) ...[
+            if (i > 0) const SizedBox(width: 2),
+            Expanded(
+              child: Hover(
+                onTap: () {
+                  setState(() => _filter = f);
+                  account.listFilter = f.name;
+                },
+                builder: (context, hovered) => Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: f == _filter ? (t.dark ? const Color(0xFF2D353F) : t.sideBg) : null,
+                    borderRadius: BorderRadius.circular(11),
+                    boxShadow: f == _filter ? t.segmentShadow : null,
+                  ),
+                  child: Text(f.label, style: uiText(12.5, 600, f == _filter || hovered ? t.text : t.text2, line: 15), textScaler: TextScaler.noScaling),
+                ),
+              ),
+            ),
+          ],
+        ]),
+      );
+}
+
+/// Сравнение названий с числами по значению («Отдел 2» раньше «Отдела 10»), без учёта регистра.
+int _natural(String a, String b) {
+  final parts = RegExp(r'\d+|\D+');
+  final x = parts.allMatches(a.toLowerCase()).map((m) => m[0]!).toList(), y = parts.allMatches(b.toLowerCase()).map((m) => m[0]!).toList();
+  for (var i = 0; i < x.length && i < y.length; i++) {
+    final n = int.tryParse(x[i]), m = int.tryParse(y[i]);
+    final order = n != null && m != null ? n.compareTo(m) : x[i].compareTo(y[i]);
+    if (order != 0) return order;
+  }
+  return x.length - y.length;
+}
+
+String _clock(int seconds) {
+  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+}
+
+/// Строка темы и найденного сообщения: та же раскладка, что у строки чата.
+class _Row extends StatelessWidget {
+  const _Row({required this.onTap, required this.avatar, required this.title, required this.time, required this.preview, required this.unread, this.mentions = 0, this.selected = false});
+
+  final VoidCallback onTap;
+  final Widget avatar, preview;
+  final String title, time;
+  final int unread, mentions;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    return Hover(
+      onTap: onTap,
+      builder: (context, hovered) => SizedBox(
+        height: 66,
+        child: Stack(children: [
+          Positioned.fill(
+            top: 1,
+            bottom: 1,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                  color: selected ? t.sel : (hovered ? t.hover : null), borderRadius: BorderRadius.circular(16), boxShadow: selected ? t.selShadow : null),
+            ),
+          ),
+          Positioned(left: 12, top: 9, child: avatar),
+          Positioned(
+            left: 72,
+            right: 12,
+            top: 0,
+            bottom: 0,
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SizedBox(
+                height: 19,
+                child: Row(children: [
+                  Expanded(child: Line(title, uiText(14.5, 600, t.text, line: 19))),
+                  const SizedBox(width: 5),
+                  Text(time, style: tabular(uiText(11.6, 600, unread > 0 ? t.accentInk : t.muted, line: 15)), textScaler: TextScaler.noScaling),
+                ]),
+              ),
+              const SizedBox(height: 2),
+              SizedBox(
+                height: unread > 0 ? 22 : 19,
+                child: Row(children: [
+                  Expanded(child: Align(alignment: Alignment.centerLeft, child: Transform.translate(offset: const Offset(0, 1), child: preview))),
+                  if (mentions > 0) ...[const SizedBox(width: 6), const UnreadBadge(label: '@')],
+                  if (unread > 0) ...[const SizedBox(width: 6), UnreadBadge(label: unread > 99 ? '99+' : '$unread')],
+                ]),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Подпись раздела списка с числом строк.
+class SectionLabel extends StatelessWidget {
+  const SectionLabel({super.key, required this.label, required this.count});
+
+  final String label;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    return SizedBox(
+      height: 31,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+        child: Row(children: [
+          Text(label.toUpperCase(), style: uiText(11.5, 600, t.muted, line: 15, spacing: .4), textScaler: TextScaler.noScaling),
+          const Spacer(),
+          Text('$count',
+              style: tabular(uiText(11.5, 500, t.muted.withValues(alpha: t.muted.a * .8), line: 15, spacing: .4)), textScaler: TextScaler.noScaling),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Нижние вкладки. Работают пока только «Чаты»: остальные экраны — следующие части этапа 3.
+class _TabBar extends StatelessWidget {
+  const _TabBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    Widget tab(AppIcon icon, String label, bool active) => Expanded(
+          child: Hover(
+            onTap: () {
+              if (!active) showActionToast(context, '«$label» в новом клиенте пока не открываются');
+            },
+            builder: (context, hovered) {
+              final color = active ? t.accentInk : (hovered ? t.text : t.muted);
+              return SizedBox(
+                height: 52,
+                child: Column(children: [
+                  const SizedBox(height: 8),
+                  Ic(icon, size: 21, color: color),
+                  const SizedBox(height: 3),
+                  Text(label, style: uiText(11, 500, color, line: 12), textScaler: TextScaler.noScaling),
+                ]),
+              );
+            },
+          ),
+        );
+    return Container(
+      height: 70,
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      decoration: BoxDecoration(color: t.sideBg, boxShadow: t.barShadowUp),
+      child: Row(children: [
+        tab(AppIcon.bubble, 'Чаты', true),
+        tab(AppIcon.people, 'Контакты', false),
+        tab(AppIcon.settings, 'Настройки', false),
+      ]),
+    );
+  }
+}

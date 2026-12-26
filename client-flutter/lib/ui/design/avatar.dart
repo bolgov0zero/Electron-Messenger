@@ -39,7 +39,10 @@ Color nameColor(String name, Tokens t) =>
 }
 
 class Avatar extends StatelessWidget {
-  const Avatar({super.key, required this.size, required this.letters, required this.color, this.url, this.fontSize = 16, this.radius});
+  const Avatar({super.key, required this.size, required this.letters, required this.color, this.url, this.fontSize = 16, this.radius, this.icon});
+
+  /// Значок вместо букв.
+  final Widget? icon;
 
   final double size;
   final String letters;
@@ -51,7 +54,7 @@ class Avatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (from, to) = avatarGradient(color);
-    final text = Center(child: Text(letters, style: uiText(fontSize, 700, Colors.white, line: (fontSize * 1.3).roundToDouble()), textScaler: TextScaler.noScaling));
+    final text = Center(child: icon ?? Text(letters, style: uiText(fontSize, 700, Colors.white, line: (fontSize * 1.3).roundToDouble()), textScaler: TextScaler.noScaling));
     return SizedBox(
       width: size,
       height: size,

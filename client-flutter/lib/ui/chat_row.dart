@@ -12,7 +12,13 @@ import 'design/icons.dart';
 import 'design/tokens.dart';
 
 class ChatRow extends StatelessWidget {
-  const ChatRow({super.key, required this.account, required this.chat, required this.myId});
+  const ChatRow({super.key, required this.account, required this.chat, required this.myId, this.onTap, this.onMenu, this.selected});
+
+  final VoidCallback? onTap;
+  /// Правая кнопка мыши: где нажали.
+  final ValueChanged<Offset>? onMenu;
+  /// Подсветить строку; по умолчанию — если чат открыт.
+  final bool? selected;
 
   final AccountSession account;
   final Chat chat;
@@ -22,15 +28,18 @@ class ChatRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     final message = chat.lastMessage;
-    final unread = chat.unread;
+    final (:unread, :mentions) = account.unreadOf(chat);
     final mine = message != null && (message['deleted'] ?? 0) == 0 && (message['sender_id'] as num?)?.toInt() == myId;
     final status = mine ? message['status'] : null;
     final preview = uiText(13, 400, t.text2, line: 17);
-    final active = account.conversation?.chatId == chat.id;
+    final active = selected ?? account.conversation?.chatId == chat.id;
     final typing = account.typing[chat.id]?.keys.toList();
     final draft = active ? null : account.drafts[chat.id];
-    return Hover(
-      onTap: () => account.openChat(chat.id),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTapDown: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
+      child: Hover(
+      onTap: onTap ?? () => account.openChat(chat.id),
       builder: (context, hovered) => Container(
         height: 66,
         margin: EdgeInsets.zero,
@@ -58,6 +67,7 @@ class ChatRow extends StatelessWidget {
                 child: Row(children: [
                   Expanded(child: Line(chat.title(myId), uiText(14.5, 600, t.text, line: 19))),
                   if (chat.pinned) ...[const SizedBox(width: 5), Ic(AppIcon.pin, size: 12, color: t.muted.withValues(alpha: t.muted.a * .7))],
+                  if (chat.muted) ...[const SizedBox(width: 5), Ic(AppIcon.bellOff, size: 12, color: t.muted.withValues(alpha: t.muted.a * .7))],
                   if (status is Map) ...[const SizedBox(width: 5), Ticks(status: status.cast<String, dynamic>())],
                   if (message != null) ...[
                     const SizedBox(width: 5),
@@ -84,20 +94,22 @@ class ChatRow extends StatelessWidget {
                           ),
                   ),
                   // «Вас упомянули» — отдельным значком перед счётчиком
-                  if (chat.unreadMentions > 0) ...[const SizedBox(width: 6), const _Badge(label: '@')],
-                  if (unread > 0) ...[const SizedBox(width: 6), _Badge(label: '$unread')],
+                  if (mentions > 0) ...[const SizedBox(width: 6), const UnreadBadge(label: '@')],
+                  if (unread > 0) ...[const SizedBox(width: 6), UnreadBadge(label: '$unread')],
                 ]),
               ),
             ]),
           ),
         ]),
       ),
+      ),
     );
   }
 }
 
-class _Badge extends StatelessWidget {
-  const _Badge({required this.label});
+/// Счётчик непрочитанного и «@».
+class UnreadBadge extends StatelessWidget {
+  const UnreadBadge({super.key, required this.label});
 
   final String label;
 
@@ -179,11 +191,23 @@ class ChatAvatar extends StatelessWidget {
         : chat.type == 'group'
             ? 'green'
             : avatarColorName(peerId ?? chat.id, peer?['tag'] as String?);
+    // Комната — оранжевая с домиком, квадратнее, если в ней темы; тема — «#» цвета своего названия
+    final topic = chat.parentId != null;
+    final name = chat.json['name'] as String? ?? '';
+    final room = chat.type == 'room' && !topic;
     return SizedBox(
       width: size,
       height: size,
       child: Stack(clipBehavior: Clip.none, children: [
-        Avatar(size: size, fontSize: fontSize, radius: chat.type == 'room' ? size / 3 : null, letters: initials(chat.title(myId)), color: color, url: url),
+        Avatar(
+          size: size,
+          fontSize: topic && size == 48 ? 22 : fontSize,
+          radius: room && chat.hasTopics ? size / 3 : null,
+          letters: topic ? '#' : initials(chat.title(myId)),
+          color: topic ? avatarColorName(0, name.isEmpty ? '#' : name) : color,
+          url: url,
+          icon: room ? Ic(AppIcon.house, size: fontSize * 1.15, color: Colors.white) : null,
+        ),
         if (dot && status != null)
           Positioned(
             right: -2.5,

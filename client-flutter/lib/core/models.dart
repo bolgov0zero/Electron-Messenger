@@ -42,6 +42,7 @@ class Chat {
 
   /// Как chatName() в app.js: у группы и комнаты своё имя, у личного чата — имя собеседника.
   String title(int myId) {
+    if (parentId != null) return json['name'] as String? ?? 'Тема';
     if (type == 'group') return json['name'] as String? ?? 'Группа';
     if (type == 'room') return json['name'] as String? ?? 'Комната';
     for (final m in (json['members'] as List?)?.cast<Map<String, dynamic>>() ?? const <Map<String, dynamic>>[]) {
@@ -50,7 +51,21 @@ class Chat {
     return 'Чат';
   }
 
-  bool get pinned => json['pinned'] != null && json['pinned'] != 0 && json['pinned'] != false;
+  bool get pinned => _flag(json['pinned']);
+  static bool _flag(Object? v) => v != null && v != 0 && v != false;
+
+  /// Комната с темами: по клику открывается список тем, а не переписка.
+  bool get hasTopics => _flag(json['has_topics']);
+  /// Тема — переписка внутри комнаты [parentId].
+  int? get parentId => (json['parent_id'] as num?)?.toInt();
+  bool get muted => _flag(json['muted']);
+  /// Когда кончится «без звука»; null — навсегда или не выключен.
+  int? get mutedUntil => (json['muted_until'] as num?)?.toInt();
+  int? get createdBy => (json['created_by'] as num?)?.toInt();
+  /// Группа другого сервера: управляет ей он.
+  bool get mirror => _flag(json['fed_mirror']);
+
+  Chat copy(Map<String, dynamic> changes) => Chat({...json, ...changes});
   List<Map<String, dynamic>> get members => (json['members'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
 
   /// Собеседник личного чата.

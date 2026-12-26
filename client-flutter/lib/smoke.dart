@@ -5,6 +5,7 @@
 //   CHAT_SMOKE_DO=menu:номер|reply:номер|edit:номер|forward:номер|delete:номер|jump:номер — действие в открытом чате
 //                |pop|drawer|reactions:номер|mention|search:слово|linkask|lprev|hover:x:y — панели и окна
 //                |upmenu|upmenuon|fmtbar|fmttext|fmtprev|fmtempty|fmtplain|fmtlink|fmtstate — форматирование
+//                |room:номер|topic:комната:тема|find:слово|filter:имя|ctx:номер|ctxmute:номер — список слева
 //   CHAT_SMOKE_MOUSE=1 — не отключать мышь (нужно для hover)
 //   CHAT_SMOKE_OPEN=название или номер — открыть этот чат; CHAT_SMOKE_SEND=текст — отправить в него сообщение
 import 'dart:async';
@@ -46,6 +47,12 @@ void runSmoke(AccountSession account, GlobalKey shot) {
           if (text != null) Timer(const Duration(seconds: 2), () => account.sendText(chat.id, text));
         });
       }
+    }
+    // Действие без открытого чата — для списка слева
+    final alone = env['CHAT_SMOKE_DO'];
+    if (wanted == null && alone != null && !opened && account.phase == Phase.signedIn && account.link.name == 'online' && account.chats.isNotEmpty) {
+      opened = true;
+      Timer(const Duration(seconds: 3), () => smokeCommand.value = alone);
     }
     final now = 'вход=${account.phase.name} связь=${account.link.name} чатов=${account.chats.length}';
     if (now != last) stdout.writeln('SMOKE $now');

@@ -46,6 +46,14 @@ class AccountSession extends ChangeNotifier {
   /// Открытая переписка; null — не открыт ни один чат.
   Conversation? conversation;
 
+  /// Темы комнат.
+  final topics = <int, List<Chat>>{};
+  /// Комната, темы которой сейчас вместо списка чатов.
+  int? activeRoom;
+  /// Кого заблокировали.
+  var blocked = <int>{};
+  Timer? _muteTimer;
+
   /// Где остановились в чатах, из которых ушли, оставив ниже больше 300 точек истории (savePos).
   final places = <int, FeedPlace>{};
   /// Неотправленные сообщения.
@@ -361,6 +369,7 @@ class AccountSession extends ChangeNotifier {
 
   void _onOpen() {
     unawaited(loadChats());
+    unawaited(loadBlocks());
     unawaited(_loadPresence());
     unawaited(_loadAvatars());
     outbox.retryAll();
@@ -387,15 +396,120 @@ class AccountSession extends ChangeNotifier {
 
   // ── Открытый чат ──
 
+  /// Чат из списка или тема комнаты.
+  Chat? findChat(int id) =>
+      chats.where((c) => c.id == id).firstOrNull ?? topics.values.expand((t) => t).where((t) => t.id == id).firstOrNull;
+
+  /// Непрочитанное строки списка: у комнаты с темами — сумма по темам.
+  ({int unread, int mentions}) unreadOf(Chat chat) {
+    final list = chat.hasTopics ? topics[chat.id] : null;
+    if (list == null) return (unread: chat.unread, mentions: chat.unreadMentions);
+    return (unread: list.fold(0, (n, t) => n + t.unread), mentions: list.fold(0, (n, t) => n + t.unreadMentions));
+  }
+
+  /// Темы вместо списка чатов; переписка открывается выбором темы.
+  void openRoom(int roomId) {
+    if (activeRoom == roomId) return;
+    closeChat();
+    activeRoom = roomId;
+    unawaited(loadTopics(roomId));
+    _notify();
+  }
+
+  void leaveRoom() {
+    activeRoom = null;
+    closeChat();
+    _notify();
+  }
+
+  Future<void> loadTopics(int roomId) async {
+    final r = await request('GET', '/chats/$roomId/topics');
+    final data = r.data;
+    if (!r.ok || data is! List) return;
+    topics[roomId] = [for (final t in data.cast<Map<String, dynamic>>()) Chat(t)];
+    _notify();
+  }
+
   void openChat(int chatId) {
     if (conversation?.chatId == chatId) return;
     conversation?.dispose();
     // С непрочитанным чат открывается на нём, а не на оставленном месте
-    final unread = chats.where((c) => c.id == chatId).firstOrNull?.unread ?? 0;
+    final unread = findChat(chatId)?.unread ?? 0;
     conversation = Conversation(this, chatId, restore: unread > 0 ? null : places.remove(chatId));
     unawaited(conversation!.load());
     _watch();
     _notify();
+  }
+
+  // ── Действия над чатом ──
+
+  Future<bool> togglePin(int chatId) async {
+    final r = await request('POST', '/chats/$chatId/pin');
+    if (r.ok) await loadChats();
+    return r.ok;
+  }
+
+  /// «Без звука» на [seconds] секунд; 0 — навсегда. Возвращает текст ошибки.
+  Future<String?> mute(int chatId, int seconds) async {
+    final r = await request('POST', '/chats/$chatId/mute', seconds > 0 ? {'seconds': seconds} : const {});
+    if (!r.ok) return r.error ?? 'Нет соединения с сервером';
+    final until = seconds > 0 ? DateTime.now().millisecondsSinceEpoch ~/ 1000 + seconds : null;
+    _change(chatId, {'muted': true, 'muted_until': until});
+    _watchMutes();
+    return null;
+  }
+
+  Future<void> unmute(int chatId) async {
+    final r = await request('DELETE', '/chats/$chatId/mute');
+    if (r.ok) _change(chatId, {'muted': false, 'muted_until': null});
+  }
+
+  /// Удалить чат у себя или выйти из группы. false — не получилось.
+  Future<bool> removeChat(int chatId, {bool leave = false}) async {
+    final r = leave ? await request('POST', '/chats/$chatId/leave') : await request('DELETE', '/chats/$chatId');
+    if (!r.ok) return false;
+    if (conversation?.chatId == chatId) closeChat();
+    chats = [for (final c in chats) if (c.id != chatId) c];
+    _saveCache();
+    _notify();
+    return true;
+  }
+
+  Future<void> loadBlocks() async {
+    final r = await request('GET', '/blocks');
+    final data = r.data;
+    if (!r.ok || data is! List) return;
+    blocked = {for (final b in data) ((b as Map)['id'] as num).toInt()};
+  }
+
+  /// Заблокировать или разблокировать. Возвращает текст ошибки.
+  Future<String?> setBlocked(int userId, bool value) async {
+    final r = value ? await request('POST', '/blocks', {'user_id': userId}) : await request('DELETE', '/blocks/$userId');
+    if (!r.ok) return r.error ?? 'Не удалось заблокировать';
+    await loadBlocks();
+    return null;
+  }
+
+  /// Поиск по всем сообщениям (от двух знаков); найденное во фрагменте помечено знаками U+0001 и U+0002.
+  Future<List<Map<String, dynamic>>?> searchMessages(String query) async {
+    final r = await request('GET', '/messages/search?q=${Uri.encodeQueryComponent(query)}');
+    if (!r.ok) return null;
+    return (r.map['results'] as List? ?? const []).cast<Map<String, dynamic>>();
+  }
+
+  void _change(int chatId, Map<String, dynamic> changes) {
+    chats = [for (final c in chats) c.id == chatId ? c.copy(changes) : c];
+    _saveCache();
+    _notify();
+  }
+
+  // Когда срок «без звука» выйдет, список перечитывается: звук и значки возвращаются
+  void _watchMutes() {
+    _muteTimer?.cancel();
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final next = [for (final c in chats) if (c.muted && (c.mutedUntil ?? 0) > now) c.mutedUntil!];
+    if (next.isEmpty) return;
+    _muteTimer = Timer(Duration(seconds: min(next.reduce(min) - now + 1, 86400 * 24)), () => unawaited(loadChats()));
   }
 
   void closeChat() {
@@ -409,7 +523,7 @@ class AccountSession extends ChangeNotifier {
   // Сервер присылает «в сети N из M» только для открытой группы
   void _watch() {
     final id = conversation?.chatId;
-    final chat = id == null ? null : chats.where((c) => c.id == id).firstOrNull;
+    final chat = id == null ? null : findChat(id);
     send(chat != null && chat.type != 'direct' ? {'type': 'watch_chat', 'chat_id': id} : {'type': 'unwatch_chat'});
   }
 
@@ -472,6 +586,27 @@ class AccountSession extends ChangeNotifier {
   File get _emojiFile => File('${cache.dir.path}${Platform.pathSeparator}emoji-$userId.json');
 
   int get skinTone => _tone;
+
+  // ── Настройки окна, которые помнятся на этом компьютере ──
+  File get _uiFile => File('${cache.dir.path}${Platform.pathSeparator}ui.json');
+
+  /// Фильтр списка чатов: all, unread, direct или group.
+  String get listFilter {
+    try {
+      return (jsonDecode(_uiFile.readAsStringSync()) as Map)['chatFilter'] as String? ?? 'all';
+    } catch (_) {
+      return 'all';
+    }
+  }
+
+  set listFilter(String value) {
+    try {
+      cache.dir.createSync(recursive: true);
+      _uiFile.writeAsStringSync(jsonEncode({'chatFilter': value}));
+    } catch (_) {
+      // не записалось — выбор не запомнится, работе это не мешает
+    }
+  }
   set skinTone(int value) {
     _tone = value.clamp(0, 5);
     _saveEmoji();
@@ -574,6 +709,14 @@ class AccountSession extends ChangeNotifier {
   }
 
   void clearUnread(int chatId) {
+    for (final entry in topics.entries) {
+      final i = entry.value.indexWhere((t) => t.id == chatId);
+      if (i < 0) continue;
+      if (entry.value[i].unread == 0 && entry.value[i].unreadMentions == 0) return;
+      topics[entry.key] = [...entry.value]..[i] = entry.value[i].copy({'unread': 0, 'unread_mentions': 0});
+      _notify();
+      return;
+    }
     final i = chats.indexWhere((c) => c.id == chatId);
     if (i < 0 || (chats[i].unread == 0 && chats[i].unreadMentions == 0)) return;
     chats = [...chats]..[i] = Chat({...chats[i].json, 'unread': 0, 'unread_mentions': 0});
@@ -648,6 +791,19 @@ class AccountSession extends ChangeNotifier {
       final from = message['sender_name'] as String?;
       if (from != null) _stopTyping((message['chat_id'] as num).toInt(), from);
       if ((message['sender_id'] as num?)?.toInt() != userId) send({'type': 'delivered', 'message_id': message['id']});
+      // Сообщение темы меняет и строку темы
+      final room = (message['parent_id'] as num?)?.toInt();
+      if (room != null && topics[room] != null) {
+        final next = applyMessage(topics[room]!, {...message, 'parent_id': null}, userId);
+        if (next == null) {
+          unawaited(loadTopics(room));
+        } else if (topics[room]!.length == next.length) {
+          // Порядок тем задаёт сервер: ручной не меняется от новых сообщений
+          topics[room] = [for (final t in topics[room]!) next.firstWhere((n) => n.id == t.id)];
+          final manual = chats.where((c) => c.id == room).firstOrNull?.json['topics_manual'];
+          if (manual == null || manual == 0 || manual == false) topics[room] = [...topics[room]!]..sort((a, b) => b.lastSentAt - a.lastSentAt);
+        }
+      }
       final next = applyMessage(chats, message, userId);
       if (next == null) {
         _reloadSoon();
@@ -686,7 +842,12 @@ class AccountSession extends ChangeNotifier {
     if (!r.ok || data is! List) return;
     chats = [for (final c in data.cast<Map<String, dynamic>>()) Chat(c)];
     _saveCache();
+    _watchMutes();
     _notify();
+    // Комнаты, которой больше нет, не остаётся и на экране
+    if (activeRoom != null && !chats.any((c) => c.id == activeRoom)) leaveRoom();
+    topics.removeWhere((id, _) => !chats.any((c) => c.id == id && c.hasTopics));
+    await Future.wait([for (final c in chats) if (c.hasTopics) loadTopics(c.id)]);
   }
 
   void _saveCache() {
@@ -713,6 +874,10 @@ class AccountSession extends ChangeNotifier {
     outbox.clear();
     drafts.clear();
     places.clear();
+    topics.clear();
+    activeRoom = null;
+    blocked = {};
+    _muteTimer?.cancel();
     lastSeen = {};
     presence = {};
     avatars = const {};
@@ -735,6 +900,7 @@ class AccountSession extends ChangeNotifier {
 
   @override
   void dispose() {
+    _muteTimer?.cancel();
     _disposed = true;
     _epoch++;
     _socket?.close();
