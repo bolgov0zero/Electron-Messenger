@@ -1,14 +1,17 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import '../core/account_session.dart';
+import 'design/tokens.dart';
 import 'home_page.dart';
 import 'login_page.dart';
 import 'password_page.dart';
 
 class ChatApp extends StatefulWidget {
-  const ChatApp({super.key, required this.account});
+  const ChatApp({super.key, required this.account, this.themeMode = ThemeMode.system});
 
   final AccountSession account;
+  final ThemeMode themeMode;
 
   @override
   State<ChatApp> createState() => _ChatAppState();
@@ -20,10 +23,17 @@ class _ChatAppState extends State<ChatApp> {
     onStateChange: (state) => widget.account.viewing = state == AppLifecycleState.resumed,
   );
 
+  // macOS: мышь у верхнего края — выезжает полоса шапки со светофором (tb-strip в нынешнем клиенте)
+  static const _window = MethodChannel('app/window');
+  var _titlebar = false;
+
   @override
   void initState() {
     super.initState();
     _lifecycle;
+    _window.setMethodCallHandler((call) async {
+      if (call.method == 'titlebar' && mounted) setState(() => _titlebar = call.arguments == true);
+    });
   }
 
   @override
@@ -32,55 +42,52 @@ class _ChatAppState extends State<ChatApp> {
     super.dispose();
   }
 
-  // Цвета — пока только акцент и фон; перенос всех токенов из CSS — этап 3
-  ThemeData _theme(Brightness brightness) => ThemeData(
-        colorSchemeSeed: brightness == Brightness.dark ? const Color(0xFF29D6B8) : const Color(0xFF1DA88C),
+  ThemeData _theme(Brightness brightness, Tokens t) => ThemeData(
         brightness: brightness,
-        scaffoldBackgroundColor: brightness == Brightness.dark ? const Color(0xFF10161D) : const Color(0xFFECE9E4),
+        colorScheme: ColorScheme.fromSeed(seedColor: t.accent, brightness: brightness, surface: t.sideBg, primary: t.accent),
+        scaffoldBackgroundColor: t.appBg,
+        fontFamily: uiFontFamily,
+        fontFamilyFallback: [...uiFontFallback, ...emojiFamilies],
+        splashFactory: NoSplash.splashFactory,
+        textSelectionTheme: TextSelectionThemeData(selectionColor: t.accent.withAlpha(0x55)),
       );
 
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'Electron',
         debugShowCheckedModeBanner: false,
-        theme: _theme(Brightness.light),
-        darkTheme: _theme(Brightness.dark),
-        home: ListenableBuilder(
-          listenable: widget.account,
-          builder: (context, _) => switch (widget.account.phase) {
-            Phase.loading => const Scaffold(body: Center(child: CircularProgressIndicator())),
-            Phase.signedOut => LoginPage(account: widget.account),
-            Phase.passwordChange => PasswordPage(account: widget.account),
-            Phase.signedIn => HomePage(account: widget.account),
-          },
-        ),
-      );
-}
-
-/// Карточка по центру для входа и смены пароля.
-class FormCard extends StatelessWidget {
-  const FormCard({super.key, required this.title, required this.children});
-
-  final String title;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        body: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 14, children: [
-                    Text(title, style: Theme.of(context).textTheme.headlineSmall),
-                    ...children,
-                  ]),
+        theme: _theme(Brightness.light, Tokens.light),
+        darkTheme: _theme(Brightness.dark, Tokens.darkTheme),
+        themeMode: widget.themeMode,
+        builder: (context, child) {
+          final t = Tokens.of(context);
+          return Stack(children: [
+            child!,
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 180),
+              curve: const Cubic(.22, 1, .36, 1),
+              top: _titlebar ? 0 : -30,
+              left: 0,
+              right: 0,
+              height: 28,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                      color: t.sideBg, border: Border(bottom: BorderSide(color: t.line)), boxShadow: _titlebar ? t.panelShadow : null),
                 ),
               ),
             ),
+          ]);
+        },
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: widget.account,
+            builder: (context, _) => switch (widget.account.phase) {
+              Phase.loading => const SizedBox.shrink(),
+              Phase.signedOut => LoginPage(account: widget.account),
+              Phase.passwordChange => PasswordPage(account: widget.account),
+              Phase.signedIn => HomePage(account: widget.account),
+            },
           ),
         ),
       );

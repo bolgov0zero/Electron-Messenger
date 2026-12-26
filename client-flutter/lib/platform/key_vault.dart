@@ -20,6 +20,23 @@ KeyVault platformKeyVault(Directory dir, {void Function(String)? log}) {
   return SecretServiceVault(fallback: File('${dir.path}/vault.key'), log: log);
 }
 
+/// Ключ в обычном файле — только для проверочных запусков (lib/smoke.dart): у каждой пересборки под macOS другая
+/// подпись, и связка ключей каждый раз спрашивала бы разрешение.
+class PlainFileVault implements KeyVault {
+  PlainFileVault(this.file);
+
+  final File file;
+
+  @override
+  Future<Uint8List> key() async {
+    if (file.existsSync()) return file.readAsBytes();
+    final key = _newKey();
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(key, flush: true);
+    return key;
+  }
+}
+
 // ── Windows ──
 
 final class _Blob extends Struct {

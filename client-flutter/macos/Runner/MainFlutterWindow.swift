@@ -9,11 +9,59 @@ class MainFlutterWindow: NSWindow {
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
     self.title = "Electron"
+    // Как у клиента на Electron: окно 1100×720 без видимой шапки, цвет фона — цвет приложения
+    self.styleMask.insert(.fullSizeContentView)
+    self.titlebarAppearsTransparent = true
+    self.titleVisibility = .hidden
+    self.minSize = NSSize(width: 1000, height: 700)
+    // Иначе macOS возвращает размер прошлого запуска
+    self.isRestorable = false
+    self.setFrameAutosaveName("")
+    self.setContentSize(NSSize(width: 1100, height: 720))
+    self.center()
+    self.backgroundColor = NSColor(name: nil) { look in
+      look.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        ? NSColor(srgbRed: 0x10 / 255, green: 0x16 / 255, blue: 0x1D / 255, alpha: 1)
+        : NSColor(srgbRed: 0xEC / 255, green: 0xE9 / 255, blue: 0xE4 / 255, alpha: 1)
+    }
+    // Светофор спрятан, пока мышь не у верхнего края (setupMacTitlebar в main.js)
+    showTrafficLights(false)
+    NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
+      if let self = self, event.window === self {
+        let fromTop = self.frame.height - event.locationInWindow.y
+        self.showTrafficLights(fromTop < (self.trafficLightsShown ? 28 : 6))
+      }
+      return event
+    }
+    self.acceptsMouseMovedEvents = true
+    // Пока полоса шапки видна, за неё окно перетаскивается
+    NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+      if let self = self, event.window === self, self.trafficLightsShown, self.frame.height - event.locationInWindow.y < 28,
+        event.locationInWindow.x > 80
+      {
+        self.performDrag(with: event)
+        return nil
+      }
+      return event
+    }
+    windowChannel = FlutterMethodChannel(name: "app/window", binaryMessenger: flutterViewController.engine.binaryMessenger)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     registerKeychain(flutterViewController)
 
     super.awakeFromNib()
+  }
+
+  private var trafficLightsShown = true
+  private var windowChannel: FlutterMethodChannel?
+
+  private func showTrafficLights(_ show: Bool) {
+    if show == trafficLightsShown { return }
+    trafficLightsShown = show
+    for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+      standardWindowButton(kind)?.isHidden = !show
+    }
+    windowChannel?.invokeMethod("titlebar", arguments: show)
   }
 
   // Ключ к файлам клиента в связке ключей (lib/platform/key_vault.dart)

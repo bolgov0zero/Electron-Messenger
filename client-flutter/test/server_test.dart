@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:electron_messenger/core/account_session.dart';
 import 'package:electron_messenger/core/api.dart';
 import 'package:electron_messenger/core/chat_cache.dart';
+import 'package:electron_messenger/core/format.dart';
 import 'package:electron_messenger/core/secret_store.dart';
 import 'package:electron_messenger/core/server_address.dart';
 import 'package:electron_messenger/core/socket.dart';
@@ -152,11 +153,11 @@ void main() {
     final event = await got.timeout(const Duration(seconds: 10));
     expect((event['message'] as Map)['text'], text);
     expect(s.chats.first.id, chat.id);
-    expect(s.chats.first.preview(s.userId), text);
+    expect(previewText(s.chats.first.lastMessage), text);
     expect(s.chats.first.unread, before + 1);
     // Собеседник удалил своё сообщение: строка списка перестраивается
     ws.add(jsonEncode({'type': 'delete_message', 'message_id': (event['message'] as Map)['id']}));
-    await until(() => s.chats.firstWhere((c) => c.id == chat.id).preview(s.userId) != text, 'удаление дошло до списка');
+    await until(() => previewText(s.chats.firstWhere((c) => c.id == chat.id).lastMessage) != text, 'удаление дошло до списка');
     await ws.close();
     stop(s);
   });

@@ -1,9 +1,12 @@
+// Смена временного пароля. В нынешнем клиенте такого окна нет (сервер просто не пускает дальше),
+// поэтому оно сделано в точности как окно входа.
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
-import 'app.dart';
+import 'design/controls.dart';
+import 'design/tokens.dart';
+import 'login_page.dart';
 
-/// Администратор выдал временный пароль: пока не сменён, дальше не пускаем.
 class PasswordPage extends StatefulWidget {
   const PasswordPage({super.key, required this.account});
 
@@ -44,21 +47,26 @@ class _PasswordPageState extends State<PasswordPage> {
     super.dispose();
   }
 
-  Widget _field(String label, TextEditingController controller, {bool focus = false}) => TextField(
-        controller: controller,
-        obscureText: true,
-        autofocus: focus,
-        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
-        onSubmitted: (_) => _submit(),
-      );
-
   @override
-  Widget build(BuildContext context) => FormCard(title: 'Смените пароль', children: [
-        _field('Текущий пароль', _old, focus: true),
-        _field('Новый пароль', _new),
-        _field('Новый пароль ещё раз', _again),
-        if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-        FilledButton(onPressed: _busy ? null : _submit, child: const Text('Сменить пароль')),
-        TextButton(onPressed: () => widget.account.logout(intentional: true), child: const Text('Выйти')),
-      ]);
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    return AuthCard(children: [
+      const AuthHeader(subtitle: 'Смените временный пароль'),
+      LabeledField(label: 'Текущий пароль', controller: _old, secret: true, autofocus: true, onSubmitted: _submit),
+      const SizedBox(height: 12),
+      LabeledField(label: 'Новый пароль', controller: _new, secret: true, onSubmitted: _submit),
+      const SizedBox(height: 12),
+      LabeledField(label: 'Новый пароль ещё раз', controller: _again, secret: true, onSubmitted: _submit),
+      const SizedBox(height: 18),
+      PrimaryButton(label: 'Сменить пароль', onTap: _busy ? null : _submit),
+      AuthError(_error),
+      const SizedBox(height: 6),
+      Center(
+        child: Hover(
+          onTap: () => widget.account.logout(intentional: true),
+          builder: (context, hovered) => Text('Выйти', style: uiText(12.5, 600, hovered ? t.text : t.muted)),
+        ),
+      ),
+    ]);
+  }
 }

@@ -1,6 +1,7 @@
 // Проверка сборки без участия человека. Есть только при --dart-define=SMOKE=true, в обычной сборке выключена.
 //   CHAT_SMOKE_SERVER/USER/PASSWORD — войти, если нет сохранённого входа (только тестовая учётная запись)
 //   CHAT_SMOKE_SECONDS — через сколько секунд сохранить снимок (CHAT_SMOKE_SHOT) и выйти
+//   CHAT_SMOKE_THEME=light|dark — тема независимо от системной; снимок всегда с двойной плотностью
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -11,6 +12,12 @@ import 'package:material_ui/material_ui.dart';
 import 'core/account_session.dart';
 
 const smokeEnabled = bool.fromEnvironment('SMOKE');
+
+ThemeMode get smokeTheme => switch (Platform.environment['CHAT_SMOKE_THEME']) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
 
 void runSmoke(AccountSession account, GlobalKey shot) {
   final env = Platform.environment;
@@ -43,7 +50,7 @@ void runSmoke(AccountSession account, GlobalKey shot) {
     final path = env['CHAT_SMOKE_SHOT'];
     final boundary = shot.currentContext?.findRenderObject();
     if (path != null && boundary is RenderRepaintBoundary) {
-      final png = await (await boundary.toImage()).toByteData(format: ui.ImageByteFormat.png);
+      final png = await (await boundary.toImage(pixelRatio: 2)).toByteData(format: ui.ImageByteFormat.png);
       File(path).writeAsBytesSync(png!.buffer.asUint8List());
     }
     exit(0);

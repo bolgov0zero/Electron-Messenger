@@ -16,7 +16,7 @@ logs=$(mktemp -d)
 
 sources() {
   COPYFILE_DISABLE=1 tar -czf - --exclude ephemeral --exclude .flutter-plugins-dependencies \
-    lib windows linux pubspec.yaml pubspec.lock analysis_options.yaml
+    lib assets windows linux pubspec.yaml pubspec.lock analysis_options.yaml
 }
 
 build_mac() { "$FLUTTER" build macos --release $defines; }

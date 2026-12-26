@@ -11,6 +11,7 @@ import 'platform/key_vault.dart';
 import 'platform/system_info.dart';
 import 'smoke.dart';
 import 'ui/app.dart';
+import 'ui/design/emoji.dart';
 
 // Держит замок, пока приложение живёт
 // ignore: unused_element
@@ -32,13 +33,19 @@ Future<void> main() async {
   _lock = lock;
   final diag = Diag(dir);
   final account = AccountSession(
-    store: FileSecretStore(dir, platformKeyVault(dir, log: diag.call), log: diag.call),
+    store: FileSecretStore(
+        dir,
+        smokeEnabled && Platform.environment['CHAT_SMOKE_PLAIN_KEY'] == '1'
+            ? PlainFileVault(File('${dir.path}${Platform.pathSeparator}vault.key'))
+            : platformKeyVault(dir, log: diag.call),
+        log: diag.call),
     cache: ChatCache(dir),
     system: SystemInfo.current(),
     log: diag.call,
   );
+  await loadEmoji();
   final shot = GlobalKey();
-  runApp(RepaintBoundary(key: shot, child: ChatApp(account: account)));
+  runApp(RepaintBoundary(key: shot, child: ChatApp(account: account, themeMode: smokeEnabled ? smokeTheme : ThemeMode.system)));
   if (smokeEnabled) runSmoke(account, shot);
   unawaited(account.start());
 }

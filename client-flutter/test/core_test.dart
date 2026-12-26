@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:electron_messenger/core/chat_cache.dart';
+import 'package:electron_messenger/core/format.dart';
 import 'package:electron_messenger/core/models.dart';
 import 'package:electron_messenger/core/secret_store.dart';
 import 'package:electron_messenger/core/server_address.dart';
@@ -37,16 +38,39 @@ void main() {
     expect(domain.socket('t').scheme, 'wss');
   });
 
-  test('название и строка списка', () {
+  test('название чата', () {
     expect(chat(1).title(1), 'Борис');
     expect(chat(1, type: 'group').title(1), 'Отдел');
-    Chat withText(String text, {int sender = 2, String type = 'direct', bool secret = false}) =>
-        chat(1, type: type, secret: secret).withLast({'text': text, 'sender_id': sender, 'sender_name': 'Борис'}, countUnread: false);
-    expect(withText('привет').preview(1), 'привет');
-    expect(withText('привет', sender: 1).preview(1), 'Вы: привет');
-    expect(withText('привет', type: 'group').preview(1), 'Борис: привет');
-    expect(withText('код ||тайна|| тут').preview(1), 'код ▒▒▒▒▒ тут');
-    expect(withText('шифротекст', secret: true).preview(1), 'Секретное сообщение');
+  });
+
+  test('подпись списка — как в нынешнем клиенте', () {
+    expect(previewText(null), 'Нет сообщений');
+    expect(previewText({'text': '**жирный** и __курсив__, `код`'}), 'жирный и курсив, код');
+    expect(previewText({'text': 'первая\nвторая'}), 'первая вторая');
+    expect(previewText({'text': '', 'attachment': {'mime': 'image/png'}}), '🖼 Изображение');
+    expect(previewText({'text': '', 'attachment': {'name': 'отчёт.pdf'}}), '📎 отчёт.pdf');
+    expect(previewText({'text': '', 'forward_data': {'text': 'привет'}}), 'Переслано: привет');
+    expect(previewText({'text': 'а' * 50}), '${'а' * 40}…');
+    expect(previewText({'text': 'x', 'deleted': 1}), 'Сообщение удалено');
+  });
+
+  test('секрет маскируется теми же точками, что в fmt.js', () {
+    // Значения получены из самой функции mask() в client/src/fmt.js
+    expect(maskSecret('секретное'), '⠢⠐⠔⠠');
+  });
+
+  test('инициалы, цвет аватарки и время', () {
+    expect(initials('Глеб Орлов'), 'ГО');
+    expect(initials('Отдел разработки'), 'ОР');
+    expect(initials('Вера Константинопольская-Смирнова'), 'ВК');
+    expect(avatarColorName(4, null), 'blue');
+    expect(avatarColorName(7, ''), 'orange');
+    expect(avatarColorName(1, 'Бухгалтерия'), startsWith('tag-'));
+    final now = DateTime(2026, 12, 26, 21, 40);
+    int at(DateTime d) => d.millisecondsSinceEpoch ~/ 1000;
+    expect(listTime(at(DateTime(2026, 12, 26, 9, 5)), now: now), '09:05');
+    expect(listTime(at(DateTime(2026, 12, 24, 9)), now: now), 'чт');
+    expect(listTime(at(DateTime(2026, 11, 1, 9)), now: now), '01.11.26');
   });
 
   test('новое сообщение поднимает чат и считает непрочитанное, своё не считает', () {

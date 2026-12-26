@@ -40,6 +40,10 @@ class AccountSession extends ChangeNotifier {
   Phase phase = Phase.loading;
   Session? session;
   List<Chat> chats = const [];
+  /// Кто в сети: номер человека → online | away.
+  Map<int, String> presence = {};
+  /// У кого есть фото: 'u5' или 'c3' → версия файла.
+  Map<String, int> avatars = const {};
   LinkState link = LinkState.offline;
   String lastServer = '';
   String lastUsername = '';
@@ -293,8 +297,39 @@ class AccountSession extends ChangeNotifier {
     socket.connect();
   }
 
+  /// Адрес фото человека ('users') или чата ('chats'); null — фото нет, рисуем буквы.
+  Uri? avatarUrl(String kind, int id) {
+    final version = avatars['${kind == 'users' ? 'u' : 'c'}$id'];
+    if (version == null || session == null) return null;
+    return _server.api('/$kind/$id/avatar').replace(queryParameters: {'t': '$version'});
+  }
+
+  Future<void> _loadPresence() async {
+    final r = await request('GET', '/users/presence');
+    if (!r.ok) return;
+    presence = {
+      for (final e in r.map.entries)
+        if (e.value is Map && (e.value as Map)['status'] != 'offline') int.parse(e.key): (e.value as Map)['status'] as String,
+    };
+    _notify();
+  }
+
+  Future<void> _loadAvatars() async {
+    final r = await request('GET', '/users/avatars/index');
+    if (!r.ok) return;
+    final versions = r.map['v'] as Map<String, dynamic>? ?? const {};
+    int version(String key) => (versions[key] as num?)?.toInt() ?? 0;
+    avatars = {
+      for (final id in (r.map['u'] as List? ?? const [])) 'u$id': version('u$id'),
+      for (final id in (r.map['c'] as List? ?? const [])) 'c$id': version('c$id'),
+    };
+    _notify();
+  }
+
   void _onOpen() {
     unawaited(loadChats());
+    unawaited(_loadPresence());
+    unawaited(_loadAvatars());
     unawaited(refreshToken().then((_) => _ensureKey()));
     // Статус — чуть позже: сразу после запуска окно ещё может считаться скрытым
     _status?.cancel();
@@ -349,6 +384,15 @@ class AccountSession extends ChangeNotifier {
         _saveCache();
         _notify();
       }
+    } else if (type == 'presence') {
+      final id = (event['user_id'] as num?)?.toInt();
+      if (id != null) {
+        final status = event['status'] as String? ?? 'offline';
+        status == 'offline' ? presence.remove(id) : presence[id] = status;
+        _notify();
+      }
+    } else if (type == 'avatar_updated') {
+      unawaited(_loadAvatars());
     } else if (type == 'force_logout') {
       unawaited(logout(intentional: true)); // администратор удалил или выгнал: как в нынешнем клиенте
     } else if (_changesList.contains(type)) {
@@ -391,6 +435,8 @@ class AccountSession extends ChangeNotifier {
     _reload?.cancel();
     _status?.cancel();
     chats = const [];
+    presence = {};
+    avatars = const {};
     final key = _decode(await store.read('device_key'))['key'];
     await store.delete('device_key');
     await store.delete('session');

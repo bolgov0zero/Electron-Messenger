@@ -48,21 +48,20 @@ class Chat {
     return 'Чат';
   }
 
-  /// Строка под названием чата. Содержимое секретных чатов в списке не показывается никогда.
-  String preview(int myId) {
-    final m = lastMessage;
-    if (secret) return m == null ? '' : 'Секретное сообщение';
-    if (m == null) return '';
-    if (m['deleted'] == 1 || m['deleted'] == true) return 'Сообщение удалено';
-    var text = (m['text'] as String? ?? '').replaceAllMapped(RegExp(r'\|\|(?! )([^|\n]*[^|\n ])\|\|'), (s) => '▒' * s[1]!.length);
-    if (text.isEmpty) {
-      final a = m['attachment'];
-      if (a is Map) text = a['gif'] != null ? 'GIF' : a['voice'] != null ? 'Голосовое сообщение' : 'Вложение';
+  bool get pinned => json['pinned'] != null && json['pinned'] != 0 && json['pinned'] != false;
+  List<Map<String, dynamic>> get members => (json['members'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+
+  /// Собеседник личного чата.
+  Map<String, dynamic>? peer(int myId) {
+    if (type != 'direct') return null;
+    for (final m in members) {
+      if ((m['id'] as num?)?.toInt() != myId) return m;
     }
-    final mine = (m['sender_id'] as num?)?.toInt() == myId;
-    final author = mine ? 'Вы' : type == 'direct' ? null : m['sender_name'] as String?;
-    return author == null ? text : '$author: $text';
+    return null;
   }
+
+  /// Служебный чат с системой: у него нет присутствия.
+  bool get system => json['system_kind'] != null && json['system_kind'] != '';
 
   Chat withLast(Map<String, dynamic> message, {required bool countUnread}) =>
       Chat({...json, 'last_message': message, 'unread': countUnread ? unread + 1 : unread});

@@ -39,6 +39,7 @@ dependencies:
   webcrypto: ^0.6.4
   dbus: ^0.8.1
   ffi: ^2.2.0
+  flutter_svg: ^2.6.0
 
 dev_dependencies:
   flutter_test:
@@ -61,6 +62,55 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  fonts:
+    - family: Medeo0
+      fonts:
+        - asset: assets/fonts/MedeoSansVariable.cyrillic.ttf
+    - family: Medeo1
+      fonts:
+        - asset: assets/fonts/MedeoSansVariable.latin.ttf
+    - family: Medeo2
+      fonts:
+        - asset: assets/fonts/MedeoSansVariable.latin-ext.ttf
+    - family: Medeo3
+      fonts:
+        - asset: assets/fonts/MedeoSansVariable.cyrillic-ext.ttf
+    - family: Medeo4
+      fonts:
+        - asset: assets/fonts/MedeoSansVariable.symbols.ttf
+    - family: Medeo5
+      fonts:
+        - asset: assets/fonts/MedeoSansVariable.vietnamese.ttf
+    - family: Noto0
+      fonts:
+        - asset: assets/fonts/noto-emoji-0.ttf
+    - family: Noto1
+      fonts:
+        - asset: assets/fonts/noto-emoji-1.ttf
+    - family: Noto2
+      fonts:
+        - asset: assets/fonts/noto-emoji-2.ttf
+    - family: Noto3
+      fonts:
+        - asset: assets/fonts/noto-emoji-3.ttf
+    - family: Noto4
+      fonts:
+        - asset: assets/fonts/noto-emoji-4.ttf
+    - family: Noto5
+      fonts:
+        - asset: assets/fonts/noto-emoji-5.ttf
+    - family: Noto6
+      fonts:
+        - asset: assets/fonts/noto-emoji-6.ttf
+    - family: Noto7
+      fonts:
+        - asset: assets/fonts/noto-emoji-7.ttf
+    - family: Noto8
+      fonts:
+        - asset: assets/fonts/noto-emoji-8.ttf
+    - family: Noto9
+      fonts:
+        - asset: assets/fonts/noto-emoji-9.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:

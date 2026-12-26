@@ -1,0 +1,91 @@
+// Правила списка чатов один в один с client/src/app.js и fmt.js: инициалы, цвет аватарки, время, подпись.
+
+/// initials() из app.js.
+String initials(String name) {
+  final s = name.trim();
+  final letter = RegExp(r'[\p{L}\p{N}]', unicode: true);
+  final out = s.split(RegExp(r'\s+')).map((w) => letter.firstMatch(w)?.group(0) ?? '').where((c) => c.isNotEmpty).take(2).join();
+  if (out.isNotEmpty) return out.toUpperCase();
+  return s.isEmpty ? '?' : String.fromCharCode(s.runes.first);
+}
+
+/// Цвет аватарки: 0…3 — av-blue, av-green, av-purple, av-orange; 'tag-N' — по тегу человека (senderNameClass).
+String avatarColorName(int id, String? tag) {
+  final t = (tag ?? '').trim().toLowerCase();
+  if (t.isEmpty) return const ['blue', 'green', 'purple', 'orange'][id % 4];
+  var h = 2166136261; // FNV-1a
+  for (final c in t.runes) {
+    h = ((h ^ c) * 16777619) & 0xffffffff;
+  }
+  return 'tag-${h % 14 + 1}';
+}
+
+/// fmtChatListTime().
+String listTime(int seconds, {DateTime? now}) {
+  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  now ??= DateTime.now();
+  String two(int v) => v.toString().padLeft(2, '0');
+  if (d.year == now.year && d.month == now.month && d.day == now.day) return '${two(d.hour)}:${two(d.minute)}';
+  if (now.difference(d).inDays < 7) return const ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'][d.weekday - 1];
+  return '${two(d.day)}.${two(d.month)}.${two(d.year % 100)}';
+}
+
+final _fence = RegExp(r'(`{3,})\n?([\s\S]*?)\n?\1(?!`)');
+final _bold = RegExp(r'\*\*([^*\n]+)\*\*');
+final _italic = RegExp(r'(^|[^\p{L}\p{N}_])__([^_\n]+)__(?![\p{L}\p{N}_])', unicode: true);
+final _secret = RegExp(r'\|\|(?! )([^|\n]*[^|\n ])\|\|');
+const _dots = ['⠶', '⠖', '⠲', '⠦', '⠴', '⠢', '⠒', '⠔', '⠐', '⠠'];
+
+/// Ряд брайлевских точек вместо секрета: тот же набор, что в fmt.js, для того же текста.
+String maskSecret(String text) {
+  var h = 7;
+  for (final c in text.runes) {
+    h = (h * 31 + c) & 0xffffffff;
+  }
+  final out = StringBuffer();
+  for (var i = 0, n = 3 + text.length % 4; i < n; i++) {
+    // В JavaScript умножение идёт в числах с плавающей точкой — повторяем с тем же округлением
+    h = ((h * 1103515245.0 + 12345) % 4294967296).toInt();
+    out.write(_dots[(h >> 16) % _dots.length]);
+  }
+  return out.toString();
+}
+
+/// Fmt.plain(): без блоков кода и знаков разметки, секрет — точками.
+String plainText(String text) => text
+    .replaceAll(_fence, '[код]')
+    .replaceAllMapped(_secret, (m) => maskSecret(m[1]!))
+    .replaceAllMapped(_bold, (m) => m[1]!)
+    .replaceAllMapped(_italic, (m) => '${m[1]}${m[2]}')
+    .replaceAllMapped(RegExp(r'`([^`\n]+)`'), (m) => m[1]!);
+
+String _attachmentLabel(Map a, {bool voice = true}) {
+  if (a['gif'] != null && a['gif'] != false) return '🖼 GIF';
+  if (voice && a['voice'] != null && a['voice'] != false) return '🎤 Голосовое сообщение';
+  final more = a['more'] as List?;
+  if (more != null && more.isNotEmpty) return '🖼 Вложений: ${more.length + 1}';
+  final mime = a['mime'] as String? ?? '';
+  if (mime.startsWith('image/')) return '🖼 Изображение';
+  if (mime.startsWith('video/')) return '🎬 Видео';
+  return '📎 ${a['name'] ?? 'Файл'}';
+}
+
+/// Текст последнего сообщения для строки списка (не длиннее 40 знаков, как в renderChatRow).
+String previewText(Map<String, dynamic>? message) {
+  if (message == null) return 'Нет сообщений';
+  if (message['deleted'] == 1 || message['deleted'] == true) return 'Сообщение удалено';
+  var text = plainText(message['text'] as String? ?? '');
+  if (text.isEmpty) {
+    final forward = message['forward_data'], attachment = message['attachment'];
+    if (forward is Map) {
+      final t = plainText(forward['text'] as String? ?? '');
+      final a = forward['attachment'];
+      text = 'Переслано: ${t.isNotEmpty ? t : a is Map ? _attachmentLabel(a, voice: false) : 'сообщение'}';
+    } else if (attachment is Map) {
+      text = _attachmentLabel(attachment);
+    }
+  }
+  // Переносы строк в одной строке списка выглядят пробелами
+  text = text.replaceAll(RegExp(r'\s*\n\s*'), ' ');
+  return text.length > 40 ? '${text.substring(0, 40)}…' : text;
+}
