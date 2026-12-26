@@ -40,6 +40,8 @@ dependencies:
   dbus: ^0.8.1
   ffi: ^2.2.0
   flutter_svg: ^2.6.0
+  file_selector: ^1.1.0
+  image: ^4.15.1
 
 dev_dependencies:
   flutter_test:
@@ -64,6 +66,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/emoji.json
+    - assets/patterns/
   fonts:
     - family: Medeo0
       fonts:

@@ -14,7 +14,11 @@ import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
-import 'dialogs.dart';
+import 'contacts.dart';
+import 'nav.dart';
+import 'people_dialogs.dart';
+import 'settings/kit.dart';
+import 'settings/settings_list.dart';
 
 enum ChatFilter {
   all('Все', 'Нет чатов'),
@@ -27,9 +31,11 @@ enum ChatFilter {
 }
 
 class Sidebar extends StatefulWidget {
-  const Sidebar({super.key, required this.account});
+  const Sidebar({super.key, required this.account, this.nav});
 
   final AccountSession account;
+  /// Вкладки и разделы настроек; без них панель всегда показывает чаты.
+  final Nav? nav;
 
   @override
   State<Sidebar> createState() => _SidebarState();
@@ -38,6 +44,7 @@ class Sidebar extends StatefulWidget {
 class _SidebarState extends State<Sidebar> {
   late var _filter = ChatFilter.values.asNameMap()[account.listFilter] ?? ChatFilter.all;
   final _search = TextEditingController();
+  final _people = TextEditingController();
   Timer? _searchTimer;
   /// Найденные сообщения; null — поиск по ним не идёт.
   List<Map<String, dynamic>>? _found;
@@ -55,6 +62,7 @@ class _SidebarState extends State<Sidebar> {
     if (smokeEnabled) smokeCommand.removeListener(_smoke);
     _searchTimer?.cancel();
     _search.dispose();
+    _people.dispose();
     super.dispose();
   }
 
@@ -133,7 +141,7 @@ class _SidebarState extends State<Sidebar> {
     final query = _search.text.trim().toLowerCase();
     // Поиск идёт по всем чатам, а не только по отобранным фильтром
     final chats = [for (final c in account.chats) if (c.title(me).toLowerCase().contains(query) && (query.isNotEmpty || _found != null || _pass(c))) c];
-    final rooms = [for (final c in chats) if (c.type == 'room') c]..sort((a, b) => _natural(a.title(me), b.title(me)));
+    final rooms = [for (final c in chats) if (c.type == 'room') c]..sort((a, b) => naturalCompare(a.title(me), b.title(me)));
     final rest = [for (final c in chats) if (c.type != 'room') c]..sort((a, b) => b.lastSentAt - a.lastSentAt);
     final pinned = [for (final c in rest) if (c.pinned) c];
     final other = [for (final c in rest) if (!c.pinned) c];
@@ -240,29 +248,47 @@ class _SidebarState extends State<Sidebar> {
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     final room = account.activeRoom == null ? null : account.chats.where((c) => c.id == account.activeRoom).firstOrNull;
+    final tab = widget.nav?.tab ?? SideTab.chats;
     return Padding(
       padding: const EdgeInsets.only(right: 2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _header(t),
-        if (room != null) _roomHeader(t, room) else ...[_searchField(t), Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 8), child: _segments(t))],
-        Expanded(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 300),
-            switchInCurve: const Cubic(.22, 1, .36, 1),
-            // Темы въезжают справа
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: SlideTransition(position: Tween(begin: const Offset(.08, 0), end: Offset.zero).animate(animation), child: child),
-            ),
-            child: ScrollGutter(
-              key: ValueKey(room?.id),
-              builder: (context, gutter) => ListView(padding: EdgeInsets.only(left: 8, right: 8 + gutter), children: room != null ? _topics(t) : _list(t)),
+        if (tab == SideTab.settings) ...[
+          Expanded(child: SettingsList(account: account, nav: widget.nav!)),
+        ] else if (tab == SideTab.contacts) ...[
+          _field(t, _people, 'Поиск контактов...', (_) => setState(() {}), () => setState(_people.clear)),
+          Expanded(
+            child: ScrollGutter(builder: (context, gutter) => ListView(padding: EdgeInsets.only(left: 8, right: 8 + gutter), children: _contacts(t))),
+          ),
+        ] else ...[
+          if (room != null) _roomHeader(t, room) else ...[_searchField(t), Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 8), child: _segments(t))],
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 300),
+              switchInCurve: const Cubic(.22, 1, .36, 1),
+              // Темы въезжают справа
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: SlideTransition(position: Tween(begin: const Offset(.08, 0), end: Offset.zero).animate(animation), child: child),
+              ),
+              child: ScrollGutter(
+                key: ValueKey(room?.id),
+                builder: (context, gutter) => ListView(padding: EdgeInsets.only(left: 8, right: 8 + gutter), children: room != null ? _topics(t) : _list(t)),
+              ),
             ),
           ),
-        ),
-        const _TabBar(),
+        ],
+        _TabBar(tab: tab, onTab: _tab),
       ]),
     );
+  }
+
+  void _tab(SideTab tab) {
+    final nav = widget.nav;
+    if (nav == null) return;
+    // Уход с чатов закрывает панель тем
+    if (tab != SideTab.chats && account.activeRoom != null) account.leaveRoom();
+    nav.open(tab);
   }
 
   // Меню под стрелкой: пока в нём только выход — в нынешнем клиенте он в настройках, они следующей частью этапа 3
@@ -290,9 +316,11 @@ class _SidebarState extends State<Sidebar> {
             const Spacer(),
             IconBtn(icon: (color) => Ic(AppIcon.chevron, size: 16, color: color), onTap: _menu),
             const SizedBox(width: 2),
+            // На контактах кнопка добавляет контакт, в остальных вкладках — новый чат
             IconBtn(
-                icon: (color) => Ic(AppIcon.plus, size: 16, color: color),
-                onTap: () => showActionToast(context, 'Новый чат в новом клиенте пока не создаётся')),
+                key: const ValueKey('new-chat'),
+                icon: (color) => Ic(widget.nav?.tab == SideTab.contacts ? AppIcon.userPlus : AppIcon.plus, size: 16, color: color),
+                onTap: () => unawaited(widget.nav?.tab == SideTab.contacts ? addContactDialog(context, account) : newChatDialog(context, account, widget.nav))),
           ]),
         ),
       );
@@ -334,7 +362,9 @@ class _SidebarState extends State<Sidebar> {
   }
 
   // Поиск 54
-  Widget _searchField(Tokens t) => Padding(
+  Widget _searchField(Tokens t) => _field(t, _search, 'Поиск чатов...', _query, _clearSearch);
+
+  Widget _field(Tokens t, TextEditingController controller, String placeholder, ValueChanged<String> onChanged, VoidCallback onClear) => Padding(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
         child: Container(
           height: 40,
@@ -343,16 +373,48 @@ class _SidebarState extends State<Sidebar> {
           child: Row(children: [
             Ic(AppIcon.search, size: 14, color: t.text2),
             const SizedBox(width: 8),
-            Expanded(child: PlainInput(controller: _search, style: uiText(13, 400, t.text, line: 17), placeholder: 'Поиск чатов...', onChanged: _query)),
-            if (_search.text.trim().isNotEmpty)
+            Expanded(child: PlainInput(key: ValueKey(placeholder), controller: controller, style: uiText(13, 400, t.text, line: 17), placeholder: placeholder, onChanged: onChanged)),
+            if (controller.text.trim().isNotEmpty)
               Hover(
                 key: const ValueKey('search-clear'),
-                onTap: _clearSearch,
+                onTap: onClear,
                 builder: (context, hovered) => Padding(padding: const EdgeInsets.only(left: 8), child: Ic(AppIcon.close, size: 16, color: hovered ? t.text : t.muted)),
               ),
           ]),
         ),
       );
+
+  List<Widget> _contacts(Tokens t) {
+    final query = _people.text.trim().toLowerCase();
+    final groups = byPresence(account, [for (final u in account.pickable) if (personMatches(u, query)) u]);
+    if (groups.isEmpty) {
+      return [
+        if (query.isNotEmpty)
+          const SettingsStub(icon: AppIcon.search, title: 'Никого не нашлось', about: 'Проверьте написание имени или логина.')
+        else ...[
+          const SettingsStub(
+              icon: AppIcon.csUser,
+              title: 'Контактов пока нет',
+              about: 'В вашем пространстве больше никого нет. Человека из другого пространства можно добавить по логину.'),
+          Center(child: SettingsButton('Добавить контакт', kind: ButtonKind.solid, onTap: () => unawaited(addContactDialog(context, account)))),
+        ],
+      ];
+    }
+    return [
+      for (final (label, people) in groups) ...[
+        SectionLabel(label: label, count: people.length),
+        for (final u in people)
+          PersonRow(
+            key: ValueKey('person-${u['id']}'),
+            account: account,
+            person: u,
+            onTap: () => unawaited(chatKindDialog(context, account, (u['id'] as num).toInt(), widget.nav)),
+            onAvatar: () => unawaited(profileDialog(context, account, (u['id'] as num).toInt(), widget.nav)),
+            onMenu: (at) => showContactMenu(context, account, u, at, widget.nav),
+          ),
+      ],
+    ];
+  }
 
   Widget _segments(Tokens t) => Container(
         height: 34,
@@ -381,18 +443,6 @@ class _SidebarState extends State<Sidebar> {
           ],
         ]),
       );
-}
-
-/// Сравнение названий с числами по значению («Отдел 2» раньше «Отдела 10»), без учёта регистра.
-int _natural(String a, String b) {
-  final parts = RegExp(r'\d+|\D+');
-  final x = parts.allMatches(a.toLowerCase()).map((m) => m[0]!).toList(), y = parts.allMatches(b.toLowerCase()).map((m) => m[0]!).toList();
-  for (var i = 0; i < x.length && i < y.length; i++) {
-    final n = int.tryParse(x[i]), m = int.tryParse(y[i]);
-    final order = n != null && m != null ? n.compareTo(m) : x[i].compareTo(y[i]);
-    if (order != 0) return order;
-  }
-  return x.length - y.length;
 }
 
 String _clock(int seconds) {
@@ -483,20 +533,22 @@ class SectionLabel extends StatelessWidget {
   }
 }
 
-/// Нижние вкладки. Работают пока только «Чаты»: остальные экраны — следующие части этапа 3.
+/// Нижние вкладки.
 class _TabBar extends StatelessWidget {
-  const _TabBar();
+  const _TabBar({required this.tab, required this.onTab});
+
+  final SideTab tab;
+  final ValueChanged<SideTab> onTab;
 
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
-    Widget tab(AppIcon icon, String label, bool active) => Expanded(
+    Widget item(SideTab value, AppIcon icon, String label) => Expanded(
           child: Hover(
-            onTap: () {
-              if (!active) showActionToast(context, '«$label» в новом клиенте пока не открываются');
-            },
+            key: ValueKey('tab-${value.name}'),
+            onTap: () => onTab(value),
             builder: (context, hovered) {
-              final color = active ? t.accentInk : (hovered ? t.text : t.muted);
+              final color = value == tab ? t.accentInk : (hovered ? t.text : t.muted);
               return SizedBox(
                 height: 52,
                 child: Column(children: [
@@ -514,9 +566,9 @@ class _TabBar extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
       decoration: BoxDecoration(color: t.sideBg, boxShadow: t.barShadowUp),
       child: Row(children: [
-        tab(AppIcon.bubble, 'Чаты', true),
-        tab(AppIcon.people, 'Контакты', false),
-        tab(AppIcon.settings, 'Настройки', false),
+        item(SideTab.chats, AppIcon.bubble, 'Чаты'),
+        item(SideTab.contacts, AppIcon.people, 'Контакты'),
+        item(SideTab.settings, AppIcon.settings, 'Настройки'),
       ]),
     );
   }

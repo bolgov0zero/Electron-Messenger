@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
+import '../core/appearance.dart';
 import '../core/conversation.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
@@ -23,6 +24,7 @@ import 'chat_states.dart';
 import 'dialogs.dart';
 import 'message_menu.dart';
 import 'message_view.dart';
+import 'people_dialogs.dart';
 import 'pin_bar.dart';
 import 'search_bar.dart';
 
@@ -788,6 +790,15 @@ class _ChatViewState extends State<ChatView> {
     return entries;
   }
 
+  // Клик по шапке (openProfile / openGroupInfo): у темы, приглашения и служебного чата окна нет
+  VoidCallback? _openInfo() {
+    final chat = widget.chat;
+    if (chat.invited || chat.parentId != null || chat.system) return null;
+    if (chat.type == 'group' || chat.type == 'room') return () => unawaited(groupDialog(context, account, chat.id, null));
+    final peer = (chat.peer(account.userId)?['id'] as num?)?.toInt();
+    return peer == null ? null : () => unawaited(profileDialog(context, account, peer, null));
+  }
+
   // Низ переписки: поле ввода, а где писать нельзя — плашка или приглашение
   Widget _bottom(Tokens t) {
     final chat = widget.chat;
@@ -834,6 +845,8 @@ class _ChatViewState extends State<ChatView> {
     return ColoredBox(
       color: t.chatBg,
       child: Stack(children: [
+        // Узор лежит отдельным слоем под сообщениями: в картинке только прозрачность штриха, красит его тема
+        if (appearance.pattern.isNotEmpty) const Positioned.fill(child: ChatPattern()),
         Positioned.fill(
           key: _viewportKey,
           child: NotificationListener<ScrollMetricsNotification>(
@@ -930,6 +943,7 @@ class _ChatViewState extends State<ChatView> {
               chat: widget.chat,
               searching: _searching,
               onSearch: widget.chat.secret ? null : _toggleSearch,
+              onTitle: _openInfo(),
               onMenu: widget.chat.type == 'room' ? null : (at) => showChatMenu(context, account, widget.chat, at),
             ),
         ),
@@ -1007,7 +1021,10 @@ class _ChatViewState extends State<ChatView> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.account, required this.chat, required this.searching, this.onSearch, this.onMenu});
+  const _Header({required this.account, required this.chat, required this.searching, this.onSearch, this.onMenu, this.onTitle});
+
+  /// Клик по шапке: профиль человека или окно группы.
+  final VoidCallback? onTitle;
 
   /// «⋯»: меню чата у точки окна. У комнаты и темы кнопки нет.
   final ValueChanged<Offset>? onMenu;
@@ -1059,14 +1076,26 @@ class _Header extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.only(left: 17, right: 14),
         child: Row(children: [
-          Padding(padding: const EdgeInsets.only(top: 0), child: ChatAvatar(account: account, chat: chat, myId: me, size: 44, fontSize: 15)),
-          const SizedBox(width: 24),
           Expanded(
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(chat.title(me), maxLines: 1, overflow: TextOverflow.ellipsis, style: uiText(16, 700, t.text, line: 21), textScaler: TextScaler.noScaling),
-              // в браузере подпись стоит на точку ниже
-              Transform.translate(offset: const Offset(0, 1), child: SizedBox(height: 15, child: subtitle)),
-            ]),
+            child: MouseRegion(
+              cursor: onTitle == null ? MouseCursor.defer : SystemMouseCursors.click,
+              child: GestureDetector(
+                key: const ValueKey('chat-title'),
+                behavior: HitTestBehavior.opaque,
+                onTap: onTitle,
+                child: Row(children: [
+                  Padding(padding: const EdgeInsets.only(top: 0), child: ChatAvatar(account: account, chat: chat, myId: me, size: 44, fontSize: 15)),
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(chat.title(me), maxLines: 1, overflow: TextOverflow.ellipsis, style: uiText(16, 700, t.text, line: 21), textScaler: TextScaler.noScaling),
+                      // в браузере подпись стоит на точку ниже
+                      Transform.translate(offset: const Offset(0, 1), child: SizedBox(height: 15, child: subtitle)),
+                    ]),
+                  ),
+                ]),
+              ),
+            ),
           ),
           action(AppIcon.video),
           const SizedBox(width: 2),

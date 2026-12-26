@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/socket.dart';
+import '../smoke.dart';
 import 'chat_view.dart';
 import 'composer.dart';
 import 'design/controls.dart';
@@ -12,6 +13,8 @@ import 'design/icons.dart';
 import 'design/tokens.dart';
 import 'dialogs.dart';
 import 'emoji_picker.dart';
+import 'nav.dart';
+import 'settings/panes.dart';
 import 'sidebar.dart';
 
 class HomePage extends StatefulWidget {
@@ -25,6 +28,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   final _drawer = EmojiDrawer();
+  final _nav = Nav();
 
   AccountSession get account => widget.account;
 
@@ -33,15 +37,28 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    if (smokeEnabled) smokeCommand.addListener(_smoke);
     _notices = account.notices.listen((text) {
       if (mounted) showActionToast(context, text);
     });
   }
 
+  // Действие, заказанное проверкой без человека (CHAT_SMOKE_DO)
+  void _smoke() {
+    final parts = (smokeCommand.value ?? '').split(':');
+    if (parts.first == 'settings') {
+      _nav.settings(SettingsSection.values.asNameMap()[parts.last] ?? SettingsSection.profile);
+    } else if (parts.first == 'tab') {
+      _nav.open(SideTab.values.asNameMap()[parts.last] ?? SideTab.chats);
+    }
+  }
+
   @override
   void dispose() {
+    if (smokeEnabled) smokeCommand.removeListener(_smoke);
     _notices?.cancel();
     _drawer.dispose();
+    _nav.dispose();
     super.dispose();
   }
 
@@ -52,9 +69,16 @@ class _HomePageState extends State<HomePage> {
       Padding(
         padding: const EdgeInsets.all(10),
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SizedBox(width: 376, child: _Panel(child: Sidebar(account: account))),
+          SizedBox(width: 376, child: _Panel(child: ListenableBuilder(listenable: _nav, builder: (context, _) => Sidebar(account: account, nav: _nav)))),
           const SizedBox(width: 10),
-          Expanded(child: _chatWithDrawer(t)),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: _nav,
+              builder: (context, _) => _nav.tab == SideTab.settings
+                  ? _Panel(child: SettingsPane(account: account, section: _nav.section))
+                  : _chatWithDrawer(t),
+            ),
+          ),
         ]),
       ),
       _ConnectionToast(visible: account.link != LinkState.online),

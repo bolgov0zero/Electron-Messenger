@@ -1,6 +1,7 @@
 // Состояния переписки: заготовки при загрузке, плашка запрета, приглашение и подсказка о счётчике.
 import 'package:material_ui/material_ui.dart';
 
+import '../core/appearance.dart';
 import '../core/models.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
@@ -159,6 +160,38 @@ class SoftNote extends StatelessWidget {
         const SizedBox(width: 8),
         Expanded(child: Text(text, style: uiText(12.5, 400, t.text2, line: 17), textScaler: TextScaler.noScaling)),
       ]),
+    );
+  }
+}
+
+/// Узор фона переписки: плитка 680 точек, рисунок красится цветом темы с прозрачностью по степени заметности.
+class ChatPattern extends StatelessWidget {
+  const ChatPattern({super.key, this.pattern, this.level, this.tile = 680});
+
+  /// По умолчанию — выбранные в настройках.
+  final String? pattern;
+  final int? level;
+  final double tile;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final id = pattern ?? appearance.pattern;
+    final alpha = (t.dark ? patternAlpha.dark : patternAlpha.light)[(level ?? appearance.patternLevel) - 1];
+    final ink = (t.dark ? const Color(0xFFFFFFFF) : const Color(0xFF111318)).withValues(alpha: alpha);
+    return IgnorePointer(
+      child: Image.asset(
+        'assets/patterns/$id.png',
+        // Ширина картинки 960 точек, на экране плитка занимает [tile]
+        scale: 960 / tile,
+        repeat: ImageRepeat.repeat,
+        alignment: Alignment.topLeft,
+        fit: BoxFit.none,
+        color: ink,
+        colorBlendMode: BlendMode.srcIn,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      ),
     );
   }
 }

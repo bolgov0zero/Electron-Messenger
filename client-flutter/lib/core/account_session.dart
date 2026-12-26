@@ -52,6 +52,13 @@ class AccountSession extends ChangeNotifier {
   int? activeRoom;
   /// Кого заблокировали.
   var blocked = <int>{};
+  var blockedPeople = <Map<String, dynamic>>[];
+  /// Уведомления: показывать ли текст и тихие часы (минуты от полуночи) — общие с телефоном, хранятся на сервере.
+  var pushPrefs = <String, dynamic>{'show_text': true, 'quiet_from': null, 'quiet_to': null};
+  /// Люди, которых видно этой учётной записи (GET /users): свои, контакты и знакомые по общим чатам.
+  var people = <Map<String, dynamic>>[];
+  /// Модули, которые включил администратор.
+  var modules = <Map<String, dynamic>>[];
   Timer? _muteTimer;
 
   /// Где остановились в чатах, из которых ушли, оставив ниже больше 300 точек истории (savePos).
@@ -370,6 +377,9 @@ class AccountSession extends ChangeNotifier {
   void _onOpen() {
     unawaited(loadChats());
     unawaited(loadBlocks());
+    unawaited(loadPushPrefs());
+    unawaited(loadModules());
+    unawaited(loadPeople());
     unawaited(_loadPresence());
     unawaited(_loadAvatars());
     outbox.retryAll();
@@ -531,7 +541,140 @@ class AccountSession extends ChangeNotifier {
     final r = await request('GET', '/blocks');
     final data = r.data;
     if (!r.ok || data is! List) return;
-    blocked = {for (final b in data) ((b as Map)['id'] as num).toInt()};
+    blockedPeople = data.cast<Map<String, dynamic>>();
+    blocked = {for (final b in blockedPeople) (b['id'] as num).toInt()};
+    _notify();
+  }
+
+  // ── Люди, контакты и группы ──
+
+  Future<void> loadPeople() async {
+    final r = await request('GET', '/users');
+    final data = r.data;
+    if (!r.ok || data is! List) return;
+    people = data.cast<Map<String, dynamic>>();
+    _notify();
+  }
+
+  Map<String, dynamic>? person(int id) => people.where((u) => (u['id'] as num?)?.toInt() == id).firstOrNull;
+
+  /// Те, кого можно выбрать в списках: знакомые только по общему чату туда не попадают.
+  List<Map<String, dynamic>> get pickable => [for (final u in people) if (u['rel'] != 'chat' && (u['id'] as num).toInt() != userId) u];
+
+  /// Добавить контакт по точному логину или «@сервер:логин». Возвращает (ошибку, имя).
+  Future<(String?, String)> addContact(String login) async {
+    final r = await request('POST', '/contacts', {'username': login});
+    if (!r.ok && r.code != 'already') return (r.error ?? 'Не удалось добавить. Проверьте соединение.', login);
+    final data = r.data;
+    final name = data is Map && data['user'] is Map ? (data['user'] as Map)['display_name'] as String? : null;
+    await loadPeople();
+    return (null, name ?? login);
+  }
+
+  Future<String?> removeContact(int id) async {
+    final r = await request('DELETE', '/contacts/$id');
+    if (!r.ok) return r.error ?? 'Не удалось удалить контакт';
+    await loadPeople();
+    return null;
+  }
+
+  /// Создать группу; [avatar] — квадрат 256×256 в base64. Возвращает (ошибку, номер чата).
+  Future<(String?, int?)> createGroup(String name, List<int> members, {String? avatar}) async {
+    final r = await request('POST', '/chats/group', {'name': name, 'member_ids': members});
+    if (!r.ok) return (r.error ?? 'Не удалось создать группу', null);
+    final id = ((r.map['id'] ?? r.map['chat_id']) as num?)?.toInt();
+    if (id != null && avatar != null) await request('POST', '/chats/$id/avatar', {'data': avatar});
+    await loadChats();
+    if (avatar != null) await _loadAvatars();
+    return (null, id);
+  }
+
+  Future<String?> _group(String method, String path, [Object? body]) async {
+    final r = await request(method, path, body);
+    if (!r.ok) return r.error ?? 'Не удалось выполнить действие';
+    await loadChats();
+    return null;
+  }
+
+  Future<String?> renameGroup(int chatId, String name) => _group('PATCH', '/chats/$chatId', {'name': name});
+  Future<String?> addMember(int chatId, int userId) => _group('POST', '/chats/$chatId/members', {'user_id': userId});
+  Future<String?> removeMember(int chatId, int userId) => _group('DELETE', '/chats/$chatId/members/$userId');
+
+  Future<String?> setGroupAvatar(int chatId, String jpeg) async {
+    final error = await _group('POST', '/chats/$chatId/avatar', {'data': jpeg});
+    if (error == null) await _loadAvatars();
+    return error;
+  }
+
+  /// Вложения чата по видам (media, files, links) для окон профиля и группы.
+  Future<Map<String, dynamic>?> chatMedia(int chatId, String kind, {int? before}) async {
+    final r = await request('GET', '/messages/chat/$chatId/media?type=$kind${before == null ? '' : '&before=$before'}');
+    return r.ok ? r.map : null;
+  }
+
+  // ── Настройки учётной записи ──
+
+  /// Перерисовать окно: настройки изменились снаружи сессии.
+  void refresh() => _notify();
+
+  Future<String?> saveName(String name) async {
+    final r = await request('PATCH', '/users/me', {'display_name': name});
+    if (!r.ok) return r.error ?? 'Не удалось сохранить имя';
+    session = session!.copyWith(user: {...session!.user, 'display_name': name});
+    await _saveSession();
+    _notify();
+    return null;
+  }
+
+  /// [jpeg] — квадрат 256×256 в base64.
+  Future<String?> uploadAvatar(String jpeg) async {
+    final r = await request('POST', '/users/me/avatar', {'data': jpeg});
+    if (!r.ok) return r.error ?? 'Не удалось сохранить фото';
+    await _loadAvatars();
+    return null;
+  }
+
+  /// Своя смена пароля в настройках. Сервер сбрасывает остальные ключи входа, в том числе этот, — выдаётся новый.
+  Future<String?> changeOwnPassword(String oldPassword, String newPassword) async {
+    final r = await request('POST', '/users/me/password', {'old_password': oldPassword, 'new_password': newPassword});
+    if (r.unreachable) return 'Не удалось подключиться к серверу';
+    if (!r.ok) return r.error ?? 'Не удалось сменить пароль';
+    await store.delete('device_key');
+    await _ensureKey();
+    return null;
+  }
+
+  Future<void> loadPushPrefs() async {
+    final r = await request('GET', '/push/prefs');
+    if (!r.ok) return;
+    pushPrefs = r.map;
+    _notify();
+  }
+
+  Future<String?> savePushPrefs(Map<String, dynamic> part) async {
+    final r = await request('PUT', '/push/prefs', {'tz': system.timeZone, ...part});
+    if (!r.ok) return r.error ?? 'Не удалось сохранить';
+    pushPrefs = r.map;
+    _notify();
+    return null;
+  }
+
+  /// Сейчас тихие часы: ни звука, ни уведомлений.
+  bool quietNow([DateTime? now]) {
+    final from = (pushPrefs['quiet_from'] as num?)?.toInt(), to = (pushPrefs['quiet_to'] as num?)?.toInt();
+    if (from == null || to == null || from == to) return false;
+    final d = now ?? DateTime.now(), m = d.hour * 60 + d.minute;
+    return from < to ? m >= from && m < to : m >= from || m < to;
+  }
+
+  Future<void> loadModules() async {
+    final r = await request('GET', '/modules');
+    final data = r.data;
+    if (!r.ok) return;
+    final list = data is List ? data : r.map['modules'];
+    if (list is! List) return;
+    modules = list.cast<Map<String, dynamic>>();
+    _notify();
   }
 
   /// Заблокировать или разблокировать. Возвращает текст ошибки.
@@ -643,22 +786,31 @@ class AccountSession extends ChangeNotifier {
   File get _uiFile => File('${cache.dir.path}${Platform.pathSeparator}ui.json');
 
   /// Фильтр списка чатов: all, unread, direct или group.
-  String get listFilter {
+  String get listFilter => preference('chatFilter') as String? ?? 'all';
+
+  set listFilter(String value) => setPreference('chatFilter', value);
+
+  Map<String, dynamic> get _preferences {
     try {
-      return (jsonDecode(_uiFile.readAsStringSync()) as Map)['chatFilter'] as String? ?? 'all';
+      return jsonDecode(_uiFile.readAsStringSync()) as Map<String, dynamic>;
     } catch (_) {
-      return 'all';
+      return {};
     }
   }
 
-  set listFilter(String value) {
+  /// Настройка этой учётной записи на этом компьютере.
+  Object? preference(String name) => _preferences[name];
+
+  void setPreference(String name, Object? value) {
     try {
       cache.dir.createSync(recursive: true);
-      _uiFile.writeAsStringSync(jsonEncode({'chatFilter': value}));
+      _uiFile.writeAsStringSync(jsonEncode({..._preferences, name: value}));
     } catch (_) {
       // не записалось — выбор не запомнится, работе это не мешает
     }
   }
+
+  bool get soundEnabled => preference('sound') != false;
   set skinTone(int value) {
     _tone = value.clamp(0, 5);
     _saveEmoji();
@@ -885,6 +1037,13 @@ class AccountSession extends ChangeNotifier {
         if (event['last_seen'] is num) lastSeen[id] = (event['last_seen'] as num).toInt();
         _notify();
       }
+    } else if (const ['user_created', 'user_updated', 'contacts_changed', 'directory_changed', 'presence_refresh'].contains(type)) {
+      unawaited(loadPeople());
+      _reloadSoon();
+    } else if (type == 'blocks_changed') {
+      unawaited(loadBlocks());
+    } else if (type == 'modules_changed') {
+      unawaited(loadModules());
     } else if (type == 'avatar_updated') {
       unawaited(_loadAvatars());
     } else if (type == 'force_logout') {
@@ -942,6 +1101,9 @@ class AccountSession extends ChangeNotifier {
     topics.clear();
     activeRoom = null;
     blocked = {};
+    blockedPeople = [];
+    modules = [];
+    people = [];
     _muteTimer?.cancel();
     lastSeen = {};
     presence = {};

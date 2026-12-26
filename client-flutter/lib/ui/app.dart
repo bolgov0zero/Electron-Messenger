@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../core/account_session.dart';
+import '../core/appearance.dart';
 import 'design/controls.dart';
 import 'design/tokens.dart';
 import 'home_page.dart';
@@ -54,17 +55,34 @@ class _ChatAppState extends State<ChatApp> {
       );
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: appearance,
+        builder: (context, _) => _app(),
+      );
+
+  Widget _app() => MaterialApp(
         title: 'Electron',
         debugShowCheckedModeBanner: false,
-        theme: _theme(Brightness.light, Tokens.light),
-        darkTheme: _theme(Brightness.dark, Tokens.darkTheme),
-        themeMode: widget.themeMode,
+        theme: _theme(Brightness.light, Tokens.withAccent(false, appearance.accent)),
+        darkTheme: _theme(Brightness.dark, Tokens.withAccent(true, appearance.accent)),
+        // Проверка без человека задаёт тему сама
+        themeMode: widget.themeMode != ThemeMode.system
+            ? widget.themeMode
+            : switch (appearance.theme) { ThemeChoice.light => ThemeMode.light, ThemeChoice.navy => ThemeMode.dark, _ => ThemeMode.system },
         scrollBehavior: const AppScrollBehavior(),
         builder: (context, child) {
           final t = Tokens.of(context);
+          // Масштаб 80 и 90 %: всё окно рисуется крупнее и ужимается, как zoom в браузере
+          final scale = appearance.scale / 100;
+          final media = MediaQuery.of(context);
+          final scaled = scale == 1
+              ? child!
+              : FittedBox(
+                  fit: BoxFit.fill,
+                  child: SizedBox.fromSize(size: media.size / scale, child: MediaQuery(data: media.copyWith(size: media.size / scale), child: child!)),
+                );
           return Stack(children: [
-            child!,
+            scaled,
             AnimatedPositioned(
               duration: const Duration(milliseconds: 180),
               curve: const Cubic(.22, 1, .36, 1),

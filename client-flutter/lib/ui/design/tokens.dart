@@ -2,6 +2,8 @@
 // обе темы. Менять только вместе с ним.
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/appearance.dart';
+
 class Tokens {
   const Tokens._({
     required this.dark,
@@ -100,7 +102,50 @@ class Tokens {
     selShadow: [cssShadow(0, 1, 2, const Color(0x40000000))],
   );
 
-  static Tokens of(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? darkTheme : light;
+  static final _cache = <(bool, String), Tokens>{};
+
+  /// Тема с выбранным акцентом: заливка, чернила и мягкий фон выводятся из него так же, как color-mix в flat.css.
+  static Tokens withAccent(bool dark, String accent) {
+    final base = dark ? darkTheme : light;
+    final a = accents[accent];
+    if (a == null || accent == 'teal') return base;
+    return _cache[(dark, accent)] ??= () {
+      final color = Color(dark ? a.dark : a.light);
+      final fill = Color.lerp(Colors.black, color, dark ? .57 : .72)!;
+      return base._accent(color, fill, dark ? Color.lerp(Colors.white, color, .70)! : fill, Color.lerp(base.sideBg, color, .13)!);
+    }();
+  }
+
+  Tokens _accent(Color accent, Color fill, Color ink, Color soft) => Tokens._(
+        dark: dark,
+        appBg: appBg,
+        sideBg: sideBg,
+        surf2: surf2,
+        text: text,
+        text2: text2,
+        muted: muted,
+        sel: sel,
+        hover: hover,
+        line: line,
+        accent: accent,
+        accentFill: fill,
+        accentInk: ink,
+        accentSoft: soft,
+        chatBg: chatBg,
+        bubbleBg: bubbleBg,
+        chip: chip,
+        headerShadow: headerShadow,
+        bubbleShadow: bubbleShadow,
+        danger: danger,
+        online: online,
+        panelShadow: panelShadow,
+        popShadow: popShadow,
+        barShadowUp: barShadowUp,
+        segmentShadow: segmentShadow,
+        selShadow: selShadow,
+      );
+
+  static Tokens of(BuildContext context) => withAccent(Theme.of(context).brightness == Brightness.dark, appearance.accent);
 }
 
 /// box-shadow из CSS: там размытие — удвоенная сигма, во Flutter радиус переводится в сигму иначе.

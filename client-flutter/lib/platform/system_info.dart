@@ -10,6 +10,18 @@ class SystemInfo {
   final String osUser;
   final String osRelease;
 
+  /// Часовой пояс для тихих часов на сервере (IANA); на Windows неизвестен — пустая строка.
+  String get timeZone {
+    if (Platform.isWindows) return '';
+    try {
+      final path = Link('/etc/localtime').resolveSymbolicLinksSync();
+      final i = path.indexOf('zoneinfo/');
+      return i < 0 ? '' : path.substring(i + 9);
+    } on FileSystemException {
+      return '';
+    }
+  }
+
   factory SystemInfo.current() => SystemInfo(
         name: Platform.localHostname,
         os: Platform.isWindows ? 'win32' : Platform.isMacOS ? 'darwin' : 'linux',

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/account_session.dart';
+import 'core/appearance.dart';
 import 'core/chat_cache.dart';
 import 'core/secret_store.dart';
 import 'platform/diag.dart';
@@ -32,6 +33,7 @@ Future<void> main() async {
   }
   _lock = lock;
   final diag = Diag(dir);
+  appearance = Appearance(File('${dir.path}${Platform.pathSeparator}appearance.json'));
   final account = AccountSession(
     store: FileSecretStore(
         dir,

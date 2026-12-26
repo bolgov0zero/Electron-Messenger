@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
+import '../core/appearance.dart';
 import '../core/conversation.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
@@ -355,7 +356,8 @@ class _Bubble extends StatelessWidget {
     final t = Tokens.of(context);
     final color = mine ? Colors.white : t.text;
     final metaColor = mine ? const Color(0xEBFFFFFF) : t.text2;
-    final style = uiText(14.5, 400, color, line: 20.59);
+    final size = appearance.textFactor;
+    final style = uiText(14.5 * size, 400, color, line: 20.59 * size);
     final deleted = message.deleted;
     final forward = message.forward;
     final emojiOnly = !deleted && message.attachment == null && message.replyTo == null && forward == null && isEmojiOnly(message.text);
@@ -1216,7 +1218,7 @@ class _RichTextState extends State<_RichText> {
       onSelectionChanged: (content) => widget.onSelection(content?.plainText),
       contextMenuBuilder: (context, state) => const SizedBox.shrink(),
       child: ExactLines(
-        line: 20.59,
+        line: widget.style.fontSize! * widget.style.height!,
         child: Text.rich(
           TextSpan(children: spans),
           strutStyle: StrutStyle.fromTextStyle(widget.style, forceStrutHeight: true),
