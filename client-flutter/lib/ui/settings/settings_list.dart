@@ -45,7 +45,7 @@ class SettingsList extends StatelessWidget {
       case SettingsSection.calls:
         return 'аудио и видео';
       case SettingsSection.folders:
-        return 'папки чатов';
+        return account.folders.isEmpty ? 'папки чатов' : '${account.folders.length} ${_plural(account.folders.length, 'папка', 'папки', 'папок')}';
       case SettingsSection.update:
         return 'версия $clientVersion';
     }
@@ -96,9 +96,11 @@ class SettingsList extends StatelessWidget {
         padding: const EdgeInsets.only(top: 14, bottom: 9),
         child: Text.rich(
           TextSpan(style: uiText(11.5, 400, t.muted, line: 15), children: [
-            const TextSpan(text: 'w/ '),
+            const TextSpan(text: 'w/'),
+            const WidgetSpan(child: SizedBox(width: 5)),
             ...emojiSpans('❤️', uiText(12, 400, t.muted, line: 15)),
-            const TextSpan(text: ' by bolgov0zero'),
+            const WidgetSpan(child: SizedBox(width: 5)),
+            const TextSpan(text: 'by bolgov0zero'),
           ]),
           textAlign: TextAlign.center,
           textScaler: TextScaler.noScaling,
@@ -107,3 +109,5 @@ class SettingsList extends StatelessWidget {
     ]);
   }
 }
+
+String _plural(int n, String one, String few, String many) => n % 10 == 1 && n % 100 != 11 ? one : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) ? few : many;

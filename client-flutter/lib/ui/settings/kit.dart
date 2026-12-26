@@ -62,7 +62,8 @@ class RowText extends StatelessWidget {
       Text(title, style: uiText(13.5, 600, titleColor ?? t.text, line: 18), textScaler: TextScaler.noScaling),
       if (about != null) ...[
         const SizedBox(height: 2),
-        Text(about!, style: uiText(12, 400, aboutColor ?? t.text2, line: 17), textScaler: TextScaler.noScaling),
+        // Как в оригинале: пояснение не шире 56 знаков «0»
+        ConstrainedBox(constraints: const BoxConstraints(maxWidth: 473), child: Text(about!, style: uiText(12, 400, aboutColor ?? t.text2, line: 17), textScaler: TextScaler.noScaling)),
       ],
     ]);
   }

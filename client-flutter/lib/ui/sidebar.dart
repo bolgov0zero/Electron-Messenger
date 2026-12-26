@@ -76,16 +76,18 @@ class _SidebarState extends State<Sidebar> {
       case 'topic' when parts.length == 3:
         account.openRoom(int.parse(parts[1]));
         account.openChat(id!);
+      case 'folder':
+        account.selectFolder(id);
       case 'find':
         _search.text = parts.last;
         _query(parts.last);
       case 'filter':
         setState(() => _filter = ChatFilter.values.asNameMap()[parts.last] ?? ChatFilter.all);
-      case 'ctx' || 'ctxmute' when id != null:
+      case 'ctx' || 'ctxmute' || 'ctxfolder' when id != null:
         final chat = account.findChat(id);
         // Точка — там же, где эталон щёлкает по строке: 150 вправо и 30 вниз от её угла
         final box = _rows[id]?.currentContext?.findRenderObject() as RenderBox?;
-        if (chat != null && box != null) showChatMenu(context, account, chat, box.localToGlobal(const Offset(150, 30)), expandMute: parts.first == 'ctxmute');
+        if (chat != null && box != null) showChatMenu(context, account, chat, box.localToGlobal(const Offset(150, 30)), expandMute: parts.first == 'ctxmute', expandFolder: parts.first == 'ctxfolder');
     }
   }
 
@@ -140,7 +142,15 @@ class _SidebarState extends State<Sidebar> {
     final me = account.session!.userId;
     final query = _search.text.trim().toLowerCase();
     // Поиск идёт по всем чатам, а не только по отобранным фильтром
-    final chats = [for (final c in account.chats) if (c.title(me).toLowerCase().contains(query) && (query.isNotEmpty || _found != null || _pass(c))) c];
+    final searching = query.isNotEmpty || _found != null;
+    final folder = account.folderById(account.folder);
+    final inFolder = folder == null ? null : account.folderChats(folder).toSet();
+    final chats = [
+      for (final c in account.chats)
+        if (c.title(me).toLowerCase().contains(query) &&
+            (searching || ((inFolder?.contains(c.id) ?? true) && account.chatInSpace(c, account.space) && _pass(c))))
+          c
+    ];
     final rooms = [for (final c in chats) if (c.type == 'room') c]..sort((a, b) => naturalCompare(a.title(me), b.title(me)));
     final rest = [for (final c in chats) if (c.type != 'room') c]..sort((a, b) => b.lastSentAt - a.lastSentAt);
     final pinned = [for (final c in rest) if (c.pinned) c];
@@ -169,7 +179,7 @@ class _SidebarState extends State<Sidebar> {
       if (chats.isEmpty)
         note(query.isEmpty && _found == null ? _filter.empty : 'Нет чатов')
       else
-        for (final (label, group) in [('Комнаты', rooms), ('Закреплённые', pinned), ('Все чаты', other)])
+        for (final (label, group) in [('Комнаты', rooms), ('Закреплённые', pinned), (!searching && folder != null ? '${folder['name']}' : 'Все чаты', other)])
           if (group.isNotEmpty) ...[
             SectionLabel(label: label, count: group.length),
             for (final c in group) row(c),
@@ -386,7 +396,8 @@ class _SidebarState extends State<Sidebar> {
 
   List<Widget> _contacts(Tokens t) {
     final query = _people.text.trim().toLowerCase();
-    final groups = byPresence(account, [for (final u in account.pickable) if (personMatches(u, query)) u]);
+    final space = account.space;
+    final groups = byPresence(account, [for (final u in account.pickable) if (personMatches(u, query) && (space == null || account.personInSpace(u, space))) u]);
     if (groups.isEmpty) {
       return [
         if (query.isNotEmpty)

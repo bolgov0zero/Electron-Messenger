@@ -10,6 +10,7 @@ import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
+import 'folders.dart';
 
 class ChatRow extends StatelessWidget {
   const ChatRow({super.key, required this.account, required this.chat, required this.myId, this.onTap, this.onMenu, this.selected});
@@ -56,6 +57,9 @@ class ChatRow extends StatelessWidget {
             ),
           ),
           Positioned(left: 12, top: 9, child: ChatAvatar(account: account, chat: chat, myId: myId)),
+          // Внутри папки значок лишний: и так понятно, где вы
+          if (account.folder == null)
+            if (account.folderOf(chat.id) case final folder?) Positioned(left: 9, top: 6, child: FolderBadge(folder: folder)),
           Positioned(
             left: 72,
             right: 12,

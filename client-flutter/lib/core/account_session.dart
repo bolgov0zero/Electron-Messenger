@@ -57,6 +57,12 @@ class AccountSession extends ChangeNotifier {
   var pushPrefs = <String, dynamic>{'show_text': true, 'quiet_from': null, 'quiet_to': null};
   /// Люди, которых видно этой учётной записи (GET /users): свои, контакты и знакомые по общим чатам.
   var people = <Map<String, dynamic>>[];
+  /// Личные папки: [{id, name, icon, color, chat_ids}], по порядку.
+  var folders = <Map<String, dynamic>>[];
+  /// Пространства этой учётной записи.
+  var spaces = <Map<String, dynamic>>[];
+  Timer? _foldersReload;
+  var _folderWrites = 0;
   /// Модули, которые включил администратор.
   var modules = <Map<String, dynamic>>[];
   Timer? _muteTimer;
@@ -380,6 +386,8 @@ class AccountSession extends ChangeNotifier {
     unawaited(loadPushPrefs());
     unawaited(loadModules());
     unawaited(loadPeople());
+    unawaited(loadFolders());
+    unawaited(loadSpaces());
     unawaited(_loadPresence());
     unawaited(_loadAvatars());
     outbox.retryAll();
@@ -545,6 +553,129 @@ class AccountSession extends ChangeNotifier {
     blocked = {for (final b in blockedPeople) (b['id'] as num).toInt()};
     _notify();
   }
+
+  // ── Папки и пространства ──
+
+  static const maxFolders = 20;
+
+  Future<void> loadFolders() async {
+    final r = await request('GET', '/folders');
+    final data = r.data;
+    if (!r.ok || data is! List) return;
+    folders = data.cast<Map<String, dynamic>>();
+    _notify();
+  }
+
+  // «Папки изменились»: перечитываем, когда нет своих незавершённых правок
+  void _foldersChanged() {
+    _foldersReload?.cancel();
+    _foldersReload = Timer(const Duration(milliseconds: 350), () => _folderWrites > 0 ? _foldersChanged() : unawaited(loadFolders()));
+  }
+
+  /// Выбранная папка; null — «Все чаты».
+  int? get folder {
+    final id = (preference('folder') as num?)?.toInt();
+    return folders.any((f) => (f['id'] as num).toInt() == id) ? id : null;
+  }
+
+  void selectFolder(int? id) {
+    setPreference('folder', id);
+    _notify();
+  }
+
+  Map<String, dynamic>? folderById(int? id) => folders.where((f) => (f['id'] as num).toInt() == id).firstOrNull;
+  List<int> folderChats(Map<String, dynamic> f) => [for (final c in (f['chat_ids'] as List? ?? const [])) (c as num).toInt()];
+  /// Первая по порядку папка с этим чатом — для значка на аватарке.
+  Map<String, dynamic>? folderOf(int chatId) => folders.where((f) => folderChats(f).contains(chatId)).firstOrNull;
+
+  /// Непрочитанное в чатах папки или пространства, без чатов «без звука».
+  int unreadIn(bool Function(Chat) pass) => chats.fold(0, (n, c) => c.muted || c.invited || !pass(c) ? n : n + unreadOf(c).unread);
+
+  Future<String?> _folderWrite(String method, String path, [Object? body]) async {
+    _folderWrites++;
+    try {
+      final r = await request(method, path, body);
+      if (!r.ok) return r.error ?? 'Не удалось сохранить папку';
+      return null;
+    } finally {
+      _folderWrites--;
+      _foldersChanged();
+    }
+  }
+
+  Future<String?> createFolder(String name, int color, String icon, {int? withChat}) async {
+    if (folders.length >= maxFolders) return 'Не больше $maxFolders папок';
+    final r = await request('POST', '/folders', {'name': name, 'color': '#${(color & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}', 'icon': icon});
+    if (!r.ok) return r.error ?? 'Не удалось создать папку';
+    final id = (r.map['id'] as num?)?.toInt();
+    if (id != null && withChat != null) await request('PUT', '/folders/chat/$withChat', {'folder_ids': [...[for (final f in folders) if (folderChats(f).contains(withChat)) f['id']], id]});
+    await loadFolders();
+    return null;
+  }
+
+  Future<String?> updateFolder(int id, Map<String, dynamic> changes) {
+    // Правка видна сразу, до ответа сервера
+    folders = [for (final f in folders) (f['id'] as num).toInt() == id ? {...f, ...changes} : f];
+    _notify();
+    return _folderWrite('PATCH', '/folders/$id', changes);
+  }
+
+  Future<String?> deleteFolder(int id) {
+    folders = [for (final f in folders) if ((f['id'] as num).toInt() != id) f];
+    _notify();
+    return _folderWrite('DELETE', '/folders/$id');
+  }
+
+  Future<String?> moveFolder(int from, int to) {
+    if (from == to || from < 0 || from >= folders.length || to < 0 || to >= folders.length) return Future.value();
+    final next = [...folders];
+    next.insert(to, next.removeAt(from));
+    folders = next;
+    _notify();
+    return _folderWrite('PUT', '/folders/order', {'ids': [for (final f in next) f['id']]});
+  }
+
+  /// Положить чат в папку или вынуть.
+  Future<String?> toggleInFolder(int chatId, int folderId) {
+    folders = [
+      for (final f in folders)
+        (f['id'] as num).toInt() == folderId
+            ? {...f, 'chat_ids': folderChats(f).contains(chatId) ? [for (final c in folderChats(f)) if (c != chatId) c] : [...folderChats(f), chatId]}
+            : f,
+    ];
+    _notify();
+    return _folderWrite('PUT', '/folders/chat/$chatId', {'folder_ids': [for (final f in folders) if (folderChats(f).contains(chatId)) f['id']]});
+  }
+
+  Future<void> loadSpaces() async {
+    final r = await request('GET', '/contacts/spaces');
+    final data = r.data;
+    if (!r.ok || data is! List) return;
+    spaces = data.cast<Map<String, dynamic>>();
+    _notify();
+  }
+
+  bool get spacesShown => preference('spacesRail') == true && spaces.isNotEmpty;
+
+  /// Выбранное пространство; null — «Общий вид».
+  int? get space {
+    if (!spacesShown) return null;
+    final id = (preference('space') as num?)?.toInt();
+    return spaces.any((s) => (s['id'] as num).toInt() == id) ? id : null;
+  }
+
+  void selectSpace(int? id) {
+    setPreference('space', id);
+    _notify();
+  }
+
+  bool personInSpace(Map<String, dynamic>? u, int id) => (u?['ws_ids'] as List?)?.any((w) => (w as num).toInt() == id) ?? false;
+
+  /// Чат остаётся, если в нём есть кто-то из пространства, кроме вас.
+  bool chatInSpace(Chat c, int? id) => id == null || c.members.any((m) {
+        final uid = (m['id'] as num?)?.toInt();
+        return uid != null && uid != userId && personInSpace(person(uid), id);
+      });
 
   // ── Люди, контакты и группы ──
 
@@ -1039,7 +1170,10 @@ class AccountSession extends ChangeNotifier {
       }
     } else if (const ['user_created', 'user_updated', 'contacts_changed', 'directory_changed', 'presence_refresh'].contains(type)) {
       unawaited(loadPeople());
+      unawaited(loadSpaces());
       _reloadSoon();
+    } else if (type == 'folders_changed') {
+      _foldersChanged();
     } else if (type == 'blocks_changed') {
       unawaited(loadBlocks());
     } else if (type == 'modules_changed') {
@@ -1104,6 +1238,9 @@ class AccountSession extends ChangeNotifier {
     blockedPeople = [];
     modules = [];
     people = [];
+    folders = [];
+    spaces = [];
+    _foldersReload?.cancel();
     _muteTimer?.cancel();
     lastSeen = {};
     presence = {};

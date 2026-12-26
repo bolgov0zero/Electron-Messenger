@@ -7,7 +7,8 @@
 //                |upmenu|upmenuon|fmtbar|fmttext|fmtprev|fmtempty|fmtplain|fmtlink|fmtstate — форматирование
 //                |room:номер|topic:комната:тема|find:слово|filter:имя|ctx:номер|ctxmute:номер — список слева
 //                |tab:имя|settings:раздел — вкладки и настройки
-//                |win:окно[:номер] — addcontact, newchat, newperson, newgroup, chatkind, profile, group
+//                |win:окно[:номер] — addcontact, newchat, newperson, newgroup, chatkind, profile, group, foldernew
+//                |ctxfolder:чат|folder:номер — меню «В папку», выбор папки
 //   CHAT_SMOKE_MOUSE=1 — не отключать мышь (нужно для hover)
 //   CHAT_SMOKE_OPEN=название или номер — открыть этот чат; CHAT_SMOKE_SEND=текст — отправить в него сообщение
 import 'dart:async';
@@ -44,7 +45,7 @@ void runSmoke(AccountSession account, GlobalKey shot) {
         scheduleMicrotask(() {
           account.openChat(chat.id);
           final action = env['CHAT_SMOKE_DO'];
-          if (action != null) Timer(const Duration(seconds: 3), () => smokeCommand.value = action);
+          if (action != null) _play(action);
           final text = env['CHAT_SMOKE_SEND'];
           if (text != null) Timer(const Duration(seconds: 2), () => account.sendText(chat.id, text));
         });
@@ -54,7 +55,7 @@ void runSmoke(AccountSession account, GlobalKey shot) {
     final alone = env['CHAT_SMOKE_DO'];
     if (wanted == null && alone != null && !opened && account.phase == Phase.signedIn && account.link.name == 'online' && account.chats.isNotEmpty) {
       opened = true;
-      Timer(const Duration(seconds: 3), () => smokeCommand.value = alone);
+      _play(alone);
     }
     final now = 'вход=${account.phase.name} связь=${account.link.name} чатов=${account.chats.length}';
     if (now != last) stdout.writeln('SMOKE $now');
@@ -87,4 +88,11 @@ void runSmoke(AccountSession account, GlobalKey shot) {
     }
     exit(0);
   });
+}
+
+// Команды через «;» выполняются по очереди: сначала, например, раздел, потом окно поверх него
+void _play(String actions) {
+  for (final (i, action) in actions.split(';').indexed) {
+    Timer(Duration(milliseconds: 3000 + i * 800), () => smokeCommand.value = action);
+  }
 }

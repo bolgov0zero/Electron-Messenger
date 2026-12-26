@@ -15,6 +15,7 @@ import 'dialogs.dart';
 import 'emoji_picker.dart';
 import 'nav.dart';
 import 'people_dialogs.dart';
+import 'folders.dart';
 import 'settings/panes.dart';
 import 'sidebar.dart';
 
@@ -62,6 +63,7 @@ class _HomePageState extends State<HomePage> {
         'chatkind' => chatKindDialog(context, account, id, _nav),
         'profile' => profileDialog(context, account, id, _nav),
         'group' => groupDialog(context, account, id, _nav),
+        'foldernew' => folderDialog(context, account),
         _ => Future<void>.value(),
       });
     }
@@ -83,7 +85,7 @@ class _HomePageState extends State<HomePage> {
       Padding(
         padding: const EdgeInsets.all(10),
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SizedBox(width: 376, child: _Panel(child: ListenableBuilder(listenable: _nav, builder: (context, _) => Sidebar(account: account, nav: _nav)))),
+          SizedBox(width: 376, child: _side(t)),
           const SizedBox(width: 10),
           Expanded(
             child: ListenableBuilder(
@@ -98,6 +100,26 @@ class _HomePageState extends State<HomePage> {
       _ConnectionToast(visible: account.link != LinkState.online),
     ]);
   }
+
+  // Список чатов; с папками или пространствами слева встаёт полоса в той же ширине
+  Widget _side(Tokens t) => ListenableBuilder(
+        listenable: account,
+        builder: (context, _) {
+          final list = ListenableBuilder(listenable: _nav, builder: (context, _) => Sidebar(account: account, nav: _nav));
+          if (!railShown(account)) return _Panel(child: list);
+          return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Container(
+              width: 73,
+              decoration: BoxDecoration(color: t.surf2, borderRadius: const BorderRadius.horizontal(left: Radius.circular(22)), boxShadow: t.panelShadow),
+              child: Material(
+                type: MaterialType.transparency,
+                child: SideRail(account: account, onProfile: () => unawaited(profileDialog(context, account, account.userId, _nav))),
+              ),
+            ),
+            Expanded(child: _Panel(squareLeft: true, child: list)),
+          ]);
+        },
+      );
 
   // Боковая панель смайлов — продолжение карточки чата: прямые углы между ними, общая высота шапки и поля
   Widget _chatWithDrawer(Tokens t) => ListenableBuilder(
@@ -155,7 +177,9 @@ class _HomePageState extends State<HomePage> {
 
 /// Плоская карточка панели: радиус 22 и мягкая тень.
 class _Panel extends StatelessWidget {
-  const _Panel({required this.child, this.squareRight = false});
+  const _Panel({required this.child, this.squareRight = false, this.squareLeft = false});
+
+  final bool squareLeft;
 
   final Widget child;
   /// Справа пристыкована боковая панель: углы с этой стороны прямые.
@@ -164,7 +188,11 @@ class _Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
-    final radius = squareRight ? const BorderRadius.horizontal(left: Radius.circular(22)) : BorderRadius.circular(22);
+    final radius = squareRight
+        ? const BorderRadius.horizontal(left: Radius.circular(22))
+        : squareLeft
+            ? const BorderRadius.horizontal(right: Radius.circular(22))
+            : BorderRadius.circular(22);
     return DecoratedBox(
       decoration: BoxDecoration(color: t.sideBg, borderRadius: radius, boxShadow: t.panelShadow),
       child: ClipRRect(borderRadius: radius, child: child),

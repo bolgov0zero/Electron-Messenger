@@ -25,6 +25,16 @@ const login = async (u, p) => {
 const token = { anna: await login('anna', acc.users.anna), olga: await login('olga', seed), pavel: await login('pavel', seed), admin: await login('admin', acc.admin) };
 const mine = await api(token.anna, 'GET', '/chats');
 
+// Две папки с чатами — для полосы слева, меню «В папку» и настроек
+if (!(await api(token.anna, 'GET', '/folders')).length) {
+  for (const [name, icon, color, chats] of [['Работа', 'briefcase', '#30b46c', ['Разработка', 'Отдел разработки']], ['Семья', 'heart', '#ec5b8f', ['Ольга Петрова']]]) {
+    const folder = (await api(token.anna, 'POST', '/folders', { name, icon, color })).id;
+    for (const chat of mine) {
+      const title = chat.name ?? chat.members?.find(m => m.id !== ids.anna)?.display_name;
+      if (chats.includes(title)) await api(token.anna, 'PUT', `/folders/chat/${chat.id}`, { folder_ids: [folder] });
+    }
+  }
+}
 if (mine.some(c => c.type === 'room' && c.name === 'Проект')) {
   console.log('комнаты уже есть');
   process.exit(0);

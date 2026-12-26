@@ -13,16 +13,17 @@ import 'design/emoji.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
 import 'dialogs.dart';
+import 'folders.dart';
 
 const _width = 192.0, _flyWidth = 184.0, _gap = 6.0;
 const _mutes = [('На 1 час', 3600, AppIcon.bellHours), ('На 8 часов', 28800, AppIcon.bellHours), ('На сутки', 86400, AppIcon.bellDay), ('Навсегда', 0, AppIcon.bellOff)];
 
 /// Показать меню чата у точки [at] (координаты окна). [expandMute] — сразу с выбором срока (для снимков).
-void showChatMenu(BuildContext context, AccountSession account, Chat chat, Offset at, {bool expandMute = false}) {
+void showChatMenu(BuildContext context, AccountSession account, Chat chat, Offset at, {bool expandMute = false, bool expandFolder = false}) {
   final overlay = Overlay.of(context, rootOverlay: true);
   late final OverlayEntry entry;
   entry = OverlayEntry(
-    builder: (_) => _ChatMenu(account: account, chat: chat, at: at, host: context, expandMute: expandMute, onClose: () {
+    builder: (_) => _ChatMenu(account: account, chat: chat, at: at, host: context, expandMute: expandMute, expandFolder: expandFolder, onClose: () {
       entry.remove();
       entry.dispose();
     }),
@@ -31,7 +32,9 @@ void showChatMenu(BuildContext context, AccountSession account, Chat chat, Offse
 }
 
 class _ChatMenu extends StatefulWidget {
-  const _ChatMenu({required this.account, required this.chat, required this.at, required this.host, required this.onClose, this.expandMute = false});
+  const _ChatMenu({required this.account, required this.chat, required this.at, required this.host, required this.onClose, this.expandMute = false, this.expandFolder = false});
+
+  final bool expandFolder;
 
   final AccountSession account;
   final Chat chat;
@@ -46,7 +49,7 @@ class _ChatMenu extends StatefulWidget {
 }
 
 class _ChatMenuState extends State<_ChatMenu> {
-  late var _fly = widget.expandMute;
+  late var _fly = widget.expandMute ? _Fly.mute : (widget.expandFolder ? _Fly.folder : null);
   Timer? _flyOff;
 
   @override
@@ -68,13 +71,13 @@ class _ChatMenuState extends State<_ChatMenu> {
     return true;
   }
 
-  void _flyHover(bool over) {
+  void _flyHover(_Fly fly, bool over) {
     _flyOff?.cancel();
     if (over) {
-      if (!_fly) setState(() => _fly = true);
+      if (_fly != fly) setState(() => _fly = fly);
     } else {
       _flyOff = Timer(const Duration(milliseconds: 170), () {
-        if (mounted) setState(() => _fly = false);
+        if (mounted) setState(() => _fly = null);
       });
     }
   }
@@ -103,6 +106,41 @@ class _ChatMenuState extends State<_ChatMenu> {
         ),
       );
 
+  // Подменю «В папку»: нажатие ставит или снимает галочку, меню остаётся открытым
+  Widget _folderList(Tokens t) {
+    final account = widget.account, id = widget.chat.id;
+    Widget row(Widget leading, String label, VoidCallback onTap, {bool checked = false}) => Hover(
+          onTap: onTap,
+          builder: (context, hovered) => Container(
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(color: hovered ? t.hover : null, borderRadius: BorderRadius.circular(12)),
+            child: Row(children: [
+              leading,
+              const SizedBox(width: 10),
+              Expanded(child: Line(label, uiText(12.5, 500, t.text, line: 16))),
+              if (checked) Ic(AppIcon.check, size: 15, color: t.accentInk),
+            ]),
+          ),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      for (final f in account.folders)
+        row(
+            Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(color: Color(folderColor(f)).withValues(alpha: .18), borderRadius: BorderRadius.circular(8)),
+              child: Center(child: Ic(folderIcon(f), size: 13, color: Color(folderColor(f)))),
+            ),
+            '${f['name']}', () async {
+          final error = await account.toggleInFolder(id, (f['id'] as num).toInt());
+          if (error != null && widget.host.mounted) showActionToast(widget.host, error);
+        }, checked: account.folderChats(f).contains(id)),
+      if (account.folders.isNotEmpty) Container(height: 1, margin: const EdgeInsets.fromLTRB(10, 3, 10, 3), color: t.line.withValues(alpha: t.dark ? .1 : .09)),
+      row(const SizedBox(width: 16, height: 16, child: _PlusIcon()), 'Новая папка…', () => _run((host) => folderDialog(host, account, withChat: id))),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
@@ -121,14 +159,18 @@ class _ChatMenuState extends State<_ChatMenu> {
         _item(t, AppIcon.pin, chat.pinned ? 'Открепить' : 'Закрепить', () => _run((host) async {
               if (!await account.togglePin(chat.id) && host.mounted) showActionToast(host, 'Нет связи с сервером');
             })),
-      _item(t, AppIcon.folder, 'В папку', () => _run((host) async => showActionToast(host, 'Папки в новом клиенте пока не поддерживаются')), chevron: true),
+      MouseRegion(
+        onEnter: (_) => _flyHover(_Fly.folder, true),
+        onExit: (_) => _flyHover(_Fly.folder, false),
+        child: _item(t, AppIcon.folder, 'В папку', () => setState(() => _fly = _fly == _Fly.folder ? null : _Fly.folder), chevron: true, active: _fly == _Fly.folder),
+      ),
       if (chat.muted)
         _item(t, AppIcon.bellOff, 'Включить уведомления', () => _run((_) => account.unmute(chat.id)))
       else
         MouseRegion(
-          onEnter: (_) => _flyHover(true),
-          onExit: (_) => _flyHover(false),
-          child: _item(t, AppIcon.bellOff, 'Уведомления', () => setState(() => _fly = !_fly), chevron: true, active: _fly),
+          onEnter: (_) => _flyHover(_Fly.mute, true),
+          onExit: (_) => _flyHover(_Fly.mute, false),
+          child: _item(t, AppIcon.bellOff, 'Уведомления', () => setState(() => _fly = _fly == _Fly.mute ? null : _Fly.mute), chevron: true, active: _fly == _Fly.mute),
         ),
       if (peer != null)
         _item(t, AppIcon.ban, blocked ? 'Разблокировать' : 'Заблокировать', () => _run((host) async {
@@ -191,13 +233,23 @@ class _ChatMenuState extends State<_ChatMenu> {
               ]),
               _width),
         ),
-        if (_fly && !chat.muted)
+        if (_fly == _Fly.folder)
+          Positioned(
+            left: flyLeft,
+            top: max(_gap, min(top + 5 + (room ? 0 : 1) * 35.0 - 7, window.height - (account.folders.length + 1) * 32 - 19 - _gap)),
+            child: MouseRegion(
+              onEnter: (_) => _flyHover(_Fly.folder, true),
+              onExit: (_) => _flyHover(_Fly.folder, false),
+              child: ListenableBuilder(listenable: account, builder: (context, _) => card(_folderList(t), _flyWidth)),
+            ),
+          ),
+        if (_fly == _Fly.mute && !chat.muted)
           Positioned(
             left: flyLeft,
             top: max(_gap, min(muteTop - 7, window.height - _mutes.length * 32 - 10 - _gap)),
             child: MouseRegion(
-              onEnter: (_) => _flyHover(true),
-              onExit: (_) => _flyHover(false),
+              onEnter: (_) => _flyHover(_Fly.mute, true),
+              onExit: (_) => _flyHover(_Fly.mute, false),
               child: card(
                   Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
                     for (final (label, seconds, icon) in _mutes)
@@ -224,4 +276,13 @@ class _ChatMenuState extends State<_ChatMenu> {
       ]),
     );
   }
+}
+
+enum _Fly { folder, mute }
+
+class _PlusIcon extends StatelessWidget {
+  const _PlusIcon();
+
+  @override
+  Widget build(BuildContext context) => Ic(const AppIcon('<path d="M5 12h14"/><path d="M12 5v14"/>'), size: 16, color: Tokens.of(context).accentInk);
 }

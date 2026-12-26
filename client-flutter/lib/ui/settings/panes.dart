@@ -13,6 +13,7 @@ import '../design/avatar.dart';
 import '../design/controls.dart';
 import '../design/icons.dart';
 import '../design/tokens.dart';
+import '../folders.dart';
 import '../dialogs.dart';
 import '../nav.dart';
 import 'appearance_pane.dart';
@@ -36,7 +37,7 @@ class SettingsPane extends StatelessWidget {
       SettingsSection.blocks => BlocksPane(account: account),
       SettingsSection.modules => ModulesPane(account: account),
       SettingsSection.calls => const SettingsStub(icon: AppIcon.phone, title: 'Звонки', about: 'Настройки звонков появятся вместе со звонками.'),
-      SettingsSection.folders => const SettingsStub(icon: AppIcon.folder, title: 'Папки и пространства', about: 'Появятся в следующей сборке.'),
+      SettingsSection.folders => FoldersPane(account: account),
       SettingsSection.update => const UpdatePane(),
     };
     return Column(key: ValueKey(section), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
