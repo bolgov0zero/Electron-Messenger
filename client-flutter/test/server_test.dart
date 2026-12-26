@@ -1,0 +1,237 @@
+// Вход и живые события против настоящего сервера. Только локальный тестовый (tool/test_server.mjs):
+//   CHAT_TEST_SERVER=127.0.0.1:3900 flutter test test/server_test.dart
+// Без переменной пропускается. Боевой сервер сюда подставлять нельзя: тест создаёт учётные записи и пишет сообщения.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:electron_messenger/core/account_session.dart';
+import 'package:electron_messenger/core/api.dart';
+import 'package:electron_messenger/core/chat_cache.dart';
+import 'package:electron_messenger/core/secret_store.dart';
+import 'package:electron_messenger/core/server_address.dart';
+import 'package:electron_messenger/core/socket.dart';
+import 'package:electron_messenger/platform/system_info.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Прокладка между клиентом и сервером: позволяет оборвать связь, не трогая сам сервер.
+class Proxy {
+  Proxy._(this._server, this.target);
+  final ServerSocket _server;
+  final int target;
+  final _open = <Socket>[];
+  var down = false;
+
+  static Future<Proxy> start(int target) async {
+    final proxy = Proxy._(await ServerSocket.bind(InternetAddress.loopbackIPv4, 0), target);
+    proxy._server.listen((client) async {
+      if (proxy.down) return client.destroy();
+      final upstream = await Socket.connect('127.0.0.1', target);
+      proxy._open.addAll([client, upstream]);
+      client.listen(upstream.add, onDone: upstream.destroy, onError: (_) => upstream.destroy());
+      upstream.listen(client.add, onDone: client.destroy, onError: (_) => client.destroy());
+      // Ошибки записи в уже закрытое соединение после обрыва ожидаемы
+      unawaited(client.done.catchError((_) {}));
+      unawaited(upstream.done.catchError((_) {}));
+    });
+    return proxy;
+  }
+
+  int get port => _server.port;
+  void cut() {
+    down = true;
+    for (final s in _open) {
+      s.destroy();
+    }
+    _open.clear();
+  }
+
+  Future<void> close() async {
+    cut();
+    await _server.close();
+  }
+}
+
+Future<void> until(bool Function() done, String what) async {
+  for (var i = 0; i < 500 && !done(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+  expect(done(), isTrue, reason: what);
+}
+
+void main() {
+  final target = Platform.environment['CHAT_TEST_SERVER'];
+  if (target == null) {
+    test('против сервера', () {}, skip: 'задайте CHAT_TEST_SERVER');
+    return;
+  }
+  if (!target.startsWith('127.0.0.1:')) throw StateError('тест пишет в сервер: разрешён только локальный');
+
+  final accounts = jsonDecode(File('.testdata/accounts.json').readAsStringSync()) as Map<String, dynamic>;
+  final users = accounts['users'] as Map<String, dynamic>;
+  final address = ServerAddress.parse(target);
+  final api = ApiClient();
+  late Directory dir;
+  late Proxy proxy;
+  final store = MemorySecretStore();
+  final opened = <AccountSession>[];
+
+  AccountSession session([MemorySecretStore? other]) {
+    final s = AccountSession(
+      store: other ?? store,
+      cache: ChatCache(dir),
+      system: const SystemInfo(name: 'test-computer', os: 'linux', osUser: 'test', osRelease: '1.0'),
+      retryStep: const Duration(milliseconds: 100),
+    );
+    opened.add(s);
+    return s;
+  }
+
+  void stop(AccountSession s) {
+    opened.remove(s);
+    s.dispose();
+  }
+
+  Future<String> tokenOf(String user, String password) async {
+    final r = await api.send(address, 'POST', '/auth/login', body: {'username': user, 'password': password});
+    // Частые повторы сервер ограничивает: тогда перезапустите тестовый сервер
+    expect(r.map['token'], isNotNull, reason: 'вход $user: ${r.status} ${r.data}');
+    return r.map['token'] as String;
+  }
+
+  Future<WebSocket> boris() async {
+    final ws = await WebSocket.connect(address.socket(await tokenOf('boris', users['boris'] as String)).toString());
+    ws.listen((_) {});
+    return ws;
+  }
+
+  setUpAll(() async {
+    dir = await Directory.systemTemp.createTemp('session');
+    proxy = await Proxy.start(int.parse(target.split(':').last));
+    // Личный чат Анны с Борисом: на новой тестовой базе его ещё нет
+    final anna = await tokenOf('anna', users['anna'] as String);
+    final people = (await api.send(address, 'GET', '/users', token: anna)).data as List;
+    final other = people.cast<Map<String, dynamic>>().firstWhere((u) => u['username'] == 'boris');
+    final chat = await api.send(address, 'POST', '/chats/direct', token: anna, body: {'user_id': other['id']});
+    expect(chat.ok, isTrue, reason: '${chat.data}');
+  });
+  // Упавшая проверка не должна оставлять связь оборванной для следующих
+  setUp(() => proxy.down = false);
+  tearDownAll(() async {
+    for (final s in [...opened]) {
+      stop(s);
+    }
+    await proxy.close();
+    await dir.delete(recursive: true);
+  });
+
+  String via() => '127.0.0.1:${proxy.port}';
+
+  test('неверный пароль — ошибка сервера, входа нет', () async {
+    final s = session(MemorySecretStore());
+    await s.start();
+    expect(s.phase, Phase.signedOut);
+    expect(await s.login(via(), 'anna', 'не тот пароль'), isNotNull);
+    expect(s.phase, Phase.signedOut);
+    expect(await s.login('127.0.0.1:1', 'anna', 'x'), 'Не удалось подключиться к серверу');
+  });
+
+  test('вход, ключ устройства, живое сообщение и счётчик', () async {
+    final s = session();
+    await s.start();
+    expect(await s.login(via(), 'anna', users['anna'] as String), isNull);
+    await until(() => s.link == LinkState.online && s.chats.isNotEmpty, 'подключение и список чатов');
+    expect(jsonDecode(store.values['device_key']!), containsPair('server', via()));
+
+    final chat = s.chats.firstWhere((c) => c.title(s.userId) == 'Борис');
+    final before = chat.unread;
+    final got = s.events.firstWhere((e) => e['type'] == 'message');
+    final ws = await boris();
+    final text = 'проверка ${DateTime.now().microsecondsSinceEpoch}';
+    ws.add(jsonEncode({'type': 'message', 'chat_id': chat.id, 'text': text, 'client_id': 'test${DateTime.now().microsecondsSinceEpoch}'}));
+    final event = await got.timeout(const Duration(seconds: 10));
+    expect((event['message'] as Map)['text'], text);
+    expect(s.chats.first.id, chat.id);
+    expect(s.chats.first.preview(s.userId), text);
+    expect(s.chats.first.unread, before + 1);
+    // Собеседник удалил своё сообщение: строка списка перестраивается
+    ws.add(jsonEncode({'type': 'delete_message', 'message_id': (event['message'] as Map)['id']}));
+    await until(() => s.chats.firstWhere((c) => c.id == chat.id).preview(s.userId) != text, 'удаление дошло до списка');
+    await ws.close();
+    stop(s);
+  });
+
+  test('повторный запуск — без пароля, по сохранённому входу', () async {
+    final s = session();
+    await s.start();
+    expect(s.phase, Phase.signedIn);
+    await until(() => s.link == LinkState.online, 'подключение');
+    stop(s);
+  });
+
+  test('токен испорчен — вход по ключу устройства, ключ при этом меняется', () async {
+    final saved = jsonDecode(store.values['session']!) as Map<String, dynamic>;
+    store.values['session'] = jsonEncode({...saved, 'token': 'not-a-token'});
+    final oldKey = store.values['device_key'];
+    final s = session();
+    await s.start();
+    await until(() => s.link == LinkState.online, 'вход по ключу');
+    expect(s.session!.token, isNot('not-a-token'));
+    expect(store.values['device_key'], isNot(oldKey));
+    stop(s);
+  });
+
+  test('без связи — список из кэша; связь вернулась — подключается сам', () async {
+    proxy.down = true;
+    proxy.cut();
+    final s = session();
+    await s.start();
+    expect(s.phase, Phase.signedIn);
+    expect(s.chats, isNotEmpty);
+    expect(s.link, LinkState.offline);
+    proxy.down = false;
+    await until(() => s.link == LinkState.online, 'подключение после появления связи');
+    proxy.cut();
+    await until(() => s.link != LinkState.online, 'обрыв замечен');
+    proxy.down = false;
+    await until(() => s.link == LinkState.online, 'переподключение');
+    expect(s.phase, Phase.signedIn);
+    stop(s);
+  });
+
+  test('выход по своей воле отзывает ключ устройства на сервере', () async {
+    final s = session();
+    await s.start();
+    await until(() => s.link == LinkState.online, 'подключение');
+    final key = (jsonDecode(store.values['device_key']!) as Map)['key'] as String;
+    final id = store.values['device_id']!;
+    await s.logout(intentional: true);
+    expect(s.phase, Phase.signedOut);
+    expect(store.values.keys, isNot(contains('session')));
+    expect(store.values.keys, isNot(contains('device_key')));
+    final again = await api.send(address, 'POST', '/auth/device-login', body: {'key': key, 'device': {'id': id, 'name': 'test'}});
+    expect(again.status, 401);
+  });
+
+  test('временный пароль: пока не сменён, дальше не пускают; после смены — связь и ключ', () async {
+    final admin = await tokenOf('admin', accounts['admin'] as String);
+    final name = 'temp${DateTime.now().millisecondsSinceEpoch}';
+    final created = await api.send(address, 'POST', '/users', token: admin, body: {'username': name, 'password': 'Temp-12345678', 'display_name': 'Временный'});
+    expect(created.ok, isTrue, reason: '${created.data}');
+    // Требование сменить пароль сервер ставит только начальному администратору: для проверки — прямо в тестовой базе
+    final marked = await Process.run('sqlite3', ['.testdata/chat.db', "UPDATE users SET must_change_password = 1 WHERE username = '$name'"]);
+    expect(marked.exitCode, 0, reason: '${marked.stderr}');
+    final own = MemorySecretStore();
+    final s = session(own);
+    await s.start();
+    expect(await s.login(via(), name, 'Temp-12345678'), isNull);
+    expect(s.phase, Phase.passwordChange);
+    expect(s.link, LinkState.offline);
+    expect(await s.changePassword('не тот', 'New-12345678'), isNotNull);
+    expect(await s.changePassword('Temp-12345678', 'New-12345678'), isNull);
+    expect(s.phase, Phase.signedIn);
+    await until(() => s.link == LinkState.online && own.values.containsKey('device_key'), 'связь и ключ устройства');
+    await api.send(address, 'DELETE', '/users/${s.userId}', token: admin);
+    await until(() => s.phase == Phase.signedOut, 'удалённую учётную запись выбрасывает');
+  });
+}

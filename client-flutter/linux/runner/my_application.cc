@@ -1,12 +1,8 @@
 #include "my_application.h"
 
-#include <cstdlib>
-
-#include <desktop_multi_window/desktop_multi_window_plugin.h>
 #include <flutter_linux/flutter_linux.h>
 
 #include "flutter/generated_plugin_registrant.h"
-#include "probe_native.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -26,9 +22,7 @@ static void my_application_activate(GApplication* application) {
 
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
-  // PROBE_WIDTH — для замеров: ширина окна, при которой лента равна ленте нынешнего клиента
-  const gchar* width = g_getenv("PROBE_WIDTH");
-  gtk_window_set_default_size(window, width ? atoi(width) : 1280, 720);
+  gtk_window_set_default_size(window, 1280, 720);
 
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and
@@ -39,11 +33,9 @@ static void my_application_activate(GApplication* application) {
   // gtk_header_bar_set_show_close_button(header_bar, TRUE);
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
-  gtk_window_set_title(window, "electron_messenger");
+  gtk_window_set_title(window, "Electron");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
-  // Для сравнения: PROBE_SKIA=1 рисует прежним движком Skia вместо Impeller
-  if (g_getenv("PROBE_SKIA")) fl_dart_project_set_enable_impeller(project, FALSE);
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 
@@ -63,12 +55,6 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
-  register_probe_spellcheck(view);
-  // Второе окно — отдельный экземпляр Flutter: плагины регистрируются в нём заново
-  desktop_multi_window_plugin_set_window_created_callback([](FlPluginRegistry* registry) {
-    fl_register_plugins(registry);
-    register_probe_window(FL_VIEW(registry));
-  });
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

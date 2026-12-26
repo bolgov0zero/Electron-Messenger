@@ -1,0 +1,51 @@
+// Проверка сборки без участия человека. Есть только при --dart-define=SMOKE=true, в обычной сборке выключена.
+//   CHAT_SMOKE_SERVER/USER/PASSWORD — войти, если нет сохранённого входа (только тестовая учётная запись)
+//   CHAT_SMOKE_SECONDS — через сколько секунд сохранить снимок (CHAT_SMOKE_SHOT) и выйти
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'core/account_session.dart';
+
+const smokeEnabled = bool.fromEnvironment('SMOKE');
+
+void runSmoke(AccountSession account, GlobalKey shot) {
+  final env = Platform.environment;
+  var last = '';
+  var tried = false;
+  account.addListener(() {
+    final now = 'вход=${account.phase.name} связь=${account.link.name} чатов=${account.chats.length}';
+    if (now != last) stdout.writeln('SMOKE $now');
+    last = now;
+    final server = env['CHAT_SMOKE_SERVER'];
+    if (account.phase == Phase.signedOut && server != null && !tried) {
+      tried = true;
+      unawaited(account.login(server, env['CHAT_SMOKE_USER'] ?? '', env['CHAT_SMOKE_PASSWORD'] ?? '').then((error) {
+        if (error != null) stdout.writeln('SMOKE ошибка входа: $error');
+      }));
+    } else if (account.phase == Phase.signedIn && !tried) {
+      tried = true;
+      stdout.writeln('SMOKE вход восстановлен без пароля: ${account.session!.username}');
+    }
+  });
+  account.events.listen((e) {
+    if (e['type'] != 'message') return;
+    final m = e['message'] as Map<String, dynamic>;
+    stdout.writeln('SMOKE получено сообщение от ${m['sender_name']}: ${m['text']}');
+  });
+
+  final seconds = int.tryParse(env['CHAT_SMOKE_SECONDS'] ?? '');
+  if (seconds == null) return;
+  Timer(Duration(seconds: seconds), () async {
+    final path = env['CHAT_SMOKE_SHOT'];
+    final boundary = shot.currentContext?.findRenderObject();
+    if (path != null && boundary is RenderRepaintBoundary) {
+      final png = await (await boundary.toImage()).toByteData(format: ui.ImageByteFormat.png);
+      File(path).writeAsBytesSync(png!.buffer.asUint8List());
+    }
+    exit(0);
+  });
+}

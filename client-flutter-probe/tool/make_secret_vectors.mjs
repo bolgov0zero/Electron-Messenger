@@ -1,6 +1,6 @@
 // Тестовые примеры шифрования секретных чатов для проверки нового клиента.
 // Функции не переписаны, а берутся из client/src/app.js как есть: так примеры совпадают с тем, что делает нынешний клиент.
-// Все ключи, коды и тексты здесь выдуманные. Запуск: node client-flutter/tool/make_secret_vectors.mjs
+// Все ключи, коды и тексты здесь выдуманные. Запуск: node client-flutter-probe/tool/make_secret_vectors.mjs
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { webcrypto } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -81,7 +81,7 @@ const out = {
   grants,
 };
 
-const dir = join(root, 'client-flutter/test/vectors');
+const dir = join(root, 'client-flutter-probe/test/vectors');
 mkdirSync(dir, { recursive: true });
 writeFileSync(join(dir, 'secret.json'), JSON.stringify(out, null, 2) + '\n');
 console.log(`Готово: сообщений ${messages.length}, файл 1, выдач доступа ${grants.length}`);

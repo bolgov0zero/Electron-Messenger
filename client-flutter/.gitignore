@@ -49,6 +49,3 @@ app.*.map.json
 
 # Данные локального тестового сервера (пароли, база)
 /.testdata/
-
-# Растровый набор эмодзи для Windows собирается tool/make_emoji_fonts.swift
-/windows/emoji/*.ttf

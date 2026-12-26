@@ -1,0 +1,145 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+enum LinkState { offline, connecting, online }
+
+/// Соединение /ws с переподключением — поведение connectWS() в app.js: пауза 1, 2, 3… до 10 секунд,
+/// свой ping раз в 20 секунд (без ответа соединение считается мёртвым), код 1008 — сессия недействительна.
+class ChatSocket {
+  ChatSocket({
+    required this.url,
+    required this.onEvent,
+    required this.onRejected,
+    this.onState,
+    this.onOpen,
+    this.pingEvery = const Duration(seconds: 20),
+    this.retryStep = const Duration(seconds: 1),
+  });
+
+  /// Каждый раз заново: токен мог смениться.
+  final Uri Function() url;
+  final void Function(Map<String, dynamic> event) onEvent;
+  final void Function() onRejected;
+  final void Function(LinkState state)? onState;
+  final void Function()? onOpen;
+  final Duration pingEvery;
+  final Duration retryStep;
+
+  WebSocket? _socket;
+  Timer? _ping, _retry;
+  var _attempt = 0;
+  var _pong = true;
+  var _closed = true;
+  var _generation = 0; // отличает нынешнее соединение от заменённых
+  LinkState state = LinkState.offline;
+
+  Duration get nextDelay => retryStep * _attempt.clamp(1, 10);
+
+  void connect() {
+    _closed = false;
+    _open();
+  }
+
+  Future<void> _open() async {
+    _retry?.cancel();
+    _ping?.cancel();
+    final generation = ++_generation;
+    unawaited(_socket?.close());
+    _socket = null;
+    _set(LinkState.connecting);
+    final WebSocket socket;
+    try {
+      socket = await WebSocket.connect(url().toString()).timeout(const Duration(seconds: 15));
+    } catch (_) {
+      if (generation == _generation && !_closed) _later();
+      return;
+    }
+    if (generation != _generation || _closed) {
+      unawaited(socket.close());
+      return;
+    }
+    _socket = socket;
+    _attempt = 0;
+    _pong = true;
+    _set(LinkState.online);
+    socket.listen(
+      (data) {
+        if (generation != _generation || data is! String) return;
+        final Object? event;
+        try {
+          event = jsonDecode(data);
+        } on FormatException {
+          return;
+        }
+        if (event is! Map<String, dynamic>) return;
+        if (event['type'] == 'pong') {
+          _pong = true;
+        } else {
+          onEvent(event);
+        }
+      },
+      onError: (_) {},
+      onDone: () => _lost(generation, socket.closeCode),
+      cancelOnError: false,
+    );
+    _ping = Timer.periodic(pingEvery, (_) {
+      if (!_pong) {
+        // Зомби-соединение (сон, обрыв VPN): закрытие не дождётся ответа, переподключаемся сразу
+        _lost(generation, null);
+        return;
+      }
+      _pong = false;
+      send({'type': 'ping'});
+    });
+    onOpen?.call();
+  }
+
+  void _lost(int generation, int? code) {
+    if (generation != _generation || _closed) return;
+    _generation++;
+    _ping?.cancel();
+    unawaited(_socket?.close());
+    _socket = null;
+    if (code == WebSocketStatus.policyViolation) {
+      close();
+      onRejected();
+      return;
+    }
+    _later();
+  }
+
+  void _later() {
+    _set(LinkState.offline);
+    _attempt++;
+    _retry = Timer(nextDelay, _open);
+  }
+
+  bool send(Map<String, dynamic> message) {
+    final socket = _socket;
+    if (socket == null || socket.readyState != WebSocket.open) return false;
+    socket.add(jsonEncode(message));
+    return true;
+  }
+
+  /// Переподключиться сейчас, не дожидаясь паузы (вернулись из сна, окно получило фокус).
+  void retryNow() {
+    if (!_closed && state == LinkState.offline) _open();
+  }
+
+  void close() {
+    _closed = true;
+    _generation++;
+    _ping?.cancel();
+    _retry?.cancel();
+    unawaited(_socket?.close());
+    _socket = null;
+    _set(LinkState.offline);
+  }
+
+  void _set(LinkState next) {
+    if (state == next) return;
+    state = next;
+    onState?.call(next);
+  }
+}

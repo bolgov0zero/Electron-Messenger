@@ -1,0 +1,422 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+
+import '../platform/system_info.dart';
+import 'api.dart';
+import 'chat_cache.dart';
+import 'models.dart';
+import 'secret_store.dart';
+import 'server_address.dart';
+import 'socket.dart';
+
+enum Phase { loading, signedOut, passwordChange, signedIn }
+
+const clientVersion = '4.0.0-dev';
+
+/// Всё, что относится к одной учётной записи: вход, ключ устройства, соединение, список чатов.
+/// Правила входа и продления — как в client/src/app.js (keyRotate, refreshToken, logout, connectWS).
+class AccountSession extends ChangeNotifier {
+  AccountSession({
+    required this.store,
+    required this.cache,
+    required this.system,
+    ApiClient? api,
+    this.refreshEvery = const Duration(hours: 24),
+    this.pingEvery = const Duration(seconds: 20),
+    this.retryStep = const Duration(seconds: 1),
+    this.log,
+  }) : api = api ?? ApiClient();
+
+  final SecretStore store;
+  final ChatCache cache;
+  final SystemInfo system;
+  final ApiClient api;
+  final Duration refreshEvery, pingEvery, retryStep;
+  final void Function(String message)? log;
+
+  Phase phase = Phase.loading;
+  Session? session;
+  List<Chat> chats = const [];
+  LinkState link = LinkState.offline;
+  String lastServer = '';
+  String lastUsername = '';
+
+  /// События сокета для тех, кому нужно больше, чем список чатов (лента, уведомления).
+  Stream<Map<String, dynamic>> get events => _events.stream;
+  final _events = StreamController<Map<String, dynamic>>.broadcast();
+
+  ChatSocket? _socket;
+  Timer? _refresh, _reload, _status;
+  Future<bool>? _keyOperation;
+  var _viewing = true;
+  var _epoch = 0; // растёт при выходе: ответы прежнего входа не применяются
+  var _disposed = false;
+
+  int get userId => session!.userId;
+  ServerAddress get _server => ServerAddress.parse(session!.server);
+
+  // ── Запуск и вход ──
+
+  /// Сохранённый вход показывается сразу (и без связи — из кэша), затем вход по ключу устройства, иначе окно входа.
+  Future<void> start() async {
+    final last = _decode(await store.read('last'));
+    lastServer = last['server'] as String? ?? '';
+    lastUsername = last['username'] as String? ?? '';
+    final saved = Session.fromJson(_decode(await store.read('session')));
+    if (saved != null) {
+      _enter(saved);
+      return;
+    }
+    if (await keyLogin()) return;
+    _show(Phase.signedOut);
+  }
+
+  Map<String, dynamic> _decode(String? json) {
+    if (json == null) return const {};
+    try {
+      final value = jsonDecode(json);
+      return value is Map<String, dynamic> ? value : const {};
+    } on FormatException {
+      return const {};
+    }
+  }
+
+  Map<String, dynamic> get _device => {
+        'name': system.name,
+        'os': system.os,
+        'os_user': system.osUser,
+        'ha': false,
+      };
+
+  /// Номер установки: один на компьютер, переживает выход из учётной записи.
+  Future<Map<String, dynamic>> _devicePayload() async {
+    var id = await store.read('device_id');
+    if (id == null) {
+      id = _randomId();
+      await store.write('device_id', id);
+    }
+    return {..._device, 'id': id};
+  }
+
+  String _randomId() {
+    final random = Random.secure();
+    final bytes = List.generate(16, (_) => random.nextInt(256));
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+
+  /// Вход по паролю. Возвращает текст ошибки или null.
+  Future<String?> login(String serverInput, String username, String password) async {
+    final server = ServerAddress.parse(serverInput);
+    username = username.trim();
+    if (server.isEmpty || username.isEmpty || password.isEmpty) return 'Заполните все поля';
+    final r = await api.send(server, 'POST', '/auth/login',
+        body: {'username': username, 'password': password, 'device': await _devicePayload()});
+    if (r.unreachable) return 'Не удалось подключиться к серверу';
+    final token = r.map['token'], user = r.map['user'];
+    if (token is! String || user is! Map<String, dynamic>) return r.error ?? 'Неверный логин или пароль';
+    lastUsername = username;
+    await _storeKey(server.value, r.map);
+    _enter(Session(server: server.value, token: token, user: user));
+    await _saveSession();
+    return null;
+  }
+
+  /// Обязательная смена временного пароля. Возвращает текст ошибки или null.
+  Future<String?> changePassword(String oldPassword, String newPassword) async {
+    final r = await request('POST', '/users/me/password', {'old_password': oldPassword, 'new_password': newPassword});
+    if (r.unreachable) return 'Не удалось подключиться к серверу';
+    if (!r.ok) return r.error ?? 'Не удалось сменить пароль';
+    session = session!.copyWith(user: {...session!.user, 'must_change_password': false});
+    await _saveSession();
+    _show(Phase.signedIn);
+    _connect();
+    await _ensureKey();
+    return null;
+  }
+
+  void _enter(Session next) {
+    session = next;
+    lastServer = next.server;
+    chats = cache.load(server: next.server, userId: next.userId);
+    _refresh?.cancel();
+    _refresh = Timer.periodic(refreshEvery, (_) => refreshToken());
+    unawaited(store.write('last', jsonEncode({'server': next.server, 'username': next.username})));
+    if (next.mustChangePassword) {
+      _show(Phase.passwordChange);
+      return;
+    }
+    _show(Phase.signedIn);
+    unawaited(_verifyThenConnect());
+  }
+
+  /// Как bootSession() в app.js: сначала проверить сохранённый вход обычным запросом. Иначе просроченный токен
+  /// получил бы от сокета отказ 1008, а это выход со стиранием ключа устройства. Без связи остаётся список из кэша.
+  Future<void> _verifyThenConnect() async {
+    final epoch = _epoch;
+    for (var attempt = 1; epoch == _epoch && session != null && !_disposed; attempt++) {
+      final r = await api.send(_server, 'GET', '/users/presence', token: session!.token);
+      if (epoch != _epoch || session == null || _disposed) return;
+      if (r.ok) return _connect();
+      if (r.status == 401) {
+        if (const ['revoked', 'banned', 'user_not_found'].contains(r.code)) return logout();
+        if (await keyLogin()) return _connect();
+        if (epoch != _epoch) return;
+        // Токен не принят: окно входа, ключ устройства не трогаем
+        _epoch++;
+        session = null;
+        await store.delete('session');
+        return _show(Phase.signedOut);
+      }
+      log?.call('проверка входа: нет ответа от сервера, попытка $attempt');
+      await Future<void>.delayed(retryStep * min(attempt + 2, 5));
+    }
+  }
+
+  Future<void> _saveSession() async {
+    final s = session;
+    if (s != null) await store.write('session', jsonEncode(s.toJson()));
+  }
+
+  // ── Ключ устройства ──
+
+  Future<void> _storeKey(String server, Map<String, dynamic> reply) async {
+    final key = reply['device_key'];
+    if (key is String) await store.write('device_key', jsonEncode({'server': server, 'key': key}));
+  }
+
+  /// Обмен ключа устройства на новый и новый токен. Один обмен за раз: два параллельных оставили бы не тот ключ,
+  /// и сервер принял бы это за копию.
+  Future<bool> keyLogin() => _keyOperation ??= _rotate().whenComplete(() => _keyOperation = null);
+
+  Future<bool> _rotate() async {
+    final saved = _decode(await store.read('device_key'));
+    final key = saved['key'], server = saved['server'];
+    if (key is! String || server is! String) return false;
+    if (session != null && session!.server != server) return false; // ключ от другого сервера
+    final epoch = _epoch;
+    final r = await api.send(ServerAddress.parse(server), 'POST', '/auth/device-login',
+        body: {'key': key, 'device': await _devicePayload()});
+    if (epoch != _epoch) return false;
+    final token = r.map['token'], user = r.map['user'];
+    if (r.ok && token is String && user is Map<String, dynamic>) {
+      await _storeKey(server, r.map);
+      final current = session;
+      if (current != null && current.server == server) {
+        session = current.copyWith(token: token, user: user);
+      } else {
+        _enter(Session(server: server, token: token, user: user));
+      }
+      await _saveSession();
+      return true;
+    }
+    if (r.status == 401) await store.delete('device_key'); // отозван, не найден, истёк или использован повторно
+    return false;
+  }
+
+  /// Ключ по действующему входу: если его нет (вход перенесён или сменили пароль).
+  Future<void> _ensureKey() async {
+    final s = session;
+    if (s == null || _decode(await store.read('device_key'))['server'] == s.server) return;
+    final r = await request('POST', '/auth/device-keys', {'device': await _devicePayload(), 'device_key': true});
+    if (!r.ok || session?.server != s.server) return;
+    await _storeKey(s.server, r.map);
+    final token = r.map['token'];
+    if (token is String) {
+      session = session!.copyWith(token: token);
+      await _saveSession();
+    }
+  }
+
+  /// Продление токена: раз в сутки и после подключения, чтобы срок не подходил к концу незаметно.
+  Future<bool> refreshToken() async {
+    final s = session;
+    if (s == null) return false;
+    if (await keyLogin()) return true;
+    final epoch = _epoch;
+    final r = await api.send(_server, 'GET', '/auth/refresh', token: s.token);
+    final token = r.map['token'];
+    if (epoch != _epoch || !r.ok || token is! String) return false;
+    session = session!.copyWith(token: token);
+    await _saveSession();
+    return true;
+  }
+
+  // ── Запросы ──
+
+  /// Запрос от имени вошедшего. Выход — только когда вход действительно недействителен: прочие отказы
+  /// (сервер поднимается, база недоступна) вход не сбрасывают.
+  Future<ApiResult> request(String method, String path, [Object? body]) => _request(method, path, body, false);
+
+  Future<ApiResult> _request(String method, String path, Object? body, bool retried) async {
+    final s = session;
+    if (s == null) return const ApiResult(401);
+    final epoch = _epoch;
+    final r = await api.send(_server, method, path, body: body, token: s.token);
+    if (epoch != _epoch) return const ApiResult(401);
+    if (r.status == 401) {
+      if (const ['revoked', 'banned', 'user_not_found'].contains(r.code)) {
+        await logout();
+      } else if (r.code == 'expired' && !retried) {
+        if (await refreshToken()) return _request(method, path, body, true);
+        await logout();
+      }
+    }
+    return r;
+  }
+
+  // ── Соединение ──
+
+  void _connect() {
+    _socket?.close();
+    final socket = ChatSocket(
+      url: () => _server.socket(session!.token),
+      onEvent: _onEvent,
+      onRejected: () {
+        log?.call('сервер закрыл соединение: вход недействителен');
+        unawaited(logout());
+      },
+      onState: (state) {
+        link = state;
+        _notify();
+      },
+      onOpen: _onOpen,
+      pingEvery: pingEvery,
+      retryStep: retryStep,
+    );
+    _socket = socket;
+    socket.connect();
+  }
+
+  void _onOpen() {
+    unawaited(loadChats());
+    unawaited(refreshToken().then((_) => _ensureKey()));
+    // Статус — чуть позже: сразу после запуска окно ещё может считаться скрытым
+    _status?.cancel();
+    _status = Timer(const Duration(milliseconds: 300), _sendStatus);
+    _socket?.send({
+      'type': 'client_info',
+      'clientVersion': clientVersion,
+      'hostname': system.name,
+      'osPlatform': system.os,
+      'osRelease': system.osRelease,
+      'installScope': null,
+    });
+  }
+
+  void _sendStatus() => _socket?.send({'type': 'set_status', 'status': _viewing ? 'online' : 'away'});
+
+  /// Человек смотрит в окно или нет.
+  set viewing(bool value) {
+    if (_viewing == value) return;
+    _viewing = value;
+    _sendStatus();
+    if (value) _socket?.retryNow();
+  }
+
+  bool send(Map<String, dynamic> message) => _socket?.send(message) ?? false;
+
+  /// События сервера, после которых список чатов надо перечитать.
+  static const _changesList = {
+    'message_edited',
+    'message_deleted',
+    'chat_updated',
+    'chat_deleted',
+    'chat_cleared',
+    'chat_read',
+    'reload_chats',
+    'user_updated',
+    'directory_changed',
+    'perms',
+  };
+
+  void _onEvent(Map<String, dynamic> event) {
+    final type = event['type'] as String? ?? '';
+    if (type == 'message') {
+      final message = event['message'] as Map<String, dynamic>?;
+      if (message == null) return;
+      if ((message['sender_id'] as num?)?.toInt() != userId) send({'type': 'delivered', 'message_id': message['id']});
+      final next = applyMessage(chats, message, userId);
+      if (next == null) {
+        _reloadSoon();
+      } else {
+        chats = next;
+        _saveCache();
+        _notify();
+      }
+    } else if (type == 'force_logout') {
+      unawaited(logout(intentional: true)); // администратор удалил или выгнал: как в нынешнем клиенте
+    } else if (_changesList.contains(type)) {
+      _reloadSoon();
+    }
+    _events.add(event);
+  }
+
+  // Несколько событий подряд не должны перечитывать список столько же раз
+  void _reloadSoon() {
+    _reload?.cancel();
+    _reload = Timer(const Duration(milliseconds: 300), () => unawaited(loadChats()));
+  }
+
+  Future<void> loadChats() async {
+    final r = await request('GET', '/chats');
+    final data = r.data;
+    if (!r.ok || data is! List) return;
+    chats = [for (final c in data.cast<Map<String, dynamic>>()) Chat(c)];
+    _saveCache();
+    _notify();
+  }
+
+  void _saveCache() {
+    final s = session;
+    if (s != null) cache.save(chats, server: s.server, userId: s.userId);
+  }
+
+  // ── Выход ──
+
+  /// [intentional] — человек вышел сам: ключ этого устройства отзывается и на сервере.
+  Future<void> logout({bool intentional = false}) async {
+    if (session == null) return;
+    _epoch++;
+    final server = _server;
+    session = null;
+    _socket?.close();
+    _socket = null;
+    _refresh?.cancel();
+    _reload?.cancel();
+    _status?.cancel();
+    chats = const [];
+    final key = _decode(await store.read('device_key'))['key'];
+    await store.delete('device_key');
+    await store.delete('session');
+    cache.clear();
+    _show(Phase.signedOut);
+    if (intentional && key is String) await api.send(server, 'POST', '/auth/device-logout', body: {'key': key});
+  }
+
+  void _show(Phase next) {
+    phase = next;
+    _notify();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _epoch++;
+    _socket?.close();
+    _refresh?.cancel();
+    _reload?.cancel();
+    _status?.cancel();
+    _events.close();
+    super.dispose();
+  }
+}

@@ -1,0 +1,80 @@
+/// Вход в том же виде, в каком его хранит нынешний клиент (session.bin): так проще перенести при переходе.
+class Session {
+  const Session({required this.server, required this.token, required this.user, this.settings});
+
+  final String server;
+  final String token;
+  final Map<String, dynamic> user;
+  final Object? settings;
+
+  int get userId => (user['id'] as num).toInt();
+  String get username => user['username'] as String? ?? '';
+  String get displayName => user['display_name'] as String? ?? username;
+  bool get mustChangePassword => user['must_change_password'] == true;
+
+  Session copyWith({String? token, Map<String, dynamic>? user}) =>
+      Session(server: server, token: token ?? this.token, user: user ?? this.user, settings: settings);
+
+  Map<String, dynamic> toJson() => {'server': server, 'token': token, 'user': user, 'settings': settings};
+
+  static Session? fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) return null;
+    final server = json['server'], token = json['token'], user = json['user'];
+    if (server is! String || token is! String || user is! Map<String, dynamic> || user['id'] is! num) return null;
+    return Session(server: server, token: token, user: user, settings: json['settings']);
+  }
+}
+
+/// Чат из GET /chats. Поля сервера сохраняются как есть: следующие этапы возьмут из них больше, чем нужно сейчас.
+class Chat {
+  const Chat(this.json);
+
+  final Map<String, dynamic> json;
+
+  int get id => (json['id'] as num).toInt();
+  String get type => json['type'] as String? ?? 'direct';
+  bool get secret => json['is_secret'] == 1 || json['is_secret'] == true;
+  int get unread => (json['unread'] as num?)?.toInt() ?? 0;
+  Map<String, dynamic>? get lastMessage => json['last_message'] as Map<String, dynamic>?;
+  int get lastSentAt => (lastMessage?['sent_at'] as num?)?.toInt() ?? 0;
+
+  /// Как chatName() в app.js: у группы и комнаты своё имя, у личного чата — имя собеседника.
+  String title(int myId) {
+    if (type == 'group') return json['name'] as String? ?? 'Группа';
+    if (type == 'room') return json['name'] as String? ?? 'Комната';
+    for (final m in (json['members'] as List?)?.cast<Map<String, dynamic>>() ?? const <Map<String, dynamic>>[]) {
+      if ((m['id'] as num?)?.toInt() != myId) return m['display_name'] as String? ?? 'Чат';
+    }
+    return 'Чат';
+  }
+
+  /// Строка под названием чата. Содержимое секретных чатов в списке не показывается никогда.
+  String preview(int myId) {
+    final m = lastMessage;
+    if (secret) return m == null ? '' : 'Секретное сообщение';
+    if (m == null) return '';
+    if (m['deleted'] == 1 || m['deleted'] == true) return 'Сообщение удалено';
+    var text = (m['text'] as String? ?? '').replaceAllMapped(RegExp(r'\|\|(?! )([^|\n]*[^|\n ])\|\|'), (s) => '▒' * s[1]!.length);
+    if (text.isEmpty) {
+      final a = m['attachment'];
+      if (a is Map) text = a['gif'] != null ? 'GIF' : a['voice'] != null ? 'Голосовое сообщение' : 'Вложение';
+    }
+    final mine = (m['sender_id'] as num?)?.toInt() == myId;
+    final author = mine ? 'Вы' : type == 'direct' ? null : m['sender_name'] as String?;
+    return author == null ? text : '$author: $text';
+  }
+
+  Chat withLast(Map<String, dynamic> message, {required bool countUnread}) =>
+      Chat({...json, 'last_message': message, 'unread': countUnread ? unread + 1 : unread});
+}
+
+/// Что сделать со списком чатов по пришедшему сообщению. Возвращает null, если чата в списке нет и список надо перечитать.
+List<Chat>? applyMessage(List<Chat> chats, Map<String, dynamic> message, int myId) {
+  // Сообщение в теме комнаты относится к строке самой комнаты
+  final id = ((message['parent_id'] ?? message['chat_id']) as num?)?.toInt();
+  final i = chats.indexWhere((c) => c.id == id);
+  if (i < 0) return null;
+  final mine = (message['sender_id'] as num?)?.toInt() == myId;
+  final updated = chats[i].withLast(message, countUnread: !mine);
+  return [updated, ...chats.take(i), ...chats.skip(i + 1)];
+}
