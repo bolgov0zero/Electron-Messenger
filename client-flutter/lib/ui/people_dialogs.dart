@@ -20,6 +20,7 @@ import 'design/emoji.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
 import 'dialogs.dart';
+import 'guest_links.dart';
 import 'nav.dart';
 import 'settings/kit.dart';
 
@@ -60,7 +61,7 @@ class WindowCard extends StatelessWidget {
       height: height == null ? null : (height! > window.height - 24 ? window.height - 24 : height),
       constraints: BoxConstraints(maxHeight: window.height - 24),
       clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(24), boxShadow: t.popShadow),
+      decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(22), boxShadow: t.popShadow),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: height == null ? MainAxisSize.min : MainAxisSize.max, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 18, 18, 10),
@@ -921,13 +922,21 @@ class _GroupState extends State<_Group> {
           Flexible(child: Line(chat.title(me), uiText(20, 700, t.text, line: 26))),
           if (canRename) ...[
             const SizedBox(width: 6),
-            IconBtn(
-                tooltip: 'Переименовать',
-                icon: (color) => Ic(AppIcon.pencil, size: 14, color: color),
+            Tooltip(
+              message: 'Переименовать',
+              child: Hover(
                 onTap: () => setState(() {
-                      _name.text = chat.title(me);
-                      _renaming = true;
-                    })),
+                  _name.text = chat.title(me);
+                  _renaming = true;
+                }),
+                builder: (context, hovered) => Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(color: hovered ? t.sel : t.surf2, borderRadius: BorderRadius.circular(10)),
+                  child: Center(child: Ic(AppIcon.pencil, size: 14, color: hovered ? t.text : t.text2)),
+                ),
+              ),
+            ),
           ],
         ]),
       Text('${membersLabel(members.length)} · $online в сети', textAlign: TextAlign.center, style: uiText(12.5, 400, t.text2, line: 17), textScaler: TextScaler.noScaling),
@@ -938,6 +947,11 @@ class _GroupState extends State<_Group> {
               _picked.clear();
               _search.clear();
             })),
+        const SizedBox(height: 6),
+      ],
+      // Ссылку для человека без учётной записи создаёт хозяин группы или администратор (в комнате — администратор)
+      if (!chat.mirror && (room ? account.announcements.rights['is_admin'] == true || account.session?.user['is_admin'] == true : boss)) ...[
+        ActionRow(icon: AppIcon.link, label: 'Гостевая ссылка', onTap: () => unawaited(guestLinksDialog(context, account, chat.id, chat.title(me)))),
         const SizedBox(height: 6),
       ],
       if (!room) ...[
@@ -1143,7 +1157,7 @@ class ActionRow extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(child: Line(label, uiText(13, 600, color, line: 17))),
-          Ic(AppIcon.next, size: 14, color: danger ? t.danger : t.muted),
+          Ic(AppIcon.next, size: 14, color: t.muted),
         ]),
       ),
     );

@@ -16,6 +16,7 @@ import 'emoji_picker.dart';
 import 'nav.dart';
 import 'people_dialogs.dart';
 import 'folders.dart';
+import 'guest_links.dart';
 import 'announce.dart';
 import 'settings/panes.dart';
 import 'sidebar.dart';
@@ -69,6 +70,7 @@ class _HomePageState extends State<HomePage> {
         'profile' => profileDialog(context, account, id, _nav),
         'group' => groupDialog(context, account, id, _nav),
         'foldernew' => folderDialog(context, account),
+        'guest' => guestLinksDialog(context, account, id, account.findChat(id)?.title(account.userId) ?? ''),
         'announce' => announceDialog(context, account),
         'anpick' => announceDialog(context, account, preset: 'pick'),
         'anpopupkind' => announceDialog(context, account, preset: 'popup'),
