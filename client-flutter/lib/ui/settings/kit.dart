@@ -221,12 +221,12 @@ Widget Function(Color) segmentLabel(String text, [AppIcon? icon]) => (color) => 
 
 /// Поле ввода настроек (.cs-inp): фон surf2, высота 40, при фокусе — кольцо акцента.
 class SettingsField extends StatefulWidget {
-  const SettingsField({super.key, required this.controller, this.placeholder = '', this.secret = false, this.trailing, this.onChanged, this.onSubmitted, this.bad = false, this.maxLength, this.autofocus = false});
+  const SettingsField({super.key, required this.controller, this.placeholder = '', this.secret = false, this.trailing, this.onChanged, this.onSubmitted, this.bad = false, this.maxLength, this.autofocus = false, this.leading});
 
   final TextEditingController controller;
   final String placeholder;
   final bool secret, bad, autofocus;
-  final Widget? trailing;
+  final Widget? trailing, leading;
   final ValueChanged<String>? onChanged;
   final VoidCallback? onSubmitted;
   final int? maxLength;
@@ -265,6 +265,7 @@ class _SettingsFieldState extends State<SettingsField> {
         boxShadow: focused && !widget.bad ? [BoxShadow(color: t.accentSoft, spreadRadius: 3)] : null,
       ),
       child: Row(children: [
+        if (widget.leading != null) ...[widget.leading!, const SizedBox(width: 8)],
         Expanded(
           child: TextField(
             controller: widget.controller,

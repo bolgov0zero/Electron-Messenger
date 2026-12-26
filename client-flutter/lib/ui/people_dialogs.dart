@@ -39,7 +39,10 @@ Future<T?> showWindow<T>(BuildContext context, Widget Function(BuildContext cont
 
 /// Карточка окна с заголовком и крестиком.
 class WindowCard extends StatelessWidget {
-  const WindowCard({super.key, required this.title, required this.child, this.width = 400, this.height, this.onBack, this.subtitle});
+  const WindowCard({super.key, required this.title, required this.child, this.width = 440, this.height, this.onBack, this.subtitle, this.step});
+
+  /// «Шаг 2 из 2» справа в заголовке.
+  final String? step;
 
   final String title;
   final String? subtitle;
@@ -60,7 +63,7 @@ class WindowCard extends StatelessWidget {
       decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(24), boxShadow: t.popShadow),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: height == null ? MainAxisSize.min : MainAxisSize.max, children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(22, 18, 18, 8),
+          padding: const EdgeInsets.fromLTRB(24, 18, 18, 10),
           child: Row(children: [
             if (onBack != null) ...[_round(t, AppIcon.back, onBack!), const SizedBox(width: 10)],
             Expanded(
@@ -69,6 +72,7 @@ class WindowCard extends StatelessWidget {
                 if (subtitle != null) Text(subtitle!, style: uiText(12, 400, t.muted, line: 16), textScaler: TextScaler.noScaling),
               ]),
             ),
+            if (step != null) Padding(padding: const EdgeInsets.only(right: 12), child: Text(step!, style: uiText(12, 400, t.muted, line: 16), textScaler: TextScaler.noScaling)),
             _round(t, AppIcon.close, () => Navigator.of(context).maybePop()),
           ]),
         ),
@@ -80,10 +84,10 @@ class WindowCard extends StatelessWidget {
   Widget _round(Tokens t, AppIcon icon, VoidCallback onTap) => Hover(
         onTap: onTap,
         builder: (context, hovered) => Container(
-          width: 30,
-          height: 30,
-          decoration: BoxDecoration(color: hovered ? t.sel : t.hover, shape: BoxShape.circle),
-          child: Center(child: Ic(icon, size: 14, color: hovered ? t.text : t.muted)),
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(color: hovered ? t.sel : t.surf2, borderRadius: BorderRadius.circular(12)),
+          child: Center(child: Ic(icon, size: 18, color: hovered ? t.text : t.text2)),
         ),
       );
 }
@@ -150,23 +154,18 @@ class _AddContactState extends State<_AddContact> {
           Text('Введите логин человека точно. Если он на другом сервере, укажите адрес: @сервер:логин. Он не узнает, что вы его добавили.',
               style: uiText(13, 400, t.text2, line: 19), textScaler: TextScaler.noScaling),
           const SizedBox(height: 14),
-          Row(children: [
-            Text('@', style: uiText(15, 600, t.muted, line: 20), textScaler: TextScaler.noScaling),
-            const SizedBox(width: 8),
-            Expanded(
-              child: SettingsField(
-                  controller: _login,
-                  placeholder: 'логин или сервер:логин',
-                  autofocus: true,
-                  bad: _error != null,
-                  onChanged: (value) {
-                    // «@» нарисована перед полем: вставленную со ссылкой убираем
-                    if (value.startsWith('@')) _login.text = value.replaceFirst(RegExp(r'^@+'), '');
-                    setState(() => _error = null);
-                  },
-                  onSubmitted: () => unawaited(_add())),
-            ),
-          ]),
+          SettingsField(
+              controller: _login,
+              leading: Text('@', style: uiText(14, 500, t.muted, line: 18), textScaler: TextScaler.noScaling),
+              placeholder: 'логин или сервер:логин',
+              autofocus: true,
+              bad: _error != null,
+              onChanged: (value) {
+                // «@» нарисована перед полем: вставленную со ссылкой убираем
+                if (value.startsWith('@')) _login.text = value.replaceFirst(RegExp(r'^@+'), '');
+                setState(() => _error = null);
+              },
+              onSubmitted: () => unawaited(_add())),
           const SizedBox(height: 8),
           Text(_error ?? 'Логин можно узнать у самого человека.', style: uiText(12, 400, _error == null ? t.muted : t.danger, line: 16), textScaler: TextScaler.noScaling),
           const SizedBox(height: 18),
@@ -226,7 +225,7 @@ class _Kind extends StatelessWidget {
 Future<void> chatKindDialog(BuildContext context, AccountSession account, int userId, Nav? nav) => showWindow<void>(
       context,
       (dialog) => WindowCard(
-        title: 'Новый чат',
+        title: 'Тип чата',
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -252,12 +251,16 @@ Future<void> chatKindDialog(BuildContext context, AccountSession account, int us
       ),
     );
 
-Future<void> newChatDialog(BuildContext context, AccountSession account, Nav? nav) => showWindow<void>(context, (_) => _NewChat(account: account, nav: nav, host: context));
+/// [step] — сразу второй шаг (для снимков): person или group.
+Future<void> newChatDialog(BuildContext context, AccountSession account, Nav? nav, {String? step}) =>
+    showWindow<void>(context, (_) => _NewChat(account: account, nav: nav, host: context, step: step));
 
 enum _Step { kind, person, group }
 
 class _NewChat extends StatefulWidget {
-  const _NewChat({required this.account, required this.nav, required this.host});
+  const _NewChat({required this.account, required this.nav, required this.host, this.step});
+
+  final String? step;
 
   final AccountSession account;
   final Nav? nav;
@@ -268,7 +271,7 @@ class _NewChat extends StatefulWidget {
 }
 
 class _NewChatState extends State<_NewChat> {
-  var _step = _Step.kind;
+  late var _step = _Step.values.asNameMap()[widget.step] ?? _Step.kind;
   final _search = TextEditingController(), _name = TextEditingController();
   final _picked = <int>{};
   String? _avatar;
@@ -323,7 +326,7 @@ class _NewChatState extends State<_NewChat> {
                 about: 'Сквозное шифрование, сообщения только на ваших устройствах',
                 onTap: () => showActionToast(widget.host, 'Секретные чаты в новом клиенте пока не открываются')),
             const SizedBox(height: 10),
-            _Kind(icon: AppIcon.people, title: 'Группа', about: 'Общий чат с несколькими участниками', onTap: () => setState(() => _step = _Step.group)),
+            _Kind(icon: AppIcon.people, title: 'Группа', about: 'Общая переписка с названием и участниками', onTap: () => setState(() => _step = _Step.group)),
           ]),
         ),
       );
@@ -337,8 +340,8 @@ class _NewChatState extends State<_NewChat> {
     ]..sort((a, b) => naturalCompare('${a['display_name']}', '${b['display_name']}'));
     return WindowCard(
       title: group ? 'Новая группа' : 'Личный чат',
-      subtitle: group ? 'Выбрано: ${_picked.length}' : null,
-      height: 560,
+      step: 'Шаг 2 из 2',
+      height: group ? 530 : 456,
       onBack: () => setState(() {
         _step = _Step.kind;
         _picked.clear();
@@ -357,7 +360,8 @@ class _NewChatState extends State<_NewChat> {
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(color: t.surf2, shape: BoxShape.circle),
                   child: _avatar == null
-                      ? Center(child: Ic(AppIcon.pencil, size: 16, color: hovered ? t.text : t.muted))
+                      // Пока фото нет — первая буква названия
+                      ? Avatar(size: 44, fontSize: 16, letters: _name.text.trim().isEmpty ? 'Г' : initials(_name.text), color: 'green')
                       : Image.memory(const _Base64().decode(_avatar!), fit: BoxFit.cover),
                 ),
               ),
@@ -367,7 +371,12 @@ class _NewChatState extends State<_NewChat> {
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: SettingsField(controller: _search, placeholder: 'Поиск...', autofocus: !group, onChanged: (_) => setState(() {})),
+          child: SettingsField(
+              controller: _search,
+              leading: Ic(AppIcon.search, size: 14, color: t.text2),
+              placeholder: 'Поиск по имени или логину',
+              autofocus: !group,
+              onChanged: (_) => setState(() {})),
         ),
         Expanded(
           child: people.isEmpty
@@ -392,11 +401,24 @@ class _NewChatState extends State<_NewChat> {
                     ),
                 ]),
         ),
-        if (group)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: SettingsButton(_busy ? 'Создаю…' : 'Создать группу', wide: true, kind: ButtonKind.solid, onTap: _name.text.trim().isNotEmpty && !_busy ? () => unawaited(_create()) : null),
-          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+          child: Row(children: [
+            Expanded(
+              child: Text(group ? (_picked.isEmpty ? 'Отметьте участников' : 'Выбрано: ${_picked.length}') : 'Нажмите на человека — откроется переписка',
+                  style: uiText(12, 400, t.muted, line: 16), textScaler: TextScaler.noScaling),
+            ),
+            if (group) ...[
+              SettingsButton('Назад', onTap: () => setState(() {
+                    _step = _Step.kind;
+                    _picked.clear();
+                    _search.clear();
+                  })),
+              const SizedBox(width: 8),
+              SettingsButton(_busy ? 'Создаю…' : 'Создать группу', kind: ButtonKind.solid, onTap: _name.text.trim().isNotEmpty && !_busy ? () => unawaited(_create()) : null),
+            ],
+          ]),
+        ),
       ]),
     );
   }
@@ -671,16 +693,16 @@ class _ProfileState extends State<_Profile> {
       if (tag != null && tag.isNotEmpty)
         Center(child: Padding(padding: const EdgeInsets.only(top: 6), child: Text(tag, style: uiText(11, 600, nameColor(avatarColorName(0, tag), t), line: 15), textScaler: TextScaler.noScaling))),
       const SizedBox(height: 14),
-      SettingsButton('Написать', wide: true, kind: ButtonKind.solid, icon: AppIcon.bubble, onTap: () {
+      ActionRow(icon: AppIcon.bubble, label: 'Написать', onTap: () {
         Navigator.of(context).pop();
         unawaited(_openDirect(account, widget.userId, widget.nav));
       }),
       if (canContact) ...[
-        const SizedBox(height: 8),
-        SettingsButton(u['contact'] == true ? 'Из контактов' : 'В контакты', wide: true, icon: AppIcon.userPlus, onTap: () => unawaited(_contact(u))),
+        const SizedBox(height: 6),
+        ActionRow(icon: AppIcon.userPlus, label: u['contact'] == true ? 'Из контактов' : 'В контакты', onTap: () => unawaited(_contact(u))),
       ],
-      const SizedBox(height: 8),
-      SettingsButton(blocked ? 'Разблокировать' : 'Заблокировать', wide: true, kind: blocked ? ButtonKind.secondary : ButtonKind.danger, icon: AppIcon.ban, onTap: () => unawaited(_block(u, blocked))),
+      const SizedBox(height: 6),
+      ActionRow(icon: AppIcon.ban, label: blocked ? 'Разблокировать' : 'Заблокировать', danger: !blocked, onTap: () => unawaited(_block(u, blocked))),
       if (blocked)
         Padding(
           padding: const EdgeInsets.only(top: 10),
@@ -720,19 +742,7 @@ class _ProfileState extends State<_Profile> {
             : MediaTab(key: ValueKey('$_tab-${direct!.id}'), account: account, chatId: direct.id, kind: _tab),
       ),
     ]);
-    return WindowCard(
-      title: 'Профиль',
-      width: 720,
-      height: 620,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SizedBox(width: 260, child: SingleChildScrollView(child: left)),
-          const SizedBox(width: 16),
-          Expanded(child: right),
-        ]),
-      ),
-    );
+    return WindowCard(title: 'Профиль', width: 896, height: 616, child: _Columns(left: left, right: right));
   }
 }
 
@@ -834,45 +844,19 @@ class _GroupState extends State<_Group> {
 
     final body = switch (_tab) {
       'members' => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SettingsField(controller: _search, leading: Ic(AppIcon.search, size: 14, color: t.text2), placeholder: 'Найти участника', onChanged: (_) => setState(() {})),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Row(children: [
-              Expanded(child: SettingsField(controller: _search, placeholder: 'Поиск участников', onChanged: (_) => setState(() {}))),
-              if (canEdit && !room) ...[
-                const SizedBox(width: 8),
-                SettingsButton('Добавить', icon: AppIcon.userPlus, onTap: () => setState(() {
-                      _adding = true;
-                      _picked.clear();
-                      _search.clear();
-                    })),
-              ],
-            ]),
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+            child: Text('УЧАСТНИКИ · ${members.length}', style: uiText(11.5, 600, t.muted, line: 15, spacing: .4), textScaler: TextScaler.noScaling),
           ),
           Expanded(
-            child: ListView(padding: const EdgeInsets.symmetric(horizontal: 8), children: [
-              for (final m in shown)
-                () {
-                  final id = (m['id'] as num).toInt();
-                  final person = account.person(id) ?? m;
-                  return PersonRow(
-                    account: account,
-                    person: person,
-                    onTap: () => unawaited(profileDialog(context, account, id, widget.nav)),
-                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Text(id == chat.createdBy ? 'создатель' : (id == me ? 'вы' : ''), style: uiText(11.5, 400, t.muted, line: 15), textScaler: TextScaler.noScaling),
-                      if (canEdit && !room && id != me && id != chat.createdBy) ...[
-                        const SizedBox(width: 6),
-                        IconBtn(
-                            tooltip: 'Убрать из группы',
-                            icon: (color) => Ic(AppIcon.close, size: 16, color: color),
-                            onTap: () async {
-                              if (!await confirmDialog(context, 'Убрать ${person['display_name']} из группы?', ok: 'Убрать')) return;
-                              _error(await account.removeMember(chat.id, id));
-                            }),
-                      ],
-                    ]),
-                  );
-                }(),
+            child: ListView(children: [
+              if (shown.isNotEmpty)
+                Container(
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(color: cardColor(t), borderRadius: BorderRadius.circular(16)),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [for (final m in shown) _member(t, chat, m, canEdit && !room)]),
+                ),
             ]),
           ),
         ]),
@@ -888,84 +872,157 @@ class _GroupState extends State<_Group> {
       _ => MediaTab(key: ValueKey(_tab), account: account, chatId: chat.id, kind: _tab),
     };
 
-    return WindowCard(
-      title: room ? 'Комната' : 'Группа',
-      width: 460,
-      height: 640,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Center(
-          child: Hover(
-            onTap: canEdit ? () => unawaited(_photo()) : null,
-            builder: (context, hovered) => ChatAvatar(account: account, chat: chat, myId: me, size: 84, fontSize: 28, dot: false),
+    Widget info(String label, String value) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(children: [
+            Text(label, style: uiText(13, 500, t.text, line: 17), textScaler: TextScaler.noScaling),
+            const SizedBox(width: 10),
+            Expanded(child: Text(value, textAlign: TextAlign.right, style: uiText(12.5, 400, t.text2, line: 17), textScaler: TextScaler.noScaling)),
+          ]),
+        );
+    final created = (chat.json['created_at'] as num?)?.toInt();
+    final left = Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Center(
+        child: Hover(
+          onTap: canEdit ? () => unawaited(_photo()) : null,
+          builder: (context, hovered) => SizedBox(
+            width: 88,
+            height: 88,
+            child: Stack(clipBehavior: Clip.none, children: [
+              ChatAvatar(account: account, chat: chat, myId: me, size: 88, fontSize: 30, dot: false),
+              if (canEdit)
+                Positioned(
+                  right: -2,
+                  bottom: -2,
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(color: t.accent, shape: BoxShape.circle, border: Border.all(color: t.sideBg, width: 3)),
+                    child: const Center(child: Ic(AppIcon.camera, size: 13, color: Colors.white)),
+                  ),
+                ),
+            ]),
           ),
         ),
-        const SizedBox(height: 10),
-        if (_renaming)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(children: [
-              Expanded(child: SettingsField(controller: _name, autofocus: true, maxLength: 60)),
-              const SizedBox(width: 8),
-              SettingsButton('Сохранить', kind: ButtonKind.solid, onTap: () async {
-                final name = _name.text.trim();
-                if (name.isNotEmpty && name != chat.title(me)) _error(await account.renameGroup(chat.id, name));
-                if (mounted) setState(() => _renaming = false);
-              }),
-            ]),
-          )
-        else
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Flexible(child: Line(chat.title(me), uiText(18, 700, t.text, line: 23))),
-            if (canRename) ...[
-              const SizedBox(width: 6),
-              IconBtn(
-                  icon: (color) => Ic(AppIcon.pencil, size: 14, color: color),
-                  onTap: () => setState(() {
-                        _name.text = chat.title(me);
-                        _renaming = true;
-                      })),
-            ],
-          ]),
-        Text(
-          '${membersLabel(members.length)} · $online в сети',
-          textAlign: TextAlign.center,
-          style: uiText(12.5, 400, t.text2, line: 17),
-          textScaler: TextScaler.noScaling,
-        ),
-        if (creator != null)
-          Text('${room ? 'Комнату' : 'Группу'} создал: ${creator['display_name']}',
-              textAlign: TextAlign.center, style: uiText(12, 400, t.muted, line: 16), textScaler: TextScaler.noScaling),
-        const SizedBox(height: 12),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+      ),
+      const SizedBox(height: 16),
+      if (_renaming)
+        Row(children: [
+          Expanded(child: SettingsField(controller: _name, autofocus: true, maxLength: 60)),
+          const SizedBox(width: 8),
+          SettingsButton('Сохранить', kind: ButtonKind.solid, onTap: () async {
+            final name = _name.text.trim();
+            if (name.isNotEmpty && name != chat.title(me)) _error(await account.renameGroup(chat.id, name));
+            if (mounted) setState(() => _renaming = false);
+          }),
+        ])
+      else
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Flexible(child: Line(chat.title(me), uiText(20, 700, t.text, line: 26))),
+          if (canRename) ...[
+            const SizedBox(width: 6),
+            IconBtn(
+                tooltip: 'Переименовать',
+                icon: (color) => Ic(AppIcon.pencil, size: 14, color: color),
+                onTap: () => setState(() {
+                      _name.text = chat.title(me);
+                      _renaming = true;
+                    })),
+          ],
+        ]),
+      Text('${membersLabel(members.length)} · $online в сети', textAlign: TextAlign.center, style: uiText(12.5, 400, t.text2, line: 17), textScaler: TextScaler.noScaling),
+      const SizedBox(height: 16),
+      if (canEdit && !room) ...[
+        ActionRow(icon: AppIcon.userPlus, label: 'Добавить участника', onTap: () => setState(() {
+              _adding = true;
+              _picked.clear();
+              _search.clear();
+            })),
+        const SizedBox(height: 6),
+      ],
+      if (!room) ...[
+        ActionRow(icon: AppIcon.leave, label: 'Выйти', danger: true, onTap: () => unawaited(_quit(chat, leave: true))),
+        if (boss && !chat.mirror) ...[
+          const SizedBox(height: 6),
+          ActionRow(icon: AppIcon.close, label: 'Удалить группу', danger: true, onTap: () => unawaited(_quit(chat, leave: false))),
+        ],
+        const SizedBox(height: 6),
+      ],
+      SettingsCard(children: [
+        Column(children: [
+          info('Тип', room ? 'Комната' : 'Группа'),
+          if (creator != null) info('Создал', '${creator['display_name']}'),
+          if (created != null) info(room ? 'Создана' : 'Создана', _date(created)),
+        ]),
+      ]),
+    ]);
+    final right = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Align(
+        alignment: Alignment.centerLeft,
+        child: SizedBox(
+          width: chat.hasTopics ? 400 : 312,
           child: _Tabs(value: _tab, onChanged: (v) => setState(() => _tab = v), tabs: [
-            ('members', 'Участники', true),
+            ('members', 'Участники ${members.length}', true),
             if (chat.hasTopics) ('topics', 'Темы', true),
             ('media', 'Медиа', true),
             ('files', 'Файлы', true),
             ('links', 'Ссылки', true),
           ]),
         ),
-        const SizedBox(height: 8),
-        Expanded(child: body),
-        if (!room)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-            child: SettingsButton(boss && !chat.mirror ? 'Удалить группу' : 'Выйти из группы', wide: true, kind: ButtonKind.danger, onTap: () async {
-              final leave = !(boss && !chat.mirror);
-              if (!await confirmDialog(context, leave ? 'Выйти из группы?' : 'Удалить чат? Для вас он исчезнет из списка.', ok: leave ? 'Выйти' : 'Удалить')) return;
-              final ok = await account.removeChat(chat.id, leave: leave);
-              if (!context.mounted) return;
-              if (ok) {
-                Navigator.of(context).pop();
-              } else {
-                showActionToast(context, leave ? 'Не удалось выйти из группы' : 'Не удалось удалить чат');
-              }
-            }),
-          )
-        else
-          const SizedBox(height: 14),
-      ]),
+      ),
+      const SizedBox(height: 12),
+      Expanded(child: body),
+    ]);
+    return WindowCard(title: room ? 'Комната' : 'Группа', width: 896, height: 616, child: _Columns(left: left, right: right));
+  }
+
+  Future<void> _quit(Chat chat, {required bool leave}) async {
+    if (!await confirmDialog(context, leave ? 'Выйти из группы?' : 'Удалить чат? Для вас он исчезнет из списка.', ok: leave ? 'Выйти' : 'Удалить')) return;
+    final ok = await account.removeChat(chat.id, leave: leave);
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop();
+    } else {
+      showActionToast(context, leave ? 'Не удалось выйти из группы' : 'Не удалось удалить чат');
+    }
+  }
+
+  Widget _member(Tokens t, Chat chat, Map<String, dynamic> m, bool canRemove) {
+    final id = (m['id'] as num).toInt(), me = account.userId;
+    final person = account.person(id) ?? m;
+    final online = id == me || account.presence[id] == 'online';
+    final status = id == me ? 'в сети' : statusText(account, id).toLowerCase();
+    return Hover(
+      onTap: () => unawaited(profileDialog(context, account, id, widget.nav)),
+      builder: (context, hovered) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        color: hovered ? t.hover : null,
+        child: Row(children: [
+          PersonAvatar(account: account, person: person, size: 40, fontSize: 14, dot: false),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Line('${person['display_name']}${id == me ? ' (вы)' : ''}', uiText(13.5, 600, t.text, line: 18)),
+              Line(status, uiText(12, 400, online ? t.accentInk : t.text2, line: 16)),
+            ]),
+          ),
+          if (id == chat.createdBy)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(color: t.accentSoft, borderRadius: BorderRadius.circular(8)),
+              child: Text('создатель', style: uiText(11, 600, t.accentInk, line: 14), textScaler: TextScaler.noScaling),
+            ),
+          if (canRemove && id != me && id != chat.createdBy)
+            IconBtn(
+                quiet: true,
+                tooltip: 'Убрать из группы',
+                icon: (color) => Ic(AppIcon.close, size: 16, color: color),
+                onTap: () async {
+                  if (!await confirmDialog(context, 'Убрать ${person['display_name']} из группы?', ok: 'Убрать')) return;
+                  _error(await account.removeMember(chat.id, id));
+                }),
+        ]),
+      ),
     );
   }
 
@@ -1025,6 +1082,70 @@ class _GroupState extends State<_Group> {
                 }),
         ),
       ]),
+    );
+  }
+}
+
+String _date(int seconds) {
+  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  const months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+  return '${d.day} ${months[d.month - 1]} ${d.year} г.';
+}
+
+/// Окно в две колонки: слева личность, действия и сведения, справа вкладки и списки.
+class _Columns extends StatelessWidget {
+  const _Columns({required this.left, required this.right});
+
+  final Widget left, right;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Container(
+        width: 308,
+        decoration: BoxDecoration(border: Border(right: BorderSide(color: dividerColor(t)))),
+        child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(18, 8, 18, 18), child: left),
+      ),
+      Expanded(child: Padding(padding: const EdgeInsets.fromLTRB(22, 8, 14, 14), child: right)),
+    ]);
+  }
+}
+
+/// Действие строкой: значок в квадрате, подпись и стрелка.
+class ActionRow extends StatelessWidget {
+  const ActionRow({super.key, required this.icon, required this.label, required this.onTap, this.danger = false});
+
+  final AppIcon icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final color = danger ? t.danger : t.text;
+    return Hover(
+      onTap: onTap,
+      builder: (context, hovered) => Container(
+        height: 47,
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        decoration: BoxDecoration(
+          color: danger ? Color.lerp(t.sideBg, t.danger, hovered ? .18 : .11) : (hovered ? t.sel : cardColor(t)),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(color: danger ? t.danger.withValues(alpha: .1) : t.accentSoft, borderRadius: BorderRadius.circular(12)),
+            child: Center(child: Ic(icon, size: 16, color: danger ? t.danger : t.accentInk)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Line(label, uiText(13, 600, color, line: 17))),
+          Ic(AppIcon.next, size: 14, color: danger ? t.danger : t.muted),
+        ]),
+      ),
     );
   }
 }

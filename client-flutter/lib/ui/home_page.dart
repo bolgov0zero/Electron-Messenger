@@ -14,6 +14,7 @@ import 'design/tokens.dart';
 import 'dialogs.dart';
 import 'emoji_picker.dart';
 import 'nav.dart';
+import 'people_dialogs.dart';
 import 'settings/panes.dart';
 import 'sidebar.dart';
 
@@ -50,6 +51,19 @@ class _HomePageState extends State<HomePage> {
       _nav.settings(SettingsSection.values.asNameMap()[parts.last] ?? SettingsSection.profile);
     } else if (parts.first == 'tab') {
       _nav.open(SideTab.values.asNameMap()[parts.last] ?? SideTab.chats);
+    } else if (parts.first == 'win') {
+      final id = int.tryParse(parts.last) ?? 0;
+      if (parts[1] == 'addcontact' || parts[1] == 'chatkind') _nav.open(SideTab.contacts);
+      unawaited(switch (parts[1]) {
+        'addcontact' => addContactDialog(context, account),
+        'newchat' => newChatDialog(context, account, _nav),
+        'newperson' => newChatDialog(context, account, _nav, step: 'person'),
+        'newgroup' => newChatDialog(context, account, _nav, step: 'group'),
+        'chatkind' => chatKindDialog(context, account, id, _nav),
+        'profile' => profileDialog(context, account, id, _nav),
+        'group' => groupDialog(context, account, id, _nav),
+        _ => Future<void>.value(),
+      });
     }
   }
 

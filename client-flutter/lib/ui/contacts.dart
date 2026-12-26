@@ -9,13 +9,28 @@ import 'design/emoji.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
 
+// Порядок букв как у localeCompare('ru'): кириллица раньше латиницы, «ё» рядом с «е»
+String _collate(String s) {
+  final out = StringBuffer();
+  for (final c in s.toLowerCase().runes) {
+    out.writeCharCode(c == 0x451
+        ? 0x1000 + 0x435 * 2 + 1
+        : c >= 0x400 && c < 0x500
+            ? 0x1000 + c * 2
+            : c >= 0x61 && c <= 0x7a
+                ? 0x2000 + c
+                : c);
+  }
+  return out.toString();
+}
+
 /// Сравнение имён с числами по значению и без учёта регистра.
 int naturalCompare(String a, String b) {
   final parts = RegExp(r'\d+|\D+');
-  final x = parts.allMatches(a.toLowerCase()).map((m) => m[0]!).toList(), y = parts.allMatches(b.toLowerCase()).map((m) => m[0]!).toList();
+  final x = parts.allMatches(a).map((m) => m[0]!).toList(), y = parts.allMatches(b).map((m) => m[0]!).toList();
   for (var i = 0; i < x.length && i < y.length; i++) {
     final n = int.tryParse(x[i]), m = int.tryParse(y[i]);
-    final order = n != null && m != null ? n.compareTo(m) : x[i].compareTo(y[i]);
+    final order = n != null && m != null ? n.compareTo(m) : _collate(x[i]).compareTo(_collate(y[i]));
     if (order != 0) return order;
   }
   return x.length - y.length;

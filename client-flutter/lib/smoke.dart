@@ -7,6 +7,7 @@
 //                |upmenu|upmenuon|fmtbar|fmttext|fmtprev|fmtempty|fmtplain|fmtlink|fmtstate — форматирование
 //                |room:номер|topic:комната:тема|find:слово|filter:имя|ctx:номер|ctxmute:номер — список слева
 //                |tab:имя|settings:раздел — вкладки и настройки
+//                |win:окно[:номер] — addcontact, newchat, newperson, newgroup, chatkind, profile, group
 //   CHAT_SMOKE_MOUSE=1 — не отключать мышь (нужно для hover)
 //   CHAT_SMOKE_OPEN=название или номер — открыть этот чат; CHAT_SMOKE_SEND=текст — отправить в него сообщение
 import 'dart:async';
