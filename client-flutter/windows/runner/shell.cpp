@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "video.h"
 
 #include <windows.h>
 #include <objidl.h>
@@ -17,8 +18,11 @@ using std::min;
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 
+#include <atomic>
+#include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -29,6 +33,9 @@ using Channel = flutter::MethodChannel<EncodableValue>;
 
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kTrayId = 1;
+// Из потока перекодирования: проценты и конец
+constexpr UINT kVideoProgress = WM_APP + 2;
+constexpr UINT kVideoDone = WM_APP + 3;
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValue[] = L"Electron Messenger Flutter";
 
@@ -193,6 +200,38 @@ bool SetAutostart(bool on) {
                            static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
 }
 
+// ── Перекодирование видео (video_prep.dart) ──
+
+struct VideoJob {
+  std::atomic<bool> cancel{false};
+  std::unique_ptr<flutter::MethodResult<EncodableValue>> result;
+};
+// Заполняется и читается только в потоке окна
+std::map<int, std::shared_ptr<VideoJob>> g_videos;
+
+struct VideoReport {
+  HWND window;
+  int id;
+};
+
+void StartVideo(int id, std::wstring input, std::wstring output, bool any, std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  auto job = std::make_shared<VideoJob>();
+  job->result = std::move(result);
+  g_videos[id] = job;
+  const HWND window = MainWindow();
+  std::thread([job, window, id, any, input = std::move(input), output = std::move(output)]() {
+    VideoReport report{window, id};
+    const bool done = TranscodeVideo(
+        input.c_str(), output.c_str(), any,
+        [](void* context, int percent) {
+          const auto* to = static_cast<VideoReport*>(context);
+          ::PostMessageW(to->window, kVideoProgress, to->id, percent);
+        },
+        &report, &job->cancel);
+    ::PostMessageW(window, kVideoDone, id, done ? 1 : 0);
+  }).detach();
+}
+
 // Словарь системы; nullptr — для языка проверка не установлена
 ISpellChecker* Dictionary(const wchar_t* language) {
   ISpellCheckerFactory* factory = nullptr;
@@ -238,7 +277,20 @@ void Handle(const flutter::MethodCall<EncodableValue>& call, std::unique_ptr<flu
   const auto* args = call.arguments() ? std::get_if<EncodableMap>(call.arguments()) : nullptr;
   const std::string& method = call.method_name();
   const HWND window = MainWindow();
-  if (method == "spell") {
+  if (method == "videoPrep") {
+    const auto* v = Find(args, "id");
+    const auto* id = v ? std::get_if<int32_t>(v) : nullptr;
+    const auto* a = Find(args, "any");
+    const auto* any = a ? std::get_if<bool>(a) : nullptr;
+    if (!id) return result->Success(EncodableValue(false));
+    StartVideo(*id, Utf16(Text(args, "input")), Utf16(Text(args, "output")), any && *any, std::move(result));
+  } else if (method == "videoCancel") {
+    const auto* v = Find(args, "id");
+    const auto* id = v ? std::get_if<int32_t>(v) : nullptr;
+    const auto job = id ? g_videos.find(*id) : g_videos.end();
+    if (job != g_videos.end()) job->second->cancel = true;
+    result->Success();
+  } else if (method == "spell") {
     static ISpellChecker* russian = Dictionary(L"ru-RU");
     static ISpellChecker* english = Dictionary(L"en-US");
     flutter::EncodableList wrong;
@@ -368,6 +420,19 @@ std::optional<LRESULT> HandleShellMessage(HWND window, UINT message, WPARAM wpar
     return std::nullopt;
   }
   switch (message) {
+    case kVideoProgress:
+      g_channel->InvokeMethod("videoProgress", std::make_unique<EncodableValue>(EncodableMap{
+                                                   {EncodableValue("id"), EncodableValue(static_cast<int>(wparam))},
+                                                   {EncodableValue("percent"), EncodableValue(static_cast<int>(lparam))}}));
+      return 0;
+    case kVideoDone: {
+      const auto job = g_videos.find(static_cast<int>(wparam));
+      if (job != g_videos.end()) {
+        job->second->result->Success(EncodableValue(lparam == 1));
+        g_videos.erase(job);
+      }
+      return 0;
+    }
     case WM_CLOSE:
       if (g_quitting) return std::nullopt;
       // Крестик сворачивает: выйти — через меню значка

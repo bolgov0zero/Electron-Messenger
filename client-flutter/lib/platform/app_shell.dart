@@ -13,6 +13,7 @@ import '../core/appearance.dart';
 import '../core/format.dart';
 import '../core/socket.dart';
 import 'sound.dart';
+import 'video_prep.dart';
 
 const _channel = MethodChannel('app/shell');
 
@@ -105,6 +106,8 @@ class AppShell with WidgetsBindingObserver {
             // положение окна не переживёт перезапуск
           }
         });
+      case 'videoProgress':
+        videoProgress(args);
       case 'theme':
         _taskbarDark = args['taskbarDark'] != false;
         await _icon();

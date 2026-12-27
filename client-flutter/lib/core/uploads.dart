@@ -65,7 +65,10 @@ class Upload {
   Upload(this.id, this.source, {this.secret = false}) : wire = source;
 
   final int id;
-  final UploadSource source;
+  /// Что приложили; у переделанного видео — уже готовый файл с расширением .mp4.
+  UploadSource source;
+  /// Временная папка переделанного видео.
+  Directory? temporary;
   /// Файл секретного чата: на сервер уходит [wire] — зашифрованное содержимое.
   final bool secret;
   UploadSource wire;
@@ -83,8 +86,16 @@ class Upload {
   String get kind => isImage ? 'Изображение' : (source.mime.startsWith('video/') ? 'Видео' : 'Файл');
 }
 
+/// Переделка видео перед загрузкой (video_prep.dart).
+typedef PrepareVideo = Future<({String path, Directory folder})?> Function(String path,
+    {required void Function(int percent) progress, required Future<void> cancelled});
+
 class Uploads extends ChangeNotifier {
-  Uploads({required this.request, required this.endpoint, required this.token, http.Client Function()? client}) : _client = client ?? http.Client.new;
+  Uploads({required this.request, required this.endpoint, required this.token, this.prepare, http.Client Function()? client})
+      : _client = client ?? http.Client.new;
+
+  /// null — видео уходит как есть.
+  final PrepareVideo? prepare;
 
   final Future<ApiResult> Function(String method, String path, [Object? body]) request;
   final Uri? Function(String path) endpoint;
@@ -135,7 +146,12 @@ class Uploads extends ChangeNotifier {
     items.add(upload);
     notifyListeners();
     try {
-      final bytes = await source.open().fold(BytesBuilder(copy: false), (b, chunk) => b..add(chunk));
+      if (!await _prepareVideo(upload)) return;
+      if (upload.source.length! > secretMaxMb * 1024 * 1024) {
+        complain('Файл слишком большой (макс. $secretMaxMb МБ)');
+        return remove(upload.id);
+      }
+      final bytes = await upload.source.open().fold(BytesBuilder(copy: false), (b, chunk) => b..add(chunk));
       final sealed = await seal(bytes.takeBytes());
       if (upload._dead) return; // отменили, пока шифровали
       if (sealed == null) {
@@ -178,7 +194,9 @@ class Uploads extends ChangeNotifier {
     for (final source in chosen) {
       final mime = source.mime;
       final rule = _rules[mime.startsWith('image/') ? 'image' : (mime.startsWith('video/') ? 'video' : 'file')]!;
-      if (source.length! > rule.maxMb * 1024 * 1024) {
+      // Размер видео проверяется после переделки: она может уложить ролик в предел
+      final video = mime.startsWith('video/');
+      if (!video && source.length! > rule.maxMb * 1024 * 1024) {
         complain('Файл слишком большой (макс. ${rule.maxMb} МБ)');
         continue;
       }
@@ -189,8 +207,45 @@ class Uploads extends ChangeNotifier {
       final upload = Upload(++_next, source);
       items.add(upload);
       notifyListeners();
-      unawaited(_send(upload, complain));
+      unawaited(video ? _sendVideo(upload, rule.maxMb, complain) : _send(upload, complain));
     }
+  }
+
+  Future<void> _sendVideo(Upload upload, int maxMb, void Function(String text) complain) async {
+    if (!await _prepareVideo(upload)) return;
+    if (upload.source.length == null || upload.source.length! > maxMb * 1024 * 1024) {
+      complain('Файл слишком большой (макс. $maxMb МБ)');
+      return remove(upload.id);
+    }
+    await _send(upload, complain);
+  }
+
+  // false — пока переделывали, вложение убрали
+  Future<bool> _prepareVideo(Upload upload) async {
+    final path = upload.source.path;
+    if (prepare == null || path == null || !upload.source.mime.startsWith('video/')) return !upload._dead;
+    final ready = await prepare!(path, cancelled: upload._abort.future, progress: (percent) {
+      if (upload._dead || percent == upload.percent) return;
+      upload.percent = percent;
+      notifyListeners();
+    });
+    if (ready != null) {
+      upload.temporary = ready.folder;
+      if (upload._dead) {
+        _forgetTemporary(upload);
+        return false;
+      }
+      final name = upload.name.contains('.') ? upload.name.substring(0, upload.name.lastIndexOf('.')) : upload.name;
+      upload.source = upload.wire = UploadSource('$name.mp4', path: ready.path);
+    }
+    upload.percent = 0;
+    return !upload._dead;
+  }
+
+  void _forgetTemporary(Upload upload) {
+    final folder = upload.temporary;
+    upload.temporary = null;
+    if (folder != null) unawaited(folder.delete(recursive: true).then((_) {}, onError: (_) {}));
   }
 
   /// Загружает запись голоса и возвращает вложение сообщения; при отказе бросает текст для показа.
@@ -284,6 +339,7 @@ class Uploads extends ChangeNotifier {
       upload
         ..data = upload.secret ? {...data, 'enc': 1, 'fiv': upload.fiv, 'name': upload.name, 'mime': upload.source.mime, 'size': upload.source.length} : data
         ..state = UploadState.done;
+      _forgetTemporary(upload);
       notifyListeners();
     } catch (_) {
       fail('Ошибка загрузки');
@@ -295,6 +351,7 @@ class Uploads extends ChangeNotifier {
   // Остановить загрузку; уже загруженный, но не отправленный файл удаляется и с сервера
   void _drop(Upload upload, {bool keepFile = false}) {
     upload._dead = true;
+    _forgetTemporary(upload);
     if (upload.state != UploadState.done) {
       if (!upload._abort.isCompleted) upload._abort.complete();
     } else if (!keepFile && upload.data?['url'] != null) {

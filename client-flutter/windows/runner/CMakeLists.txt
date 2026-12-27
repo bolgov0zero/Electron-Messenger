@@ -41,5 +41,13 @@ target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "comctl32.lib" "advapi32.lib" "shell32.lib" "gdiplus.lib" "shlwapi.lib" "ole32.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
+# Перекодирование видео (video.cpp): своя библиотека, чтобы у C++/WinRT были исключения
+add_library(video_prep STATIC "video.cpp")
+target_compile_features(video_prep PRIVATE cxx_std_17)
+target_compile_options(video_prep PRIVATE "/utf-8" "/EHsc")
+target_compile_definitions(video_prep PRIVATE "NOMINMAX" "UNICODE" "_UNICODE")
+target_link_libraries(video_prep PRIVATE "windowsapp.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE video_prep "windowsapp.lib")
+
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)

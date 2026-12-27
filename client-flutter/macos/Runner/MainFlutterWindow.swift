@@ -514,9 +514,41 @@ final class ShellChannel: NSObject, NSWindowDelegate, UNUserNotificationCenterDe
     done()
   }
 
+  private var videoSessions: [Int: AVAssetExportSession] = [:]
+
+  // HEVC из .mov/.mp4 переделывается в MP4 (H.264 + AAC) не больше 1920 по длинной стороне (video_prep.dart)
+  private func prepareVideo(_ args: [String: Any], _ result: @escaping FlutterResult) {
+    let id = args["id"] as? Int ?? 0
+    let asset = AVURLAsset(url: URL(fileURLWithPath: args["input"] as? String ?? ""))
+    let hevc: Set<FourCharCode> = [kCMVideoCodecType_HEVC, kCMVideoCodecType_HEVCWithAlpha, 0x68657631 /* hev1 */, 0x64766831 /* dvh1 */]
+    guard let track = asset.tracks(withMediaType: .video).first, track.isDecodable,
+          let format = track.formatDescriptions.first,
+          hevc.contains(CMFormatDescriptionGetMediaSubType(format as! CMFormatDescription)) || args["any"] as? Bool == true,
+          let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1920x1080) else { return result(false) }
+    session.outputURL = URL(fileURLWithPath: args["output"] as? String ?? "")
+    session.outputFileType = .mp4
+    session.shouldOptimizeForNetworkUse = true
+    videoSessions[id] = session
+    let ticks = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+      self?.channel.invokeMethod("videoProgress", arguments: ["id": id, "percent": Int(session.progress * 100)])
+    }
+    session.exportAsynchronously { [weak self] in
+      DispatchQueue.main.async {
+        ticks.invalidate()
+        self?.videoSessions[id] = nil
+        result(session.status == .completed)
+      }
+    }
+  }
+
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
+    case "videoPrep":
+      prepareVideo(args, result)
+    case "videoCancel":
+      videoSessions[args["id"] as? Int ?? 0]?.cancelExport()
+      result(nil)
     case "spell":
       // Язык задаётся по алфавиту слова: сам определитель языка на смешанном тексте ошибается
       var wrong: [String] = []

@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../platform/system_info.dart';
+import '../platform/video_prep.dart';
 import 'announcements.dart';
 import 'api.dart';
 import 'calls.dart';
@@ -107,6 +108,7 @@ class AccountSession extends ChangeNotifier {
   /// Приложенные к сообщению, но ещё не отправленные файлы.
   late final uploads = Uploads(
     request: request,
+    prepare: prepareVideo,
     endpoint: (path) => session == null ? null : _server.api(path),
     token: () => session?.token,
   );

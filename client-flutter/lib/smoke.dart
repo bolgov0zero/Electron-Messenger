@@ -13,6 +13,7 @@
 //                |acc:add|acc:номер — несколько учётных записей (новая входит по CHAT_SMOKE_ADD_USER/PASSWORD)
 //                |rec:hold|rec:will|rec:lock|rec:send|rec:short — запись голосового (микрофон подменён)
 //                |gifon|gifpop[:emoji] — включить модуль GIF и открыть окно смайлов (CHAT_SMOKE_GIF — адрес подставного Klipy)
+//   CHAT_SMOKE_ATTACH=путь — приложить файл к открытому чату и отправить; CHAT_SMOKE_VIDEO_ANY=1 — переделывать любое видео
 //   CHAT_SMOKE_TAB=media|files|links — вкладка окна группы
 //   CHAT_SMOKE_MOUSE=1 — не отключать мышь (нужно для hover)
 //   CHAT_SMOKE_OPEN=название или номер — открыть этот чат; CHAT_SMOKE_SEND=текст — отправить в него сообщение
@@ -27,6 +28,7 @@ import 'core/account_session.dart';
 import 'core/accounts.dart';
 import 'core/recording.dart';
 import 'core/gif.dart';
+import 'core/uploads.dart';
 import 'ui/voice_bar.dart' show voiceMicrophone;
 
 const smokeEnabled = bool.fromEnvironment('SMOKE');
@@ -78,6 +80,18 @@ void runSmoke(Accounts accounts, GlobalKey shot, {bool relaunched = false}) {
           account.openChat(chat.id);
           final action = env['CHAT_SMOKE_DO'];
           if (action != null) _play(action);
+          final file = env['CHAT_SMOKE_ATTACH'];
+          if (file != null) {
+            Timer(const Duration(seconds: 2), () async {
+              await account.uploads.add([UploadSource.file(file)], (text) => stdout.writeln('SMOKE вложение: $text'));
+              Timer.periodic(const Duration(milliseconds: 500), (timer) {
+                if (account.uploads.busy) return;
+                timer.cancel();
+                final a = account.uploads.attachment;
+                stdout.writeln('SMOKE вложение готово: ${a?['name']} ${a?['mime']} ${a?['size']}');
+              });
+            });
+          }
           final text = env['CHAT_SMOKE_SEND'];
           // В секретный чат — через поле ввода: там текст шифруется
           if (text != null && chat.secret) {
