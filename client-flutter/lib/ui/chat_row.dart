@@ -86,7 +86,7 @@ class ChatRow extends StatelessWidget {
                   Expanded(
                     // «печатает…» и черновик вытесняют последнее сообщение
                     child: typing != null
-                        ? Line(typingLabel(typing, withName: chat.type != 'direct'), preview.copyWith(color: t.accentInk))
+                        ? Line(typingLabel(typing, withName: chat.type != 'direct', voice: account.typingVoice[chat.id] ?? const {}), preview.copyWith(color: t.accentInk))
                         : draft != null
                         ? Line(draft, preview, prefix: 'Черновик: ', prefixStyle: preview.copyWith(color: t.danger))
                         : chat.secret

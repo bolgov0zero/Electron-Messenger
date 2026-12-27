@@ -10,6 +10,8 @@ class AppIcon {
   final String box;
 
   static const chevron = AppIcon('<path d="m6 9 6 6 6-6"/>');
+  static const chevronLeft = AppIcon('<path d="m15 18-6-6 6-6"/>');
+  static const chevronUp = AppIcon('<path d="m18 15-6-6-6 6"/>');
   static const plus = AppIcon('<path d="M5 12h14"/><path d="M12 5v14"/>', stroke: 2.5);
   static const search = AppIcon('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>');
   static const bubble = AppIcon('<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>');

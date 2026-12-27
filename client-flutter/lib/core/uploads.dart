@@ -147,6 +147,45 @@ class Uploads extends ChangeNotifier {
     }
   }
 
+  /// Загружает запись голоса и возвращает вложение сообщения; при отказе бросает текст для показа.
+  Future<Map<String, dynamic>> voice(String path, {required int seconds, required List<int> wave}) async {
+    const fail = 'Не удалось отправить голосовое';
+    final bytes = await File(path).readAsBytes();
+    for (var attempt = 0;; attempt++) {
+      final url = endpoint('/upload?voice=1&dur=$seconds');
+      if (url == null) throw fail;
+      final request0 = http.MultipartRequest('POST', url)
+        ..headers['Authorization'] = 'Bearer ${token() ?? ''}'
+        ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: 'voice.m4a', contentType: MediaType('audio', 'mp4')));
+      final http.Response response;
+      final client = _client();
+      try {
+        response = await http.Response.fromStream(await client.send(request0).timeout(const Duration(seconds: 60)));
+      } catch (_) {
+        throw fail;
+      } finally {
+        client.close();
+      }
+      if (response.statusCode == 401 && attempt == 0) {
+        await request('GET', '/auth/me');
+        continue;
+      }
+      Object? data;
+      try {
+        data = jsonDecode(utf8.decode(response.bodyBytes));
+      } catch (_) {}
+      if (response.statusCode != 200 || data is! Map || data['url'] is! String) throw (data is Map ? data['error'] as String? : null) ?? fail;
+      final server = (data['voice'] as Map?)?['dur'];
+      return {
+        'url': data['url'],
+        'name': 'voice',
+        'size': data['size'],
+        'mime': data['mime'],
+        'voice': {'dur': server is num && server > 0 ? server : seconds, 'wave': wave},
+      };
+    }
+  }
+
   Future<void> _send(Upload upload, void Function(String text) complain, {bool retried = false}) async {
     final url = endpoint('/upload');
     final client = _client();

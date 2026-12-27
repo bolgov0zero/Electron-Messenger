@@ -174,7 +174,11 @@ String lastSeenText(int? seconds, {DateTime? now}) {
 }
 
 /// «печатает…» (typingLabel).
-String typingLabel(List<String> names, {required bool withName}) {
+String typingLabel(List<String> names, {required bool withName, Set<String> voice = const {}}) {
+  if (names.every(voice.contains)) {
+    if (names.length == 1) return withName ? '${names.first} записывает голосовое…' : 'записывает голосовое…';
+    return names.length == 2 ? '${names[0]} и ${names[1]} записывают голосовые…' : '${names.first} и ещё ${names.length - 1} записывают голосовые…';
+  }
   if (names.length == 1) return withName ? '${names.first} печатает…' : 'печатает…';
   if (names.length == 2) return '${names[0]} и ${names[1]} печатают…';
   return '${names.first} и ещё ${names.length - 1} печатают…';

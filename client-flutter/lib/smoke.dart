@@ -11,6 +11,7 @@
 //                |ctxfolder:чат|folder:номер — меню «В папку», выбор папки
 //                |popup|banner|headmenu|win:announce|win:anpick|win:anpopupkind — объявления
 //                |acc:add|acc:номер — несколько учётных записей (новая входит по CHAT_SMOKE_ADD_USER/PASSWORD)
+//                |rec:hold|rec:will|rec:lock|rec:send|rec:short — запись голосового (микрофон подменён)
 //   CHAT_SMOKE_MOUSE=1 — не отключать мышь (нужно для hover)
 //   CHAT_SMOKE_OPEN=название или номер — открыть этот чат; CHAT_SMOKE_SEND=текст — отправить в него сообщение
 import 'dart:async';
@@ -22,6 +23,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/account_session.dart';
 import 'core/accounts.dart';
+import 'core/recording.dart';
+import 'ui/voice_bar.dart' show voiceMicrophone;
 
 const smokeEnabled = bool.fromEnvironment('SMOKE');
 
@@ -37,6 +40,7 @@ ThemeMode get smokeTheme => switch (Platform.environment['CHAT_SMOKE_THEME']) {
 void runSmoke(Accounts accounts, GlobalKey shot) {
   final env = Platform.environment;
   final account = accounts.current.session;
+  voiceMicrophone = _SmokeMicrophone.new;
   // «acc:add», «acc:номер» — добавить запись, переключиться; в новую входит CHAT_SMOKE_ADD_USER/PASSWORD
   var added = false;
   smokeCommand.addListener(() {
@@ -115,4 +119,34 @@ void _play(String actions) {
   for (final (i, action) in actions.split(';').indexed) {
     Timer(Duration(milliseconds: 3000 + i * 800), () => smokeCommand.value = action);
   }
+}
+
+// Вместо настоящего микрофона: громкость «как у речи», а записью служит готовый файл из CHAT_SMOKE_VOICE
+class _SmokeMicrophone implements Microphone {
+  var _step = 0;
+  String? _path;
+
+  @override
+  Future<bool> allowed() async => true;
+
+  @override
+  Future<void> start(String path) async {
+    _path = path;
+    final sample = Platform.environment['CHAT_SMOKE_VOICE'];
+    if (sample != null) await File(sample).copy(path);
+  }
+
+  @override
+  Future<double> peak() async => .12 + .5 * ((_step++ * 37) % 19) / 19;
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> cancel() async {
+    if (_path != null && await File(_path!).exists()) await File(_path!).delete();
+  }
+
+  @override
+  Future<void> dispose() async {}
 }

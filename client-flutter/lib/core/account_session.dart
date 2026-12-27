@@ -74,6 +74,8 @@ class AccountSession extends ChangeNotifier {
   late final announcements = Announcements(request);
   /// Модули, которые включил администратор.
   var modules = <Map<String, dynamic>>[];
+  /// Голосовые включает и выключает администратор.
+  var voiceEnabled = true;
   Timer? _muteTimer;
 
   /// Где остановились в чатах, из которых ушли, оставив ниже больше 300 точек истории (savePos).
@@ -90,6 +92,8 @@ class AccountSession extends ChangeNotifier {
   );
   /// Кто сейчас печатает: чат → имена.
   final typing = <int, Map<String, Timer>>{};
+  /// Кто из них записывает голосовое.
+  final typingVoice = <int, Set<String>>{};
   /// «в сети N из M» открытой группы.
   final online = <int, ({int online, int total})>{};
   /// Когда человека видели в последний раз, секунды.
@@ -418,6 +422,7 @@ class AccountSession extends ChangeNotifier {
     unawaited(loadBlocks());
     unawaited(loadPushPrefs());
     unawaited(loadModules());
+    unawaited(loadVoice());
     unawaited(loadPeople());
     unawaited(loadFolders());
     unawaited(loadSpaces());
@@ -855,6 +860,18 @@ class AccountSession extends ChangeNotifier {
     _notify();
   }
 
+  // Сбой сети оставляет прежнее значение
+  Future<void> loadVoice() async {
+    final r = await request('GET', '/calls/voice');
+    final enabled = r.ok ? r.map['enabled'] : null;
+    if (enabled is! bool || enabled == voiceEnabled) return;
+    voiceEnabled = enabled;
+    _notify();
+  }
+
+  /// «Записывает голосовое…» у собеседников; повторяется, пока идёт запись.
+  void sendVoiceTyping(int chatId) => send({'type': 'typing', 'chat_id': chatId, 'voice': true});
+
   /// Заблокировать или разблокировать. Возвращает текст ошибки.
   Future<String?> setBlocked(int userId, bool value) async {
     final r = value ? await request('POST', '/blocks', {'user_id': userId}) : await request('DELETE', '/blocks/$userId');
@@ -1112,6 +1129,8 @@ class AccountSession extends ChangeNotifier {
     final names = typing.putIfAbsent(chat, () => {});
     names.remove(name)?.cancel();
     names[name] = Timer(const Duration(seconds: 5), () => _stopTyping(chat, name));
+    final voice = typingVoice.putIfAbsent(chat, () => {});
+    event['voice'] == true ? voice.add(name) : voice.remove(name);
     _notify();
   }
 
@@ -1232,6 +1251,9 @@ class AccountSession extends ChangeNotifier {
       unawaited(loadBlocks());
     } else if (type == 'modules_changed') {
       unawaited(loadModules());
+    } else if (type == 'voice_changed') {
+      voiceEnabled = event['enabled'] != false;
+      _notify();
     } else if (type == 'avatar_updated') {
       unawaited(_loadAvatars());
     } else if (type == 'force_logout') {

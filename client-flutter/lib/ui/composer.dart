@@ -2,9 +2,11 @@
 // Над полем — плашки «ответ», «пересылка», «редактирование», «карточка ссылки» (.composer-slot). Здесь же
 // панель смайлов у кнопки, подсказка @упоминаний, слежение за набранной ссылкой, меню «+» и форматирование.
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pasteboard/pasteboard.dart';
@@ -13,6 +15,7 @@ import '../core/account_session.dart';
 import '../core/conversation.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
+import '../core/recording.dart';
 import '../core/rich_text.dart';
 import '../core/uploads.dart';
 import 'attach_strip.dart';
@@ -27,6 +30,7 @@ import 'emoji_picker.dart';
 import 'format_bar.dart';
 import 'message_view.dart' show PreviewBubble;
 import 'rich_input.dart';
+import 'voice_bar.dart';
 
 /// Текст сообщения для плашек и цитат; у вложения без подписи — его название.
 String messageSnippet(Message message) {
@@ -87,6 +91,22 @@ class ComposerState extends State<Composer> {
 
   Conversation? get conversation => widget.conversation;
 
+  // Запись голосового
+  late final _voice = VoiceRecording(
+    microphone: () => voiceMicrophone(),
+    file: () => '${Directory.systemTemp.path}${Platform.pathSeparator}em_voice_${DateTime.now().microsecondsSinceEpoch}.m4a',
+    onSend: (record) => unawaited(_sendVoice(record)),
+    say: _say,
+  );
+  Timer? _voicePing, _hintTimer;
+  var _hint = '', _hintOn = false;
+  /// Где и когда нажата кнопка; было ли закреплено — тогда это нажатие «Отправить».
+  Offset _pressedAt = Offset.zero;
+  var _pressedLocked = false;
+  late final _lifecycle = AppLifecycleListener(onInactive: () {
+    if (_voice.holding && !_voice.locked) _voice.release(interrupted: true);
+  });
+
   final _pill = LayerLink();
   final _popup = OverlayPortalController();
   final _mentions = OverlayPortalController();
@@ -114,6 +134,9 @@ class ComposerState extends State<Composer> {
     conversation?.addListener(_modeChanged);
     widget.account.uploads.addListener(_uploaded);
     widget.drawer?.insert = insert;
+    _voice.addListener(_voiceChanged);
+    _lifecycle;
+    HardwareKeyboard.instance.addHandler(_escape);
     _modeChanged();
     _watchLink();
   }
@@ -122,6 +145,12 @@ class ComposerState extends State<Composer> {
   void dispose() {
     conversation?.removeListener(_modeChanged);
     widget.account.uploads.removeListener(_uploaded);
+    HardwareKeyboard.instance.removeHandler(_escape);
+    _lifecycle.dispose();
+    _voice.removeListener(_voiceChanged);
+    _voice.dispose();
+    _voicePing?.cancel();
+    _hintTimer?.cancel();
     if (widget.drawer?.insert == insert) widget.drawer?.insert = null;
     _openTimer?.cancel();
     _closeTimer?.cancel();
@@ -133,6 +162,98 @@ class ComposerState extends State<Composer> {
 
   void _uploaded() {
     if (mounted) setState(() {});
+  }
+
+  void _voiceChanged() {
+    if (_voice.active && _voicePing == null) {
+      widget.account.sendVoiceTyping(widget.chatId);
+      _voicePing = Timer.periodic(const Duration(milliseconds: 2500), (_) => widget.account.sendVoiceTyping(widget.chatId));
+    } else if (!_voice.active) {
+      _voicePing?.cancel();
+      _voicePing = null;
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _say(String text) {
+    if (!mounted) return;
+    _hintTimer?.cancel();
+    _hintTimer = Timer(const Duration(milliseconds: 2300), () => setState(() => _hintOn = false));
+    setState(() {
+      _hint = text;
+      _hintOn = true;
+    });
+  }
+
+  bool _escape(KeyEvent event) {
+    if (!_voice.active || event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) return false;
+    _voice.cancel();
+    return true;
+  }
+
+  Future<void> _sendVoice(VoiceRecord record) async {
+    final account = widget.account, chatId = widget.chatId, c = conversation;
+    final reply = mounted ? c?.replyTo : null, quote = c?.replyQuote;
+    final Map<String, dynamic> attachment;
+    try {
+      attachment = await account.uploads.voice(record.path, seconds: max(1, record.seconds.round()), wave: record.wave);
+    } catch (e) {
+      if (mounted) showActionToast(context, e is String ? e : 'Не удалось отправить голосовое');
+      return;
+    } finally {
+      File(record.path).delete().ignore();
+    }
+    if (account.findChat(chatId) == null) return;
+    final extra = <String, dynamic>{'attachment': attachment};
+    final view = <String, dynamic>{'attachment': attachment};
+    if (reply != null) _addReply(extra, view, reply, quote);
+    account.sendText(chatId, '', extra: extra, view: view);
+    if (!mounted) return;
+    if (reply != null) c?.cancelReply();
+    if (c?.hasMoreAfter ?? false) c!.loadLatest();
+  }
+
+  void _addReply(Map<String, dynamic> extra, Map<String, dynamic> view, Message reply, String? quote) {
+    extra['reply_to_id'] = reply.id;
+    if (quote != null) extra['reply_quote'] = quote;
+    view.addAll({
+      'reply_text': messageSnippet(reply),
+      'reply_sender_name': reply.senderName,
+      'reply_sender_id': reply.senderId,
+      'reply_sender_tag': reply.senderTag,
+    });
+  }
+
+  // Нажатие на микрофон; у закреплённой записи кнопка — «Отправить»
+  void _micDown(PointerDownEvent event, bool canRecord) {
+    if (event.buttons != kPrimaryButton) return;
+    _pressedLocked = _voice.active && _voice.locked;
+    if (_voice.active || !canRecord) return;
+    _pressedAt = event.position;
+    unawaited(_voice.press());
+  }
+
+  void _micUp() {
+    if (_pressedLocked) {
+      _pressedLocked = false;
+      unawaited(_voice.finish(send: true));
+    } else {
+      _voice.release();
+    }
+  }
+
+  // Состояние записи для снимка без человека
+  void smokeRecord(String mode) {
+    unawaited(_voice.press().then((_) async {
+      await Future<void>.delayed(const Duration(milliseconds: 2500));
+      if (mode == 'will') _voice.drag(-130, 0);
+      if (mode == 'lock') {
+        _voice.drag(0, -90);
+        _voice.release();
+      }
+      if (mode == 'send') _voice.release();
+      if (mode == 'short') _voice.cancel('Слишком короткое — запись не отправлена');
+    }));
   }
 
   /// Приложить файлы: из окна выбора, перетаскиванием или вставкой.
@@ -439,16 +560,7 @@ class ComposerState extends State<Composer> {
       extra['attachment'] = attachment;
       view['attachment'] = attachment;
     }
-    if (reply != null) {
-      extra['reply_to_id'] = reply.id;
-      if (c!.replyQuote != null) extra['reply_quote'] = c.replyQuote;
-      view.addAll({
-        'reply_text': messageSnippet(reply),
-        'reply_sender_name': reply.senderName,
-        'reply_sender_id': reply.senderId,
-        'reply_sender_tag': reply.senderTag,
-      });
-    }
+    if (reply != null) _addReply(extra, view, reply, c!.replyQuote);
     if (forward != null) extra['forward_data'] = forward;
     if (_preview != null) extra['link_preview'] = _preview;
     _markup = '';
@@ -728,6 +840,8 @@ class ComposerState extends State<Composer> {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    // Открыли другую учётную запись — запись в этой отменяется
+    if (!Visibility.of(context) && _voice.active) WidgetsBinding.instance.addPostFrameCallback((_) => _voice.cancel());
     final uploads = widget.account.uploads;
     final ready = cleanText(_markup).isNotEmpty || conversation?.forward != null || !uploads.empty;
     // Высота набранного известна только после раскладки
@@ -781,8 +895,14 @@ class ComposerState extends State<Composer> {
           overlayChildBuilder: _emojiPopup,
           child: CompositedTransformTarget(
             link: _pill,
-            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        OverlayPortal(
+            child: Stack(clipBehavior: Clip.none, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        IgnorePointer(
+          ignoring: _voice.active,
+          child: AnimatedOpacity(
+            opacity: !_voice.active ? 1 : (_voice.locked ? .35 : 0),
+            duration: const Duration(milliseconds: 250),
+            child: OverlayPortal(
           controller: _upMenu,
           overlayChildBuilder: _upMenuOverlay,
           child: CompositedTransformTarget(
@@ -805,6 +925,8 @@ class ComposerState extends State<Composer> {
             ),
           ),
         ),
+          ),
+        ),
         const SizedBox(width: 8),
         Expanded(
           child: Container(
@@ -824,7 +946,13 @@ class ComposerState extends State<Composer> {
                         ]),
                       ),
               ),
-              Row(children: [
+              Stack(children: [
+                IgnorePointer(
+                  ignoring: _voice.active,
+                  child: AnimatedOpacity(
+                    opacity: _voice.active ? 0 : 1,
+                    duration: const Duration(milliseconds: 250),
+                    child: Row(children: [
                 Expanded(
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(20, _multi ? 11 : 14, 4, _multi ? 11 : 14),
@@ -844,17 +972,53 @@ class ComposerState extends State<Composer> {
                   ),
                 ),
               ]),
+                  ),
+                ),
+                if (_voice.active) Positioned.fill(child: RecordBar(_voice)),
+                Positioned.fill(child: CancelFlash(_voice.cancelled)),
+              ]),
             ]),
           ),
         ),
         const SizedBox(width: 8),
-        // Пустое поле — микрофон (голосовые появятся на этапе 5), с текстом — отправка
-        ready
-            ? square(const Ic(AppIcon.send, size: 20, color: Colors.white), color: t.accentFill, onTap: _send)
-            : square(Ic(AppIcon.mic, size: 20, color: t.text2)),
+        // Пустое поле — микрофон, с текстом — отправка
+        _sendButton(t, square, ready),
+            ]),
+              Positioned(left: 0, right: 0, bottom: 72, child: VoiceHint(_hint, on: _hintOn)),
             ]),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _sendButton(Tokens t, Widget Function(Widget child, {Color? color, VoidCallback? onTap}) square, bool ready) {
+    final c = conversation;
+    final recording = _voice.active;
+    // Голосовые выключены администратором — микрофона нет, кнопка всегда «Отправить»
+    if (!recording && (ready || !widget.account.voiceEnabled)) {
+      return ready
+          ? square(const Ic(AppIcon.send, size: 20, color: Colors.white), color: t.accentFill, onTap: _send)
+          : square(Ic(AppIcon.send, size: 20, color: t.text2));
+    }
+    final canRecord = !ready && c?.editing == null && !(c?.secret ?? false);
+    return Listener(
+      onPointerDown: (e) => _micDown(e, canRecord),
+      onPointerMove: (e) => _voice.drag(e.position.dx - _pressedAt.dx, e.position.dy - _pressedAt.dy),
+      onPointerUp: (_) => _micUp(),
+      onPointerCancel: (_) => _voice.release(interrupted: true),
+      child: SizedBox(
+        width: 48,
+        height: 48,
+        child: Stack(clipBehavior: Clip.none, children: [
+          if (recording && _voice.locked)
+            square(const Ic(AppIcon.send, size: 20, color: Colors.white), color: t.accentFill)
+          else if (recording)
+            HeldMic(_voice)
+          else
+            square(Ic(AppIcon.mic, size: 21, color: t.text2)),
+          Positioned(right: 2, bottom: 76, child: LockPill(_voice)),
+        ]),
       ),
     );
   }

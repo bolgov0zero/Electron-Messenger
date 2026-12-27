@@ -216,6 +216,7 @@ class _ChatViewState extends State<ChatView> {
     // «attach:путь|путь» — приложить файлы без окна выбора
     if (parts.first == 'attach') return composer?.attach([for (final path in parts.last.split('|')) UploadSource.file(path)]);
     if (parts.first == 'submit') return composer?.smokeSubmit();
+    if (parts.first == 'rec') return composer?.smokeRecord(parts.last);
     final id = int.tryParse(parts.last);
     // Переход работает и к сообщению, которого ещё нет в загруженном
     if (parts.first == 'jump' && id != null) return unawaited(conversation.jumpToMessage(id));
@@ -1108,7 +1109,7 @@ class _Header extends StatelessWidget {
     final typing = account.typing[chat.id]?.keys.toList();
     final Widget subtitle;
     if (typing != null) {
-      subtitle = Text(typingLabel(typing, withName: chat.type != 'direct'), style: sub.copyWith(color: t.accentInk), textScaler: TextScaler.noScaling);
+      subtitle = Text(typingLabel(typing, withName: chat.type != 'direct', voice: account.typingVoice[chat.id] ?? const {}), style: sub.copyWith(color: t.accentInk), textScaler: TextScaler.noScaling);
     } else if (chat.parentId != null) {
       final online = account.online[chat.id];
       subtitle = Text(online == null ? '# тема' : '# тема · в сети ${online.online} из ${online.total}', style: sub, textScaler: TextScaler.noScaling);
@@ -1218,7 +1219,7 @@ class _Typing extends StatelessWidget {
         decoration: BoxDecoration(color: t.chip, borderRadius: BorderRadius.circular(10)),
         child: Center(
           widthFactor: 1,
-          child: Text(typingLabel(names, withName: true), style: uiText(12, 400, t.muted, line: 16), textScaler: TextScaler.noScaling),
+          child: Text(typingLabel(names, withName: true, voice: account.typingVoice[chat.id] ?? const {}), style: uiText(12, 400, t.muted, line: 16), textScaler: TextScaler.noScaling),
         ),
       ),
     );
