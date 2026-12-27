@@ -1,6 +1,7 @@
 import AVFoundation
 import Cocoa
 import FlutterMacOS
+import ScreenCaptureKit
 import ServiceManagement
 import UserNotifications
 import Security
@@ -184,6 +185,14 @@ final class CallWindowChannel: NSObject, NSWindowDelegate {
       result(state(kind) == "granted")
     case "mediaAccess":
       access(kind) { result($0) }
+    case "sourceThumbnail":
+      // До macOS 14 картинки отдаёт библиотека захвата
+      guard #available(macOS 14.0, *) else { return result(nil) }
+      SourceThumbnail.png(id: UInt32(args["id"] as? String ?? "") ?? 0, screen: args["screen"] as? Bool ?? false) { data, problem in
+        DispatchQueue.main.async {
+          if let data = data { result(FlutterStandardTypedData(bytes: data)) } else { result(FlutterError(code: "thumbnail", message: problem, details: nil)) }
+        }
+      }
     case "mediaAsk":
       let pane = kind == "screen" ? "ScreenCapture" : kind == "camera" ? "Camera" : "Microphone"
       if state(kind) == "not-determined" && kind != "screen" {
@@ -614,6 +623,40 @@ final class ShellChannel: NSObject, NSWindowDelegate, UNUserNotificationCenterDe
       }
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+}
+
+// Картинка окна или экрана для списка «Что показать?». Библиотека захвата снимает их старым способом,
+// который новые macOS не выполняют: квадраты оставались чёрными.
+@available(macOS 14.0, *)
+enum SourceThumbnail {
+  static func png(id: UInt32, screen: Bool, done: @escaping (Data?, String) -> Void) {
+    Task {
+      do {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let filter: SCContentFilter
+        let size: CGSize
+        if screen, let display = content.displays.first(where: { $0.displayID == id }) {
+          filter = SCContentFilter(display: display, excludingWindows: [])
+          size = CGSize(width: display.width, height: display.height)
+        } else if !screen, let window = content.windows.first(where: { $0.windowID == id }) {
+          filter = SCContentFilter(desktopIndependentWindow: window)
+          size = window.frame.size
+        } else {
+          return done(nil, "источник не найден")
+        }
+        // Вдвое крупнее плитки, для плотных экранов
+        let scale = min(600 / max(size.width, 1), 380 / max(size.height, 1))
+        let config = SCStreamConfiguration()
+        config.width = max(1, Int(size.width * scale))
+        config.height = max(1, Int(size.height * scale))
+        config.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        done(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]), "не сохраняется в PNG")
+      } catch {
+        done(nil, error.localizedDescription)
+      }
     }
   }
 }

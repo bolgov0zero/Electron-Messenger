@@ -34,6 +34,9 @@ Map<String, dynamic> tcpOnly(Map<String, dynamic> config) {
   return kept.isEmpty ? config : {...config, 'iceTransportPolicy': 'relay', 'iceServers': kept};
 }
 
+/// Показ экрана: 2,5 Мбит/с и 15 кадров.
+const screenEncoding = VideoEncoding(maxBitrate: 2500000, maxFramerate: 15);
+
 class ScreenSource {
   const ScreenSource(this.id, this.name, this.screen, this.thumb);
   final String id, name;
@@ -219,6 +222,9 @@ class CallEngine extends ChangeNotifier {
       defaultVideoPublishOptions: VideoPublishOptions(
         simulcast: group,
         videoEncoding: group && next['quality'] == 'high' ? null : VideoEncoding(maxBitrate: quality_.$4, maxFramerate: quality_.$3),
+        // Как в клиенте (значение его библиотеки по умолчанию): без этого библиотека под Flutter не задаёт потоку
+        // экрана ничего, и картинка начинается мелкой и мутной
+        screenShareEncoding: screenEncoding,
       ),
     );
     final tcp = flag(next['tcp']);
@@ -386,35 +392,53 @@ class CallEngine extends ChangeNotifier {
     try {
       // В сеансе Wayland библиотека захвата падает на перечислении окон — там предлагаются только экраны
       final wayland = Platform.isLinux && Platform.environment['XDG_SESSION_TYPE'] == 'wayland';
+      // Windows и Linux присылают картинки событиями, запрос только заставляет их снять. На macOS события
+      // несут пустой снимок библиотеки и затёрли бы наш
+      if (!Platform.isMacOS) _thumbs ??= rtc.desktopCapturer.onThumbnailChanged.stream.listen((s) => setThumb(s.id, s.thumbnail));
       final list = await rtc.desktopCapturer.getSources(types: [rtc.SourceType.Screen, if (!wayland) rtc.SourceType.Window], thumbnailSize: rtc.ThumbnailSize(300, 190));
       sources = [for (final s in list) ScreenSource(s.id, s.name, s.type == rtc.SourceType.Screen, s.thumbnail)];
       notifyListeners();
-      // На macOS библиотека отдаёт список без картинок
-      if (Platform.isMacOS) unawaited(loadThumbs(sources!, _thumbnail));
+      // Библиотека отдаёт список без картинок — на всех трёх системах
+      unawaited(loadThumbs(sources!, _thumbnail));
     } catch (e) {
       _log('список экранов: $e');
       _setNote('Не удалось показать экран');
     }
   }
 
-  static Future<Uint8List?> _thumbnail(String sourceId) async {
+  static Future<Uint8List?> _thumbnail(ScreenSource source) async {
+    // На macOS 14 и новее снимаем сами (MainFlutterWindow.swift): библиотечный снимок там пустой
+    if (Platform.isMacOS) {
+      final own = await nativeWindow.invokeMethod<Uint8List>('sourceThumbnail', {'id': source.id, 'screen': source.screen});
+      if (own != null) return own;
+    }
     final data = await rtc.WebRTC.invokeMethod<Object, void>('getDesktopSourceThumbnail', {
-      'sourceId': sourceId,
+      'sourceId': source.id,
       'thumbnailSize': {'width': 300, 'height': 190},
     });
     return data is Uint8List ? data : null;
   }
 
+  StreamSubscription<rtc.DesktopCapturerSource>? _thumbs;
+
+  /// Картинка окна в открытом списке; пустую не ставим.
+  @visibleForTesting
+  void setThumb(String id, Uint8List? data) {
+    final list = sources;
+    final i = list?.indexWhere((s) => s.id == id) ?? -1;
+    if (i < 0 || data == null || data.isEmpty) return;
+    list![i] = ScreenSource(list[i].id, list[i].name, list[i].screen, data);
+    notifyListeners();
+  }
+
   /// Картинки окон по одной: список уже на экране, они появляются по мере готовности.
   @visibleForTesting
-  Future<void> loadThumbs(List<ScreenSource> list, Future<Uint8List?> Function(String sourceId) capture) async {
+  Future<void> loadThumbs(List<ScreenSource> list, Future<Uint8List?> Function(ScreenSource source) capture) async {
     for (var i = 0; i < list.length; i++) {
       if (!identical(sources, list)) return; // уже выбрали или закрыли
       try {
-        final data = await capture(list[i].id);
-        if (data == null || !identical(sources, list)) continue;
-        list[i] = ScreenSource(list[i].id, list[i].name, list[i].screen, data);
-        notifyListeners();
+        final data = await capture(list[i]);
+        if (identical(sources, list)) setThumb(list[i].id, data);
       } catch (e) {
         _log('картинка окна: $e');
       }
@@ -517,6 +541,8 @@ class CallEngine extends ChangeNotifier {
     _generation++;
     _clock?.cancel();
     _clock = null;
+    unawaited(_thumbs?.cancel());
+    _thumbs = null;
     final events = _events, old = room;
     _events = null;
     room = null;
