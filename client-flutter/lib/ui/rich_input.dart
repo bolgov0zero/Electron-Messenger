@@ -7,11 +7,17 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/rich_text.dart';
+import '../platform/spell.dart';
 import 'design/controls.dart';
 import 'design/tokens.dart';
 
 /// Поле одной части: рядом с текстом держит признаки каждого знака и передвигает их вслед за правками.
-class FormatController extends TextEditingController {
+class FormatController extends TextEditingController with SpellChecking {
+  FormatController({this.spellEnabled = true});
+
+  @override
+  final bool spellEnabled;
+
   List<int> marks = [];
 
   /// Чем набирать дальше: кнопку нажали без выделения. Сбрасывается, как только курсор ушёл.
@@ -33,6 +39,7 @@ class FormatController extends TextEditingController {
     this.marks = text.length == marks.length ? [...marks] : List.filled(text.length, 0, growable: true);
     typing = null;
     super.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: caret ?? text.length));
+    respell();
   }
 
   // Что вырезали и что вставили: вставленное берёт оформление заменённого или того, что левее
@@ -125,10 +132,12 @@ class FormatController extends TextEditingController {
     final composing = withComposing && value.isComposingRangeValid ? value.composing : TextRange.empty;
     // Поля плашки кода (1px 4px) раздвигают соседние буквы
     bool isCode(int i) => i >= 0 && i < marks.length && marks[i] & Mark.code != 0;
-    (int, double, bool) look(int i, int next) => (
+    final wrong = misspelled;
+    (int, double, bool, bool) look(int i, int next) => (
           marks.length == text.length ? marks[i] : 0,
           isCode(i) ? 0 : (isCode(next) ? 4.0 : 0) + (isCode(i - 1) ? 4.0 : 0),
           composing.isValid && i >= composing.start && i < composing.end,
+          !isCode(i) && wrong.any((r) => i >= r.start && i < r.end),
         );
     int step(int i) => i + 1 < text.length && text.codeUnitAt(i) >= 0xD800 && text.codeUnitAt(i) <= 0xDBFF ? 2 : 1;
 
@@ -140,7 +149,7 @@ class FormatController extends TextEditingController {
       while (to < text.length && look(to, to + step(to)) == key) {
         to += step(to);
       }
-      final (mark, space, underline) = key;
+      final (mark, space, underline, misspelt) = key;
       var piece = const TextStyle();
       if (mark & Mark.bold != 0) {
         final light = (base.color?.computeLuminance() ?? 0) > .4;
@@ -152,7 +161,11 @@ class FormatController extends TextEditingController {
         piece = piece.copyWith(fontFamily: mono.fontFamily, fontFamilyFallback: mono.fontFamilyFallback, fontSize: mono.fontSize, fontVariations: const []);
       }
       if (space > 0) piece = piece.copyWith(letterSpacing: space);
-      if (underline) piece = piece.copyWith(decoration: TextDecoration.underline);
+      if (underline) {
+        piece = piece.copyWith(decoration: TextDecoration.underline);
+      } else if (misspelt) {
+        piece = piece.merge(spellStyle());
+      }
       spans.add(TextSpan(text: text.substring(from, to), style: piece));
       from = to;
     }
@@ -165,7 +178,7 @@ class InputPiece {
   InputPiece({required this.code});
 
   final bool code;
-  final text = FormatController();
+  late final text = FormatController(spellEnabled: !code);
   late final FocusNode focus;
   final key = GlobalKey();
 

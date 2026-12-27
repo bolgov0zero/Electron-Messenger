@@ -42,7 +42,7 @@ Architecture: amd64
 Maintainer: bolgov0zero
 Installed-Size: $(du -sk "$stage/opt" "$stage/usr" | awk '{ s += $1 } END { print s }')
 Depends: libgtk-3-0t64 | libgtk-3-0, libglib2.0-0t64 | libglib2.0-0, libcairo2, libepoxy0, libfontconfig1, libgbm1, libdrm2, libpulse0, libmpv2, libayatana-appindicator3-1, libwayland-client0, libwayland-egl1, libx11-6, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxrandr2, xdg-utils
-Recommends: ffmpeg, pulseaudio-utils
+Recommends: ffmpeg, pulseaudio-utils, libenchant-2-2, hunspell-ru, hunspell-en-us
 Section: net
 Priority: optional
 Homepage: https://github.com/bolgov0zero/Electron-Messenger

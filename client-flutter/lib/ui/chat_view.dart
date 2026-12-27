@@ -221,7 +221,7 @@ class _ChatViewState extends State<ChatView> {
           'site': 'example.com',
           'image': '/lp/a1b2c3d4e5f60718293a4b5c6d7e8f90.jpg',
         }, 'Просто **жирный** текст\nвторая строка с ||секретом|| и $article ');
-      case 'upmenu' || 'upmenuon' || 'fmtbar' || 'fmttext' || 'fmtprev' || 'fmtempty' || 'fmtplain' || 'fmtstate':
+      case 'upmenu' || 'upmenuon' || 'fmtbar' || 'fmttext' || 'fmtprev' || 'fmtempty' || 'fmtplain' || 'fmtstate' || 'fmtspell':
         return composer?.smokeFormat(parts.first);
       case 'search':
         _toggleSearch();

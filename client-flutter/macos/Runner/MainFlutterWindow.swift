@@ -517,6 +517,17 @@ final class ShellChannel: NSObject, NSWindowDelegate, UNUserNotificationCenterDe
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
+    case "spell":
+      // Язык задаётся по алфавиту слова: сам определитель языка на смешанном тексте ошибается
+      var wrong: [String] = []
+      for language in ["ru", "en"] {
+        for word in args[language] as? [String] ?? [] {
+          let found = NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: language, wrap: false,
+                                                          inSpellDocumentWithTag: 0, wordCount: nil)
+          if found.length > 0 { wrong.append(word) }
+        }
+      }
+      result(wrong)
     case "start":
       limit(args)
       if let b = args["bounds"] as? [String: Any], let x = b["x"] as? Double, let y = b["y"] as? Double,

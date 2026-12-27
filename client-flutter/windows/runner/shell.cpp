@@ -12,6 +12,7 @@ using std::min;
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <spellcheck.h>
 
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
@@ -192,6 +193,34 @@ bool SetAutostart(bool on) {
                            static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
 }
 
+// Словарь системы; nullptr — для языка проверка не установлена
+ISpellChecker* Dictionary(const wchar_t* language) {
+  ISpellCheckerFactory* factory = nullptr;
+  if (FAILED(::CoCreateInstance(__uuidof(SpellCheckerFactory), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) return nullptr;
+  ISpellChecker* checker = nullptr;
+  BOOL supported = FALSE;
+  if (SUCCEEDED(factory->IsSupported(language, &supported)) && supported) factory->CreateSpellChecker(language, &checker);
+  factory->Release();
+  return checker;
+}
+
+// Слова с ошибками из списка; без словаря ошибок нет
+void Spell(ISpellChecker* checker, const EncodableValue* words, flutter::EncodableList& wrong) {
+  const auto* list = words ? std::get_if<flutter::EncodableList>(words) : nullptr;
+  if (!checker || !list) return;
+  for (const auto& item : *list) {
+    const auto* word = std::get_if<std::string>(&item);
+    IEnumSpellingError* errors = nullptr;
+    if (!word || FAILED(checker->Check(Utf16(*word).c_str(), &errors))) continue;
+    ISpellingError* error = nullptr;
+    if (errors->Next(&error) == S_OK) {
+      wrong.push_back(item);
+      error->Release();
+    }
+    errors->Release();
+  }
+}
+
 // electron-messenger://call?u=… открывает это приложение (как setAsDefaultProtocolClient у Electron)
 bool RegisterLinks() {
   wchar_t exe[MAX_PATH] = {};
@@ -209,7 +238,14 @@ void Handle(const flutter::MethodCall<EncodableValue>& call, std::unique_ptr<flu
   const auto* args = call.arguments() ? std::get_if<EncodableMap>(call.arguments()) : nullptr;
   const std::string& method = call.method_name();
   const HWND window = MainWindow();
-  if (method == "start") {
+  if (method == "spell") {
+    static ISpellChecker* russian = Dictionary(L"ru-RU");
+    static ISpellChecker* english = Dictionary(L"en-US");
+    flutter::EncodableList wrong;
+    Spell(russian, Find(args, "ru"), wrong);
+    Spell(english, Find(args, "en"), wrong);
+    result->Success(EncodableValue(wrong));
+  } else if (method == "start") {
     Limits(args);
     const auto* v = Find(args, "bounds");
     if (const auto* b = v ? std::get_if<EncodableMap>(v) : nullptr) {

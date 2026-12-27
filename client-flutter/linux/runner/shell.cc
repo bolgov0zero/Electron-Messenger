@@ -258,11 +258,55 @@ void badge(int count) {
 
 // ── Канал ──
 
+// Проверка орфографии через Enchant; библиотека и словари берутся из системы, без них подчёркивания нет
+struct Enchant {
+  void* broker = nullptr;
+  void* russian = nullptr;
+  void* english = nullptr;
+  int (*check)(void*, const char*, ssize_t) = nullptr;
+};
+
+const Enchant& enchant() {
+  static const Enchant api = [] {
+    Enchant e;
+    void* handle = dlopen("libenchant-2.so.2", RTLD_LAZY);
+    if (!handle) return e;
+    void* (*init)() = nullptr;
+    int (*exists)(void*, const char*) = nullptr;
+    void* (*request)(void*, const char*) = nullptr;
+    *reinterpret_cast<void**>(&init) = dlsym(handle, "enchant_broker_init");
+    *reinterpret_cast<void**>(&exists) = dlsym(handle, "enchant_broker_dict_exists");
+    *reinterpret_cast<void**>(&request) = dlsym(handle, "enchant_broker_request_dict");
+    *reinterpret_cast<void**>(&e.check) = dlsym(handle, "enchant_dict_check");
+    if (!init || !exists || !request || !e.check) return e;
+    e.broker = init();
+    if (exists(e.broker, "ru_RU")) e.russian = request(e.broker, "ru_RU");
+    if (exists(e.broker, "en_US")) e.english = request(e.broker, "en_US");
+    return e;
+  }();
+  return api;
+}
+
+// Слова с ошибками из списка; без словаря ошибок нет
+void spell(void* dictionary, FlValue* words, FlValue* wrong) {
+  if (!dictionary || !words || fl_value_get_type(words) != FL_VALUE_TYPE_LIST) return;
+  for (size_t i = 0; i < fl_value_get_length(words); i++) {
+    FlValue* item = fl_value_get_list_value(words, i);
+    if (fl_value_get_type(item) != FL_VALUE_TYPE_STRING) continue;
+    const char* word = fl_value_get_string(item);
+    if (enchant().check(dictionary, word, strlen(word)) > 0) fl_value_append(wrong, item);
+  }
+}
+
 void handle(FlMethodChannel*, FlMethodCall* call, gpointer) {
   const gchar* method = fl_method_call_get_name(call);
   FlValue* args = fl_method_call_get_args(call);
   g_autoptr(FlValue) value = nullptr;
-  if (strcmp(method, "start") == 0) {
+  if (strcmp(method, "spell") == 0) {
+    value = fl_value_new_list();
+    spell(enchant().russian, find(args, "ru"), value);
+    spell(enchant().english, find(args, "en"), value);
+  } else if (strcmp(method, "start") == 0) {
     limits(args);
     restore(find(args, "bounds"));
     value = fl_value_new_map();

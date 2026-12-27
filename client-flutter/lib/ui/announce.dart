@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/format.dart';
+import '../platform/spell.dart';
 import 'contacts.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
@@ -53,7 +54,7 @@ class _Item {
 }
 
 class _AnnounceState extends State<_Announce> {
-  final _text = TextEditingController(), _query = TextEditingController(), _hh = TextEditingController(), _mm = TextEditingController();
+  final _text = SpellController(), _query = TextEditingController(), _hh = TextEditingController(), _mm = TextEditingController();
   var _kind = 'chat', _duration = 60, _when = 'now', _custom = 0, _error = '', _busy = false;
   var _pick = false, _bySpace = false, _scoped = false, _onlyPicked = false, _picker = false, _tab = 0, _limit = 60;
   DateTime? _day;

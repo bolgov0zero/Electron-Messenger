@@ -4,7 +4,7 @@
 //   CHAT_SMOKE_THEME=light|dark — тема независимо от системной; снимок всегда с двойной плотностью
 //   CHAT_SMOKE_DO=menu:номер|reply:номер|edit:номер|forward:номер|delete:номер|jump:номер — действие в открытом чате
 //                |pop|drawer|reactions:номер|mention|search:слово|linkask|lprev|hover:x:y — панели и окна
-//                |upmenu|upmenuon|fmtbar|fmttext|fmtprev|fmtempty|fmtplain|fmtlink|fmtstate — форматирование
+//                |upmenu|upmenuon|fmtbar|fmttext|fmtprev|fmtempty|fmtplain|fmtlink|fmtstate|fmtspell — форматирование
 //                |room:номер|topic:комната:тема|find:слово|filter:имя|ctx:номер|ctxmute:номер — список слева
 //                |tab:имя|settings:раздел — вкладки и настройки
 //                |win:окно[:номер] — addcontact, newchat, newperson, newgroup, chatkind, profile, group, foldernew

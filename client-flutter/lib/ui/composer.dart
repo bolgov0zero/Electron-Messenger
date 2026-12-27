@@ -332,6 +332,7 @@ class ComposerState extends State<Composer> {
     const sample = 'Привет, **жирный**, __курсив__, `код` и ||секрет||\n```\nconst a = 1;\nreturn a;\n```\nпосле блока';
     if (what == 'fmttext' || what == 'fmtprev') _doc.load(sample);
     if (what == 'fmtplain') _doc.load('Просто **жирный** текст\nвторая строка');
+    if (what == 'fmtspell') _doc.load('Превет, это проверко орфаграфии: **жырный** текст, helo world, `кодд`, @vasya');
     if (what == 'fmtstate') {
       _doc.load('**жирный** под курсором');
       _doc.current.text.selection = const TextSelection.collapsed(offset: 2);
