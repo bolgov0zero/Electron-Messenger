@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:webcrypto/webcrypto.dart';
 
 import 'api.dart';
+import 'flag.dart';
 import 'secret_crypto.dart';
 import 'secret_store.dart';
 
@@ -281,7 +282,7 @@ class SecretChats extends ChangeNotifier {
     final id = (r.map['id'] as num?)?.toInt();
     if (id == null) return (chatId: null, error: r.error ?? 'Не удалось создать секретный чат');
     _hidden.remove(id);
-    if (r.map['created'] == true) {
+    if (flag(r.map['created'])) {
       _keys[id] = newSecretKey();
       await _persist();
       // Ключ должен лежать на диске: иначе после перезапуска чат останется без него навсегда
@@ -404,7 +405,7 @@ class SecretChats extends ChangeNotifier {
       'platform': _platform,
     });
     grants.remove(redeemed.chatId);
-    return r.map['ok'] == true ? null : r.error ?? 'Не удалось подтвердить устройство';
+    return flag(r.map['ok']) ? null : r.error ?? 'Не удалось подтвердить устройство';
   }
 
   Future<({List<Map<String, dynamic>> rows, String? error})> devices(int chatId) async {

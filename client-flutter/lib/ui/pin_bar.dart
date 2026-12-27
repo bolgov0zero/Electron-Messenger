@@ -1,6 +1,7 @@
 // Строка закреплённого (#pin-bar): самое свежее из закреплённых; нажатие переходит к нему и показывает следующее.
 import 'package:material_ui/material_ui.dart';
 
+import '../core/flag.dart';
 import '../core/format.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
@@ -9,12 +10,12 @@ import 'design/tokens.dart';
 
 /// Что показать от закреплённого (pinPreviewText).
 String pinPreview(Map<String, dynamic> pin) {
-  var text = plainText(pin['text'] as String? ?? '');
+  var text = bareText(pin['text'] as String? ?? '');
   final a = pin['attachment'] as Map?;
   if (text.isEmpty && a != null) {
     final mime = a['mime'] as String? ?? '';
     final more = (a['more'] as List?)?.length ?? 0;
-    text = a['gif'] == true
+    text = flag(a['gif'])
         ? '🖼 GIF'
         : a['voice'] != null
             ? '🎤 Голосовое сообщение'

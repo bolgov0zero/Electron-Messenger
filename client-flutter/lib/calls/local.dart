@@ -2,13 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../core/calls.dart';
+import '../core/flag.dart';
 
 /// Выбор устройств и «идти по UDP» на этом компьютере (в нынешнем клиенте — cl_dev_* и cl_udp в localStorage).
 class FileCallLocal implements CallLocal {
   FileCallLocal(this.file) {
     try {
       final json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-      _udp = json['udp'] == true;
+      _udp = flag(json['udp']);
       for (final e in (json['devices'] as Map? ?? const {}).entries) {
         if (e.value is Map) _devices['${e.key}'] = {'id': '${e.value['id']}', 'label': '${e.value['label']}'};
       }

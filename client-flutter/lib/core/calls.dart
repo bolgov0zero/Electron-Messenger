@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
+import 'flag.dart';
 import 'format.dart';
 import 'models.dart';
 
@@ -140,12 +141,12 @@ class Calls extends ChangeNotifier {
     for (final g in (m['groups'] as List?) ?? const []) {
       if (g is Map && g['chat_id'] is num) groups[(g['chat_id'] as num).toInt()] = Map<String, dynamic>.from(g);
     }
-    enabled = m['enabled'] == true;
-    guest = m['guest'] == true;
+    enabled = flag(m['enabled']);
+    guest = flag(m['guest']);
     _changed();
     // Позвонили, пока приложения не было: показать входящий
     final current = m['current'];
-    if (current is Map && current['incoming'] == true && current['from'] is Map && call == null && incoming == null) {
+    if (current is Map && flag(current['incoming']) && current['from'] is Map && call == null && incoming == null) {
       onEvent({...Map<String, dynamic>.from(current), 'type': 'call_incoming'});
     }
   }
@@ -155,7 +156,7 @@ class Calls extends ChangeNotifier {
   /// Как canCall() в calls.js. peer — собеседник личного чата.
   bool canCall(Chat chat) {
     if (!enabled || chat.secret) return false;
-    if (prefs['enabled'] == false || (prefs['audio'] != true && prefs['video'] != true)) return false;
+    if (prefs['enabled'] == false || (!flag(prefs['audio']) && !flag(prefs['video']))) return false;
     final type = chat.type;
     if (chat.system) return false;
     final group = type == 'group' || type == 'room';
@@ -166,11 +167,11 @@ class Calls extends ChangeNotifier {
     final peer = chat.peer(myId())?['id'];
     final user = people().where((u) => u['id'] == peer).firstOrNull;
     if (user == null || _isBot(user)) return false;
-    if (guest) return user['federated'] == true || user['federated'] == 1;
+    if (guest) return flag(user['federated']);
     return true;
   }
 
-  static bool _isBot(Map<String, dynamic> u) => u['is_bot'] == true || u['is_bot'] == 1;
+  static bool _isBot(Map<String, dynamic> u) => flag(u['is_bot']);
 
   // ── Действия ──
 
@@ -236,14 +237,14 @@ class Calls extends ChangeNotifier {
     if (!r.ok) return notice(r.error ?? 'Не удалось войти в звонок');
     final title = r.map['title'] as String? ?? '';
     final name = title.isEmpty ? 'Видеозвонок по ссылке' : title;
-    final video = r.map['mic_only'] != true;
+    final video = !flag(r.map['mic_only']);
     final waiting = (r.map['waiting'] as List?) ?? const [];
     final opened = await surface?.open(
             this,
             _init(r, video: video, group: true, name: name, peerId: 0, extra: {
               'quality': r.map['quality'] as String? ?? _quality(true),
               'link': true,
-              'owner': r.map['owner'] == true,
+              'owner': flag(r.map['owner']),
               'waiting': waiting,
             })) ??
         false;
@@ -255,7 +256,7 @@ class Calls extends ChangeNotifier {
       id: '${r.map['call_id']}',
       linkId: (r.map['link_id'] as num?)?.toInt(),
       link: true,
-      owner: r.map['owner'] == true,
+      owner: flag(r.map['owner']),
       chatId: 0,
       peerId: 0,
       peerName: name,
@@ -271,7 +272,7 @@ class Calls extends ChangeNotifier {
     final inc = incoming;
     if (inc == null) return;
     final chatId = (inc['chat_id'] as num?)?.toInt() ?? 0;
-    if (inc['group'] == true) return joinGroup(chatId, withVideo, inc['name'] as String? ?? '');
+    if (flag(inc['group'])) return joinGroup(chatId, withVideo, inc['name'] as String? ?? '');
     if (_elsewhere) return notice(_errors['in_call']!);
     tones?.stop();
     final id = '${inc['call_id']}';
@@ -279,7 +280,7 @@ class Calls extends ChangeNotifier {
     _dismiss();
     _changed();
     if (!r.ok) return notice('Звонок уже завершён');
-    final conf = r.map['group'] == true && r.map['conf'] == true;
+    final conf = flag(r.map['group']) && flag(r.map['conf']);
     final from = inc['from'] as Map? ?? const {};
     final peerId = conf ? 0 : (from['id'] as num?)?.toInt() ?? 0;
     final name = conf ? 'Групповой звонок' : '${from['name'] ?? ''}';
@@ -295,7 +296,7 @@ class Calls extends ChangeNotifier {
   void decline() {
     final inc = incoming;
     if (inc == null) return;
-    if (inc['group'] != true) unawaited(request('POST', '/calls/${inc['call_id']}/decline'));
+    if (!flag(inc['group'])) unawaited(request('POST', '/calls/${inc['call_id']}/decline'));
     _dismiss();
     _changed();
   }
@@ -339,14 +340,14 @@ class Calls extends ChangeNotifier {
   void _showIncoming() {
     final inc = incoming!;
     final from = inc['from'] as Map? ?? const {};
-    final group = inc['group'] == true;
+    final group = flag(inc['group']);
     final count = inc['participants'] is List ? (inc['participants'] as List).length : (inc['participants'] as num?)?.toInt() ?? 0;
     final seconds = (inc['timeout'] as num?)?.toInt() ?? 45;
     surface?.showIncoming(this, {
-      'video': inc['video'] == true,
+      'video': flag(inc['video']),
       'name': group ? inc['name'] : from['name'],
       'group': group,
-      'conf': inc['conf'] == true,
+      'conf': flag(inc['conf']),
       'by': from['name'],
       'count': count,
       'color': avatarColorName((from['id'] as num?)?.toInt() ?? 0, people().where((u) => u['id'] == from['id']).firstOrNull?['tag'] as String?),
@@ -378,9 +379,9 @@ class Calls extends ChangeNotifier {
         incoming = d;
         _showIncoming();
         _ring('in');
-        alert?.call('Входящий ${d['video'] == true ? 'видеозвонок' : 'аудиозвонок'}', '${(d['from'] as Map?)?['name'] ?? ''}', (d['chat_id'] as num?)?.toInt());
+        alert?.call('Входящий ${flag(d['video']) ? 'видеозвонок' : 'аудиозвонок'}', '${(d['from'] as Map?)?['name'] ?? ''}', (d['chat_id'] as num?)?.toInt());
       case 'call_config':
-        enabled = d['enabled'] == true;
+        enabled = flag(d['enabled']);
         if (!enabled) {
           _dismiss();
           if (call != null) _finish('Звонки отключены на сервере');
@@ -407,10 +408,10 @@ class Calls extends ChangeNotifier {
       case 'call_group':
         if (d['event'] == 'ended') {
           groups.remove(chatId);
-          if (incoming?['group'] == true && incoming?['chat_id'] == d['chat_id']) _dismiss();
+          if (flag(incoming?['group']) && incoming?['chat_id'] == d['chat_id']) _dismiss();
         } else {
           groups[chatId] = {'call_id': d['call_id'], 'participants': d['participants'], 'video': d['video'], 'started_by': d['started_by']};
-          if (incoming?['group'] == true && incoming?['chat_id'] == d['chat_id']) incoming!['participants'] = d['participants'];
+          if (flag(incoming?['group']) && incoming?['chat_id'] == d['chat_id']) incoming!['participants'] = d['participants'];
           if (d['event'] == 'started' && call == null && incoming == null && !_elsewhere) {
             incoming = {...d, 'group': true, 'name': chatById(chatId)?.title(myId()) ?? 'Группа', 'timeout': 60};
             _showIncoming();
@@ -522,10 +523,10 @@ class Calls extends ChangeNotifier {
     if (phase == 'add_request') {
       final list = [
         for (final u in people())
-          if (u['id'] != myId() && !_isBot(u) && u['banned'] != true && u['banned'] != 1 && u['rel'] != 'chat')
+          if (u['id'] != myId() && !_isBot(u) && !flag(u['banned']) && u['banned'] != 1 && u['rel'] != 'chat')
             {
               'id': u['id'],
-              'name': '${u['display_name'] ?? u['username']}${u['federated'] == true || u['federated'] == 1 ? ' · ${u['server_name'] ?? u['server_id'] ?? 'другой сервер'}' : ''}',
+              'name': '${u['display_name'] ?? u['username']}${flag(u['federated']) ? ' · ${u['server_name'] ?? u['server_id'] ?? 'другой сервер'}' : ''}',
             },
       ];
       surface?.command({'cmd': 'pick', 'list': list});

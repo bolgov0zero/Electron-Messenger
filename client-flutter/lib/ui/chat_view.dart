@@ -11,6 +11,7 @@ import '../core/appearance.dart';
 import '../core/attachment.dart';
 import '../core/audio.dart';
 import '../core/conversation.dart';
+import '../core/flag.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
 import '../core/models.dart';
@@ -72,6 +73,8 @@ class _ChatViewState extends State<ChatView> {
   var _composerHeight = 72.0;
   var _positioned = false;
   var _atBottom = true;
+  /// Конец ленты и высота окна в прошлый раз: вниз возвращаем, только когда они изменились.
+  (double, double)? _pinned;
   /// Ушли от конца дальше 300 точек — показывается кнопка «вниз».
   var _farFromBottom = false;
   var _scrollable = false;
@@ -618,7 +621,9 @@ class _ChatViewState extends State<ChatView> {
 
   // Сообщение с блоком кода копируется исходной разметкой: ограждения сохраняют границы блока
   String _copyText(Message message) {
-    final blocks = parseMessage(cleanText(message.text));
+    // У бота копируется то, что видно на экране, без тегов
+    final text = cleanText(message.text);
+    final blocks = flag(message.json['sender_is_bot']) ? parseBot(text) : parseMessage(text);
     if (blocks.any((b) => b.code != null)) return message.text;
     final body = blocks.map((b) => b.runs.map((r) => r.text).join()).join('\n');
     return body.isNotEmpty ? body : '${message.forward?['text'] ?? messageSnippet(message)}';
@@ -639,7 +644,7 @@ class _ChatViewState extends State<ChatView> {
             'name': message.senderName,
             'text': message.text.length > 200 ? message.text.substring(0, 200) : message.text,
             'attachment': message.attachment,
-            'is_bot': message.json['sender_is_bot'] == true,
+            'is_bot': flag(message.json['sender_is_bot']),
           },
       'src': message.id,
     };
@@ -730,11 +735,13 @@ class _ChatViewState extends State<ChatView> {
         setState(() {});
         _afterFrame();
         WidgetsBinding.instance.addPostFrameCallback((_) => _updateSticky());
-      } else if (_atBottom && p.pixels != p.maxScrollExtent) {
-        // Длина списка сначала лишь оценка: после прыжка проверяем ещё раз
+      } else if (_atBottom && p.pixels != p.maxScrollExtent && (p.maxScrollExtent, p.viewportDimension) != _pinned) {
+        // Низ уехал: пришло сообщение, догрузилась картинка, вырос ввод, или длина списка была лишь оценкой.
+        // Пока он на месте, человека не возвращаем — иначе от последнего сообщения не уйти вверх
         _scroll.jumpTo(p.maxScrollExtent);
         _afterFrame();
       }
+      _pinned = (p.maxScrollExtent, p.viewportDimension);
       _markVisible();
       _remember();
     });

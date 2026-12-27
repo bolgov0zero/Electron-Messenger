@@ -1,4 +1,5 @@
 // Правила списка чатов один в один с client/src/app.js и fmt.js: инициалы, цвет аватарки, время, подпись.
+import 'flag.dart';
 
 /// initials() из app.js.
 String initials(String name) {
@@ -59,6 +60,13 @@ String plainText(String text) => text
     .replaceAllMapped(_italic, (m) => '${m[1]}${m[2]}')
     .replaceAllMapped(RegExp(r'`([^`\n]+)`'), (m) => m[1]!);
 
+final _tags = RegExp(r'<[^>]*>');
+const _entities = {'&amp;': '&', '&quot;': '"', '&#39;': "'", '&lt;': '<', '&gt;': '>'};
+
+/// Текст там, где разметка не рисуется (строка списка, закреп, уведомление, плашка ответа): без знаков
+/// разметки и тегов ботов. Знаки, которые сервер у ботов заменил на &lt; и подобные, возвращаются.
+String bareText(String text) => plainText(text).replaceAll(_tags, '').replaceAllMapped(RegExp(r'&(?:amp|quot|#39|lt|gt);'), (m) => _entities[m[0]]!);
+
 String _attachmentLabel(Map a, {bool voice = true}) {
   if (a['gif'] != null && a['gif'] != false) return '🖼 GIF';
   if (voice && a['voice'] != null && a['voice'] != false) return '🎤 Голосовое сообщение';
@@ -72,7 +80,7 @@ String _attachmentLabel(Map a, {bool voice = true}) {
 
 /// Текст сообщения для уведомления: без разметки, у пустого — подпись вложения.
 String alertText(Map<String, dynamic> message) {
-  final text = plainText(message['text'] as String? ?? '');
+  final text = bareText(message['text'] as String? ?? '');
   if (text.isNotEmpty) return text;
   final attachment = message['attachment'];
   return attachment is Map ? _attachmentLabel(attachment) : '';
@@ -81,12 +89,12 @@ String alertText(Map<String, dynamic> message) {
 /// Текст последнего сообщения для строки списка (не длиннее 40 знаков, как в renderChatRow).
 String previewText(Map<String, dynamic>? message) {
   if (message == null) return 'Нет сообщений';
-  if (message['deleted'] == 1 || message['deleted'] == true) return 'Сообщение удалено';
-  var text = plainText(message['text'] as String? ?? '');
+  if (flag(message['deleted'])) return 'Сообщение удалено';
+  var text = bareText(message['text'] as String? ?? '');
   if (text.isEmpty) {
     final forward = message['forward_data'], attachment = message['attachment'];
     if (forward is Map) {
-      final t = plainText(forward['text'] as String? ?? '');
+      final t = bareText(forward['text'] as String? ?? '');
       final a = forward['attachment'];
       text = 'Переслано: ${t.isNotEmpty ? t : a is Map ? _attachmentLabel(a, voice: false) : 'сообщение'}';
     } else if (attachment is Map) {

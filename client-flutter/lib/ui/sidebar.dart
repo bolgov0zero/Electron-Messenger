@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/flag.dart';
 import '../core/update.dart';
 import '../core/account_session.dart';
 import '../core/format.dart';
@@ -219,7 +220,10 @@ class _SidebarState extends State<Sidebar> {
     final bold = preview.copyWith(fontWeight: FontWeight.w700, fontVariations: [FontVariation('wght', t.dark ? 675 : 700)]);
     // Найденное во фрагменте стоит между знаками U+0001 и U+0002
     final spans = <InlineSpan>[TextSpan(text: '$sender: ')];
-    for (final (i, part) in '${r['snippet'] ?? ''}'.replaceAll('\n', ' ').split('\u0001').indexed) {
+    var found = '${r['snippet'] ?? ''}';
+    // Фрагмент из сообщения бота приходит с тегами; знаки U+0001 и U+0002 остаются на месте
+    if (flag(r['sender_is_bot'])) found = bareText(found);
+    for (final (i, part) in found.replaceAll('\n', ' ').split('\u0001').indexed) {
       final pieces = i == 0 ? ['', part] : part.split('\u0002');
       if (pieces.first.isNotEmpty) spans.add(TextSpan(text: pieces.first, style: bold));
       spans.add(TextSpan(text: pieces.skip(1).join()));
@@ -248,7 +252,7 @@ class _SidebarState extends State<Sidebar> {
           final m = topic.lastMessage;
           var text = m == null ? 'Нет сообщений' : previewText({...m, 'forward_data': null});
           if (text.length > 38) text = '${text.substring(0, 38)}…';
-          final deleted = m != null && (m['deleted'] == 1 || m['deleted'] == true);
+          final deleted = m != null && (flag(m['deleted']));
           final who = m == null || deleted
               ? ''
               : (m['sender_id'] as num?)?.toInt() == me
@@ -292,6 +296,8 @@ class _SidebarState extends State<Sidebar> {
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 300),
               switchInCurve: const Cubic(.22, 1, .36, 1),
+              // Оба вида занимают всё место: по умолчанию короткий список встал бы посередине
+              layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
               // Темы въезжают справа
               transitionBuilder: (child, animation) => FadeTransition(
                 opacity: animation,

@@ -3,6 +3,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'account_session.dart';
+import 'flag.dart';
 import 'outbox.dart';
 
 /// Сообщения одного автора не дальше минуты друг от друга идут одной серией (GROUP_WINDOW_SEC).
@@ -25,7 +26,7 @@ class Message {
   String? get senderTag => json['sender_tag'] as String?;
   int get sentAt => (json['sent_at'] as num?)?.toInt() ?? 0;
   String get text => json['text'] as String? ?? '';
-  bool get deleted => json['deleted'] == 1 || json['deleted'] == true;
+  bool get deleted => flag(json['deleted']);
   bool get edited => !deleted && json['edited_at'] != null;
   bool get system => json['sender_username'] == '__system__' && !deleted;
   String? get systemKind => json['system_kind'] as String?;
@@ -37,7 +38,7 @@ class Message {
   Map<String, dynamic>? get forward => deleted ? null : json['forward_data'] as Map<String, dynamic>?;
 
   /// Карточка ссылки: {url, title, site, image}.
-  Map<String, dynamic>? get linkPreview => deleted || json['sender_is_bot'] == true ? null : json['link_preview'] as Map<String, dynamic>?;
+  Map<String, dynamic>? get linkPreview => deleted || flag(json['sender_is_bot']) ? null : json['link_preview'] as Map<String, dynamic>?;
 
   /// Сколько раз сообщение переслали.
   int get forwardCount => deleted ? 0 : (json['forward_count'] as num?)?.toInt() ?? 0;
@@ -209,12 +210,12 @@ class Conversation extends ChangeNotifier {
     error = null;
     if (r.map['pins'] is List) _pins = (r.map['pins'] as List).cast<Map<String, dynamic>>();
     if (query.contains('before=')) {
-      hasMore = r.map['hasMore'] == true;
+      hasMore = flag(r.map['hasMore']);
     } else if (query.contains('after=')) {
-      hasMoreAfter = r.map['hasMoreAfter'] == true;
+      hasMoreAfter = flag(r.map['hasMoreAfter']);
     } else {
-      hasMore = r.map['hasMore'] == true;
-      hasMoreAfter = r.map['hasMoreAfter'] == true;
+      hasMore = flag(r.map['hasMore']);
+      hasMoreAfter = flag(r.map['hasMoreAfter']);
       firstUnreadId = (r.map['first_unread_id'] as num?)?.toInt();
     }
     return [for (final m in (r.map['messages'] as List).cast<Map<String, dynamic>>()) Message(m)];
@@ -307,7 +308,7 @@ class Conversation extends ChangeNotifier {
     if (_disposed || !r.ok) return;
     final fresh = [for (final m in (r.map['messages'] as List).cast<Map<String, dynamic>>()) Message(m)];
     _raw = [..._raw, ...fresh.where((m) => m.id > _raw.last.id)];
-    hasMoreAfter = r.map['hasMoreAfter'] == true;
+    hasMoreAfter = flag(r.map['hasMoreAfter']);
     _changed();
   }
 
@@ -324,7 +325,7 @@ class Conversation extends ChangeNotifier {
       _raw = [for (final m in _raw) byId[m.id] ?? m];
       _changed();
       after = fresh.last.id;
-      if (after >= last || r.map['hasMoreAfter'] != true) return;
+      if (after >= last || !flag(r.map['hasMoreAfter'])) return;
     }
   }
 
@@ -426,7 +427,7 @@ class Conversation extends ChangeNotifier {
           'size': file?['s'] ?? a['size'],
           if (file != null) ...{'name': file['n'], 'mime': file['m']},
         },
-      if (m.replyTo != null && m.json['reply_deleted'] != true) ...{
+      if (m.replyTo != null && !flag(m.json['reply_deleted'])) ...{
         'reply_text': secrets.byId(m.replyTo!)?.text ?? 'Зашифровано',
         'reply_quote': null,
         'reply_attachment': null,

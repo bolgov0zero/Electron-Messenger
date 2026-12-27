@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:livekit_client/livekit_client.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/flag.dart';
 import '../core/format.dart';
 import '../smoke.dart';
 import '../ui/design/icons.dart';
@@ -102,7 +103,7 @@ class CallWindowApp extends StatelessWidget {
         listenable: engine,
         builder: (context, _) {
           final theme = engine.init?['theme'] as Map?;
-          final colors = CallColors(theme?['dark'] == true, '${theme?['accent'] ?? ''}');
+          final colors = CallColors(flag(theme?['dark']), '${theme?['accent'] ?? ''}');
           return MaterialApp(
             debugShowCheckedModeBanner: false,
             theme: ThemeData(brightness: colors.dark ? Brightness.dark : Brightness.light, scaffoldBackgroundColor: colors.modalBg),
@@ -432,7 +433,7 @@ class CallView extends StatelessWidget {
             onTap: () => engine.setCamera(!engine.cam)),
         const SizedBox(width: 8),
         button(icon: screenIcon, tip: 'Показать экран', background: engine.screen ? colors.accentFill : null, onTap: engine.toggleScreen),
-        if (engine.init?['canAdd'] == true && engine.phase == 'live') ...[
+        if (flag(engine.init?['canAdd']) && engine.phase == 'live') ...[
           const SizedBox(width: 8),
           button(icon: addPersonIcon, tip: 'Добавить в звонок', onTap: engine.askPeople),
         ],

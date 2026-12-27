@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/account_session.dart';
 import '../core/accounts.dart';
 import '../core/appearance.dart';
+import '../core/flag.dart';
 import '../platform/app_shell.dart';
 import 'design/motion.dart';
 import 'design/avatar.dart';
@@ -31,7 +32,7 @@ String chatsLabel(int n) => '$n ${n % 10 == 1 && n % 100 != 11 ? 'чат' : (n %
 String _spaceAbout(Map<String, dynamic> s) {
   String form(int n, String one, String few, String many) => n % 10 == 1 && n % 100 != 11 ? one : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) ? few : many;
   final servers = (s['servers'] as num?)?.toInt() ?? 0, people = (s['people'] as num?)?.toInt() ?? 0;
-  return s['shared'] == true ? 'Общее пространство · $servers ${form(servers, 'сервер', 'сервера', 'серверов')}' : '$people ${form(people, 'человек', 'человека', 'человек')}';
+  return flag(s['shared']) ? 'Общее пространство · $servers ${form(servers, 'сервер', 'сервера', 'серверов')}' : '$people ${form(people, 'человек', 'человека', 'человек')}';
 }
 
 String _spaceInitials(String name) {

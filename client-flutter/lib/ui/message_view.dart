@@ -12,6 +12,7 @@ import '../core/account_session.dart';
 import '../core/appearance.dart';
 import '../core/attachment.dart';
 import '../core/conversation.dart';
+import '../core/flag.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
 import '../core/outbox.dart';
@@ -21,6 +22,7 @@ import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
+import 'design/secret_dust.dart';
 import 'design/tokens.dart';
 
 String clock(int seconds) {
@@ -417,7 +419,7 @@ class _Bubble extends StatelessWidget {
     }
 
     final showName = group && !mine && first && !deleted;
-    final bot = message.json['sender_is_bot'] == true;
+    final bot = flag(message.json['sender_is_bot']);
     final blocks = deleted ? const <Block>[] : (bot ? parseBot(cleanText(message.text)) : parseMessage(cleanText(message.text)));
     // Пересланное вложение показывается так же, как своё
     final att = deleted ? null : Att.of(message.attachment ?? forward?['attachment']);
@@ -464,7 +466,7 @@ class _Bubble extends StatelessWidget {
           claim: claim,
           onTap: actions == null ? null : () => actions!.jump(message.replyTo!),
         ),
-      if (forward != null) _Forward(data: forward, mine: mine, attached: att != null && !sealed),
+      if (forward != null) _Forward(data: forward, mine: mine, attached: att != null && !sealed, onLink: actions?.link),
     ];
     final file = !sealed
         ? null
@@ -984,13 +986,14 @@ class _ReactionChipState extends State<_ReactionChip> {
 
 /// Шапка пересланного: «Переслано от …» и исходный текст.
 class _Forward extends StatelessWidget {
-  const _Forward({required this.data, required this.mine, this.attached = false});
+  const _Forward({required this.data, required this.mine, this.attached = false, this.onLink});
 
   /// Само вложение нарисовано следом — названием его подменять не нужно.
   final bool attached;
 
   final Map<String, dynamic> data;
   final bool mine;
+  final ValueChanged<String>? onLink;
 
   @override
   Widget build(BuildContext context) {
@@ -1000,6 +1003,7 @@ class _Forward extends StatelessWidget {
     if (text.isEmpty && attachment != null && !attached) text = '📎 ${attachment['name'] ?? 'Файл'}';
     final color = mine ? Colors.white : t.accentInk;
     final name = uiText(13, 600, color, line: 18.46);
+    final body = uiText(14.5, 400, mine ? const Color(0xEBFFFFFF) : t.text2, line: 20.59);
     return Padding(
       padding: const EdgeInsets.only(bottom: 3),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -1013,11 +1017,13 @@ class _Forward extends StatelessWidget {
             textScaler: TextScaler.noScaling,
           ),
         ),
-        if (text.isNotEmpty)
+        // Пересланное от бота сохраняет его оформление
+        if (text.isNotEmpty && flag(data['is_bot']))
+          _RichText(runs: botRuns(text), style: body, mine: mine, reserve: 0, onSelection: (_) {}, mentions: const {}, onLink: onLink)
+        else if (text.isNotEmpty)
           ExactLines(
             line: 20.59,
-            child: Text.rich(TextSpan(children: emojiSpans(plainText(text), uiText(14.5, 400, mine ? const Color(0xEBFFFFFF) : t.text2, line: 20.59))),
-                textScaler: TextScaler.noScaling),
+            child: Text.rich(TextSpan(children: emojiSpans(plainText(text), body)), textScaler: TextScaler.noScaling),
           ),
       ]),
     );
@@ -1145,7 +1151,7 @@ class _Reply extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     final json = message.json;
-    final gone = json['reply_deleted'] == 1 || json['reply_deleted'] == true;
+    final gone = flag(json['reply_deleted']);
     final authorId = (json['reply_sender_id'] as num?)?.toInt();
     final tag = json['reply_sender_tag'] as String?;
     final color = authorId == myId
@@ -1154,7 +1160,22 @@ class _Reply extends StatelessWidget {
     final attachment = json['reply_attachment'] as Map?;
     var text = gone ? 'Сообщение удалено' : (json['reply_quote'] as String? ?? json['reply_text'] as String? ?? '');
     if (text.isEmpty && attachment != null) text = '📎 ${attachment['name'] ?? 'Файл'}';
-    text = plainText(text).replaceAll(RegExp(r'\s*\n\s*'), ' ');
+    final style = uiText(13, 400, mine ? const Color(0xEBFFFFFF) : t.text2, line: 18.46);
+    // Ответ боту показывает его оформление; выделенная цитата — простой текст
+    final bot = !gone && json['reply_quote'] == null && flag(json['reply_sender_is_bot']);
+    final spans = bot
+        ? [
+            for (final run in botRuns(text))
+              ...emojiSpans(
+                  run.text,
+                  style.copyWith(
+                    fontWeight: run.bold ? FontWeight.w700 : null,
+                    fontVariations: run.bold ? const [FontVariation('wght', 700)] : null,
+                    fontStyle: run.italic ? FontStyle.italic : null,
+                    decoration: run.underline || run.link != null ? TextDecoration.underline : null,
+                  ))
+          ]
+        : emojiSpans(plainText(text).replaceAll(RegExp(r'\s*\n\s*'), ' '), style);
     final bar = mine ? Colors.white : color;
     final box = Container(
       margin: const EdgeInsets.only(bottom: 6),
@@ -1172,7 +1193,7 @@ class _Reply extends StatelessWidget {
             ExactLines(
               line: 18.46,
               child: Text.rich(
-                TextSpan(children: emojiSpans(text, uiText(13, 400, mine ? const Color(0xEBFFFFFF) : t.text2, line: 18.46))),
+                TextSpan(children: spans),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 textScaler: TextScaler.noScaling,
@@ -1365,6 +1386,8 @@ class _RichText extends StatefulWidget {
 class _RichTextState extends State<_RichText> {
   final _links = <TapGestureRecognizer>[];
   final _revealed = <int>{};
+  /// Секреты, над которыми пыль как раз гаснет.
+  final _opening = <int>{};
 
   @override
   void dispose() {
@@ -1402,17 +1425,23 @@ class _RichTextState extends State<_RichText> {
         spans.add(WidgetSpan(
           alignment: PlaceholderAlignment.baseline,
           baseline: TextBaseline.alphabetic,
-          child: MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              onTap: () => setState(() => _revealed.add(i)),
-              child: CustomPaint(
-                foregroundPainter: _Grain(widget.style.color!),
-                child: Text(run.text, style: style.copyWith(color: Colors.transparent), textScaler: TextScaler.noScaling),
-              ),
-            ),
+          child: SecretDust(
+            key: ValueKey(i),
+            text: run.text,
+            style: style,
+            open: _opening.contains(i),
+            onTap: () => setState(() => _opening.add(i)),
+            onRevealed: () => setState(() {
+              _opening.remove(i);
+              _revealed.add(i);
+            }),
           ),
         ));
+      } else if (run.secret) {
+        // Открытый секрет нажатием закрывается обратно
+        final recognizer = TapGestureRecognizer()..onTap = () => setState(() => _revealed.remove(i));
+        _links.add(recognizer);
+        spans.add(TextSpan(text: run.text, style: style, recognizer: recognizer, mouseCursor: SystemMouseCursors.click));
       } else if (run.link != null) {
         final recognizer = TapGestureRecognizer()..onTap = () => widget.onLink?.call(run.link!);
         _links.add(recognizer);
@@ -1495,26 +1524,6 @@ class PreviewBubble extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Зернистая завеса над секретом (в клиенте — движущиеся частицы на canvas; здесь неподвижные).
-class _Grain extends CustomPainter {
-  _Grain(this.color);
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final random = Random(size.width.round());
-    final paint = Paint();
-    for (var i = 0; i < size.width * size.height / 14; i++) {
-      paint.color = color.withValues(alpha: .25 + random.nextDouble() * .6);
-      canvas.drawCircle(Offset(random.nextDouble() * size.width, 2 + random.nextDouble() * (size.height - 4)), .7, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_Grain old) => old.color != color;
 }
 
 /// Контур кадра с хвостиком: картинка обрезается по нему целиком (clip-path в flat-base.css).

@@ -9,6 +9,7 @@ import 'package:livekit_client/src/core/engine.dart' show Engine;
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:livekit_client/livekit_client.dart';
 
+import '../core/flag.dart';
 import 'bridge.dart';
 import 'call_theme.dart';
 
@@ -72,9 +73,9 @@ class CallEngine extends ChangeNotifier {
   List<Map<String, dynamic>>? people;
   String? screenPick;
 
-  bool get group => init?['group'] == true;
-  bool get link => init?['link'] == true;
-  bool get owner => init?['owner'] == true;
+  bool get group => flag(init?['group']);
+  bool get link => flag(init?['link']);
+  bool get owner => flag(init?['owner']);
   String get peerName => (init?['peer'] as Map?)?['name'] as String? ?? '';
   int get peerId => ((init?['peer'] as Map?)?['id'] as num?)?.toInt() ?? 0;
 
@@ -87,7 +88,7 @@ class CallEngine extends ChangeNotifier {
       return '${h > 0 ? '$h:${'${m % 60}'.padLeft(2, '0')}' : '$m'}:${'${s % 60}'.padLeft(2, '0')}';
     }
     return switch (phase) {
-      'waiting' => init?['outgoing'] == true ? 'Вызов…' : 'Подключение…',
+      'waiting' => flag(init?['outgoing']) ? 'Вызов…' : 'Подключение…',
       'reconnecting' => 'Восстановление связи…',
       _ => 'Соединение…',
     };
@@ -189,7 +190,7 @@ class CallEngine extends ChangeNotifier {
     screenPick = null;
     _update();
 
-    final video = next['video'] == true;
+    final video = flag(next['video']);
     _window('setup', {
       'kind': callWindowKind,
       'title': peerName.isEmpty ? 'Звонок' : peerName,
@@ -220,7 +221,7 @@ class CallEngine extends ChangeNotifier {
         videoEncoding: group && next['quality'] == 'high' ? null : VideoEncoding(maxBitrate: quality_.$4, maxFramerate: quality_.$3),
       ),
     );
-    final tcp = next['tcp'] == true;
+    final tcp = flag(next['tcp']);
     final room = Room(
       roomOptions: options,
       engine: Engine(

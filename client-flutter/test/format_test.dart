@@ -1,6 +1,8 @@
 // Форматирование: разметка туда и обратно, оформление в поле, клавиши, панель, блок кода и превью.
 import 'dart:io';
 
+import 'package:electron_messenger/core/flag.dart';
+import 'package:electron_messenger/core/format.dart';
 import 'package:electron_messenger/core/account_session.dart';
 import 'package:electron_messenger/core/chat_cache.dart';
 import 'package:electron_messenger/core/conversation.dart';
@@ -296,5 +298,16 @@ void main() {
       expect(tester.getSize(box).height, 120);
       expect(tester.getBottomLeft(fields).dy, moreOrLessEquals(tester.getBottomLeft(box).dy, epsilon: 2), reason: 'прокручено к курсору');
     });
+  });
+
+  test('тегов ботов нет там, где разметка не рисуется', () {
+    const html = '✅ <b>Проблема решена</b>\n<b>Событие:</b> <i>CPU &gt; 90%</i>';
+    expect(bareText(html), '✅ Проблема решена\nСобытие: CPU > 90%');
+    expect(previewText({'text': '<b>Хост:</b> <code>n1</code>'}), 'Хост: n1');
+    expect(alertText({'text': '<a href="https://example.com">ссылка</a>'}), 'ссылка');
+  });
+
+  test('признак с сервера: 1 и true', () {
+    expect([flag(1), flag(true), flag(0), flag(false), flag(null), flag('1')], [true, true, false, false, false, false]);
   });
 }

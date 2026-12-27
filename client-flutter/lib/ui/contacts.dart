@@ -2,6 +2,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
+import '../core/flag.dart';
 import '../core/format.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
@@ -76,7 +77,7 @@ class PersonAvatar extends StatelessWidget {
 Widget? workspaceChip(Tokens t, AccountSession account, Map<String, dynamic> person) {
   final mine = (account.session?.user['workspaces'] as List?)?.length ?? 1;
   String? label;
-  if (person['federated'] == true) {
+  if (flag(person['federated'])) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(color: t.accentSoft, borderRadius: BorderRadius.circular(99)),

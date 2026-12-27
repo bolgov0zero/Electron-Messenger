@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
+import '../core/flag.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
@@ -200,7 +201,7 @@ class _GuestLinksState extends State<_GuestLinks> {
                   _select(t, 104, _extensions, _extend[id] ?? 7200, (v) => setState(() => _extend[id] = v)),
                   const SizedBox(width: 6),
                   _button(t, icon: _plusIcon, tip: 'Продлить', width: 36, bg: t.accentFill, fg: Colors.white, onTap: () => unawaited(_act('POST', '/guest/links/$id/extend', 'Не удалось продлить', {'add_sec': _extend[id] ?? 7200}))),
-                  if (state == 'active' && link['bound'] == true) ...[
+                  if (state == 'active' && flag(link['bound'])) ...[
                     const SizedBox(width: 6),
                     _button(t, icon: _resetIcon, tip: 'Сбросить устройство: разрешить вход с нового', width: 36, bg: t.surf2, fg: t.text2, onTap: () => unawaited(_act('POST', '/guest/links/$id/reset-device', 'Не удалось сбросить'))),
                   ],

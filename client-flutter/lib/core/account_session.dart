@@ -12,6 +12,7 @@ import 'api.dart';
 import 'calls.dart';
 import 'chat_cache.dart';
 import 'conversation.dart';
+import 'flag.dart';
 import 'models.dart';
 import 'outbox.dart';
 import 'secret_chats.dart';
@@ -1379,7 +1380,7 @@ class AccountSession extends ChangeNotifier {
     names.remove(name)?.cancel();
     names[name] = Timer(const Duration(seconds: 5), () => _stopTyping(chat, name));
     final voice = typingVoice.putIfAbsent(chat, () => {});
-    event['voice'] == true ? voice.add(name) : voice.remove(name);
+    flag(event['voice']) ? voice.add(name) : voice.remove(name);
     _notify();
   }
 
@@ -1538,7 +1539,7 @@ class AccountSession extends ChangeNotifier {
       if (id != null) {
         final status = event['status'] as String? ?? 'offline';
         presence[id] = status;
-        status == 'online' && event['mobile'] == true ? presenceMobile.add(id) : presenceMobile.remove(id);
+        status == 'online' && flag(event['mobile']) ? presenceMobile.add(id) : presenceMobile.remove(id);
         if (event['last_seen'] is num) lastSeen[id] = (event['last_seen'] as num).toInt();
         _notify();
       }

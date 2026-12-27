@@ -1,6 +1,7 @@
 // Разделы настроек в боковой панели (.cs-nav): значок в квадрате, название и текущее значение под ним.
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/flag.dart';
 import '../../core/update.dart';
 import '../../core/account_session.dart';
 import '../../core/appearance.dart';
@@ -46,7 +47,7 @@ class SettingsList extends StatelessWidget {
         return on > 0 ? 'включено: $on' : 'доступно: ${list.length}';
       case SettingsSection.calls:
         final p = account.calls.prefs;
-        bool on(String key) => p[key] == true || p[key] == 1;
+        bool on(String key) => flag(p[key]);
         if (!on('enabled')) return 'выключены';
         final kinds = [if (on('audio')) 'аудио', if (on('video')) 'видео', if (on('fed')) 'другие серверы'].join(' · ');
         return kinds.isEmpty ? 'выключены' : kinds;

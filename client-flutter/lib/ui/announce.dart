@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
+import '../core/flag.dart';
 import '../core/format.dart';
 import '../platform/spell.dart';
 import 'contacts.dart';
@@ -92,7 +93,7 @@ class _AnnounceState extends State<_Announce> {
       _chats = list('chats');
       _users = list('users');
       _spaces = list('spaces');
-      _scoped = r.map['scoped'] == true;
+      _scoped = flag(r.map['scoped']);
       // Пользователь с правом объявлений пишет только в своё пространство: оно выбрано и не меняется
       if (_scoped) {
         _bySpace = true;
@@ -199,7 +200,7 @@ class _AnnounceState extends State<_Announce> {
     }
     final d = DateTime.fromMillisecondsSinceEpoch(ts * 1000);
     Navigator.of(context).pop();
-    if (widget.host.mounted) showActionToast(widget.host, r.map['scheduled'] == true ? 'Запланировано на ${d.day} ${_months[d.month - 1]}, ${_two(d.hour)}:${_two(d.minute)}' : 'Объявление отправлено');
+    if (widget.host.mounted) showActionToast(widget.host, flag(r.map['scheduled']) ? 'Запланировано на ${d.day} ${_months[d.month - 1]}, ${_two(d.hour)}:${_two(d.minute)}' : 'Объявление отправлено');
   }
 
   final _pickerKey = GlobalKey();

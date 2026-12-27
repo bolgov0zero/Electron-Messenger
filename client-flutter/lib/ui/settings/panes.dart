@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/account_session.dart';
+import '../../core/flag.dart';
 import '../../core/update.dart';
 import '../../core/appearance.dart';
 import '../../core/format.dart';
@@ -530,7 +531,7 @@ class BlocksPane extends StatelessWidget {
         for (final b in list)
           SettingsRow(
             title: '${b['display_name'] ?? ''}',
-            about: b['federated'] == true ? '@${b['server_id']}:${b['login']} · другой сервер' : '@${b['username'] ?? ''}',
+            about: flag(b['federated']) ? '@${b['server_id']}:${b['login']} · другой сервер' : '@${b['username'] ?? ''}',
             trailing: SettingsButton('Разблокировать', small: true, onTap: () async {
               final error = await account.setBlocked((b['id'] as num).toInt(), false);
               if (error != null && context.mounted) showActionToast(context, error);

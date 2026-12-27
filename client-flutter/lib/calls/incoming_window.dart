@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:material_ui/material_ui.dart';
 
+import '../core/flag.dart';
 import '../core/format.dart';
 import '../smoke.dart';
 import '../ui/design/avatar.dart';
@@ -25,8 +26,8 @@ class IncomingController extends ChangeNotifier {
   rtc.MediaStream? _stream;
   var _generation = 0;
 
-  bool get video => info?['video'] == true;
-  bool get group => info?['group'] == true;
+  bool get video => flag(info?['video']);
+  bool get group => flag(info?['group']);
 
   Future<void> show(Map<String, dynamic> next) async {
     await _stopPreview();
@@ -34,7 +35,7 @@ class IncomingController extends ChangeNotifier {
     info = next;
     notifyListeners();
     var camera = false;
-    if (next['video'] == true && Platform.environment['CHAT_SMOKE_NOMEDIA'] != '1') {
+    if (flag(next['video']) && Platform.environment['CHAT_SMOKE_NOMEDIA'] != '1') {
       // Камеру показываем, только если доступ к ней уже выдан: окно само запрос разрешения не вызывает
       try {
         camera = await nativeWindow.invokeMethod<bool>('mediaGranted', {'kind': 'camera'}) ?? true;
@@ -140,7 +141,7 @@ class IncomingApp extends StatelessWidget {
         listenable: controller,
         builder: (context, _) {
           final theme = controller.info?['theme'] as Map?;
-          final colors = CallColors(theme?['dark'] == true, '${theme?['accent'] ?? ''}');
+          final colors = CallColors(flag(theme?['dark']), '${theme?['accent'] ?? ''}');
           return MaterialApp(
             debugShowCheckedModeBanner: false,
             theme: ThemeData(brightness: colors.dark ? Brightness.dark : Brightness.light),
@@ -188,7 +189,7 @@ class _IncomingCardState extends State<IncomingCard> with TickerProviderStateMix
     final group = c.group, video = c.video;
     final sub = group
         ? '${video ? 'Групповой видеозвонок' : 'Групповой аудиозвонок'}\n${info['by'] ?? ''} начал звонок · в нём ${info['count'] ?? 0}'
-        : info['conf'] == true
+        : flag(info['conf'])
             ? 'Зовёт в разговор · ${video ? 'видео' : 'аудио'}…'
             : 'Входящий ${video ? 'видеозвонок' : 'аудиозвонок'}…';
     final card = Container(

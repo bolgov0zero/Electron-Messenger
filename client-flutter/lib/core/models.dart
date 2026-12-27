@@ -1,3 +1,5 @@
+import 'flag.dart';
+
 /// Вход в том же виде, в каком его хранит нынешний клиент (session.bin): так проще перенести при переходе.
 class Session {
   const Session({required this.server, required this.token, required this.user, this.settings});
@@ -10,7 +12,7 @@ class Session {
   int get userId => (user['id'] as num).toInt();
   String get username => user['username'] as String? ?? '';
   String get displayName => user['display_name'] as String? ?? username;
-  bool get mustChangePassword => user['must_change_password'] == true;
+  bool get mustChangePassword => flag(user['must_change_password']);
 
   Session copyWith({String? token, Map<String, dynamic>? user}) =>
       Session(server: server, token: token ?? this.token, user: user ?? this.user, settings: settings);
@@ -33,7 +35,7 @@ class Chat {
 
   int get id => (json['id'] as num).toInt();
   String get type => json['type'] as String? ?? 'direct';
-  bool get secret => json['is_secret'] == 1 || json['is_secret'] == true;
+  bool get secret => flag(json['is_secret']);
   int get unread => (json['unread'] as num?)?.toInt() ?? 0;
   /// Сколько непрочитанных сообщений упоминают меня.
   int get unreadMentions => (json['unread_mentions'] as num?)?.toInt() ?? 0;

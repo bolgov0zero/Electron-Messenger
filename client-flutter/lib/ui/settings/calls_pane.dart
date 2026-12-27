@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/account_session.dart';
 import '../../core/calls.dart';
+import '../../core/flag.dart';
 import '../design/controls.dart';
 import '../dialogs.dart';
 import '../design/icons.dart';
@@ -97,7 +98,7 @@ class _CallsPaneState extends State<CallsPane> with WidgetsBindingObserver {
     } catch (_) {}
     _busy.remove(kind);
     await _refresh();
-    if (!mounted || result?['opened'] != true) return;
+    if (!mounted || !flag(result?['opened'])) return;
     showActionToast(
         context,
         kind == 'screen'
@@ -135,7 +136,7 @@ class _CallsPaneState extends State<CallsPane> with WidgetsBindingObserver {
     final t = Tokens.of(context);
     final calls = widget.account.calls;
     final prefs = calls.prefs;
-    bool on(String key) => prefs[key] == true || prefs[key] == 1;
+    bool on(String key) => flag(prefs[key]);
     Widget pref(String key, String title, String about, {bool value = false, bool disabled = false}) => Opacity(
           opacity: disabled ? .55 : 1,
           child: SettingsRow(

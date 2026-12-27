@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:electron_messenger/core/appearance.dart';
 import 'package:electron_messenger/core/electron_import.dart';
 import 'package:electron_messenger/core/format.dart';
 import 'package:electron_messenger/core/secret_store.dart';
@@ -79,6 +80,35 @@ void main() {
       expect((old('device_key.bin').existsSync(), old('device_key.bin.moved').existsSync()), (false, true));
       // Повторный запуск ничего не трогает
       expect(await run(), isFalse);
+    });
+
+    test('выбранное в прежнем клиенте переезжает: модули, акцент, узор, панель, папка, звук', () async {
+      // Образец базы Chromium — у главной записи и у второй (в её разделе профиля)
+      for (final place in ['', '/Partitions/acc-x1']) {
+        final dir = await Directory('${from.path}$place/Local Storage/leveldb').create(recursive: true);
+        for (final file in Directory('test/fixtures/localstorage').listSync().whereType<File>()) {
+          file.copySync('${dir.path}/${file.uri.pathSegments.last}');
+        }
+      }
+      old('accounts.json').writeAsStringSync(jsonEncode({
+        'accounts': [
+          {'id': 'main'},
+          {'id': 'x1', 'partition': 'persist:acc-x1'},
+        ],
+        'active': 'x1',
+      }));
+      old('session.x1.bin').writeAsBytesSync(await cbc(
+          jsonEncode({'server': 'server', 'token': 't2', 'user': {'id': 7, 'username': 'b'}, 'settings': {'soundEnabled': false, 'spacesRail': true}}), 'pw', 1));
+      expect(await run(), isTrue);
+
+      Map<String, dynamic> read(String path) => jsonDecode(File('${to.path}/$path').readAsStringSync()) as Map<String, dynamic>;
+      expect(read('ui.json'), {'module-gif': true, 'chatFilter': 'unread'});
+      expect(read('acc-x1/ui.json'), {'module-gif': true, 'chatFilter': 'unread', 'folder': 12, 'sound': false, 'spacesRail': true});
+      expect(read('acc-x1/emoji-7.json')['tone'], 2);
+      final look = Appearance(File('${to.path}/appearance.json'));
+      expect((look.theme, look.accent, look.pattern, look.patternLevel, look.hideSidebar), (ThemeChoice.navy, 'amber', 'pets', 3, true));
+      expect(read('voice.json'), {'speed': 1.5});
+      expect(read('calls.json'), {'udp': true});
     });
 
     test('без пароля системы ничего не создаётся и перенос повторится', () async {

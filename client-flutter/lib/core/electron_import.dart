@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:webcrypto/webcrypto.dart';
 
 import 'appearance.dart';
+import 'local_storage.dart';
 import 'secret_store.dart';
 
 /// Расшифровка файла safeStorage: null — не открылся.
@@ -97,6 +98,7 @@ Future<bool> importElectron({
 
   final device = await secret('secret_device.bin');
   final moved = <Map<String, dynamic>>[];
+  final storages = <String, Map<String, String>>{};
   for (final account in accounts) {
     final id = account['id'] as String, suffix = id == 'main' ? '' : '.$id';
     final session = _json(await secret('session$suffix.bin'));
@@ -113,6 +115,8 @@ Future<bool> importElectron({
     if (device != null && device.isNotEmpty) await target.write('device_id', device.trim());
     final meta = account['meta'] is Map<String, dynamic> ? account['meta'] as Map<String, dynamic> : null;
     final user = signed ? session!['user'] as Map : null;
+    storages[id] = _storageOf(from, account, log);
+    await _importChoices(folder, storages[id]!, userId: user?['id'] ?? meta?['userId'], settings: session?['settings']);
     await target.write('last', jsonEncode({'server': signed ? session!['server'] : key!['server'], 'username': user?['username'] ?? ''}));
     if (signed) await target.write('session', jsonEncode(session));
     if (keyed) await target.write('device_key', jsonEncode(key));
@@ -136,6 +140,7 @@ Future<bool> importElectron({
   if (moved.isEmpty) return false;
   final active = moved.any((a) => a['id'] == saved?['active']) ? saved!['active'] : moved.first['id'];
   await to.create(recursive: true);
+  _importLook(storages[active] ?? const {}, to);
   await File('${to.path}${sep}accounts.json').writeAsString(jsonEncode({'accounts': moved, 'active': active}), flush: true);
   log?.call('перенесены данные клиента на Electron, учётных записей: ${moved.length}');
   return true;
@@ -146,4 +151,67 @@ void _importAppearance(File from, File to) {
   if (old == null || to.existsSync()) return;
   to.parent.createSync(recursive: true);
   to.writeAsStringSync(jsonEncode(appearanceFromElectron(old)));
+}
+
+// ── Настройки из localStorage прежнего клиента: после переноса его папку убирают, поэтому забрать их можно только сейчас ──
+
+// У главной записи своё хранилище, у остальных — в своём разделе профиля (persist:acc-…)
+Map<String, String> _storageOf(Directory from, Map<String, dynamic> account, void Function(String message)? log) {
+  final sep = Platform.pathSeparator;
+  final partition = '${account['partition'] ?? ''}'.replaceFirst('persist:', '');
+  final root = RegExp(r'^acc-[\w-]{1,40}$').hasMatch(partition) ? '${from.path}${sep}Partitions$sep$partition' : from.path;
+  return readLocalStorage(Directory('$root${sep}Local Storage${sep}leveldb'), log: log);
+}
+
+/// То, что человек выбрал у себя в учётной записи: включённые модули, фильтр и папка списка, звук, оттенок смайлов.
+Future<void> _importChoices(Directory folder, Map<String, String> storage, {Object? userId, Object? settings}) async {
+  final sep = Platform.pathSeparator;
+  final user = userId is num ? userId.toInt() : null;
+  int? filter(String name) {
+    final key = storage.keys.where((k) => k.startsWith('${name}_${user}_')).firstOrNull;
+    return user == null || key == null ? null : int.tryParse(storage[key]!);
+  }
+
+  final choices = <String, Object>{
+    for (final entry in storage.entries)
+      if (entry.value == '1' && RegExp(r'^mod_[\w-]+_on$').hasMatch(entry.key)) 'module-${entry.key.substring(4, entry.key.length - 3)}': true,
+    if (const ['all', 'unread', 'direct', 'group'].contains(storage['chatFilter'])) 'chatFilter': storage['chatFilter']!,
+    'folder': ?filter('chat_folder_filter'),
+    'space': ?filter('chat_space_filter'),
+    if (settings is Map && settings['soundEnabled'] == false) 'sound': false,
+    if (settings is Map && settings['spacesRail'] == true) 'spacesRail': true,
+  };
+  if (choices.isNotEmpty) await File('${folder.path}${sep}ui.json').writeAsString(jsonEncode(choices));
+
+  final tone = int.tryParse(storage['emoji_tone'] ?? '') ?? 0;
+  Object? freq;
+  try {
+    freq = jsonDecode(storage['emoji_freq'] ?? '');
+  } on FormatException {
+    freq = null;
+  }
+  if (user != null && (tone > 0 || freq is Map)) {
+    await File('${folder.path}${sep}emoji-$user.json').writeAsString(jsonEncode({'tone': tone, 'freq': freq is Map ? freq : const <String, Object>{}}));
+  }
+}
+
+/// Общее для компьютера: акцент и узор переписки, боковая панель, скорость голосовых, звонки только по UDP.
+void _importLook(Map<String, String> storage, Directory to) {
+  final sep = Platform.pathSeparator;
+  void merge(String name, Map<String, Object> values) {
+    if (values.isEmpty) return;
+    final file = File('${to.path}$sep$name');
+    file.writeAsStringSync(jsonEncode({...?_readJson(file), ...values}));
+  }
+
+  final level = int.tryParse(storage['chatPatternLevel'] ?? '');
+  merge('appearance.json', {
+    'accent': ?storage['accent'],
+    'pattern': ?storage['chatPattern'],
+    'patternLevel': ?level,
+    if (storage['sidebarHidden'] == '1') 'hideSidebar': true,
+  });
+  final speed = double.tryParse(storage['voice_speed'] ?? '');
+  merge('voice.json', {'speed': ?speed});
+  merge('calls.json', {if (storage['cl_udp'] == '1') 'udp': true});
 }

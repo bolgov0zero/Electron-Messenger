@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
+import '../core/flag.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
 import '../core/models.dart';
@@ -358,7 +359,7 @@ class _NewChatState extends State<_NewChat> {
     // Людей с других серверов при создании группы не взять: их приглашают в уже созданную
     final people = [
       for (final u in widget.account.pickable)
-        if (personMatches(u, query) && !((group || _secret) && u['federated'] == true)) u,
+        if (personMatches(u, query) && !((group || _secret) && flag(u['federated']))) u,
     ]..sort((a, b) => naturalCompare('${a['display_name']}', '${b['display_name']}'));
     return WindowCard(
       title: group ? 'Новая группа' : (_secret ? 'Секретный чат' : 'Личный чат'),
@@ -472,7 +473,7 @@ void showContactMenu(BuildContext context, AccountSession account, Map<String, d
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     items: [
       PopupMenuItem(value: 'profile', height: 34, child: Text('Профиль', style: uiText(13, 500, t.text))),
-      if (person['contact'] == true) PopupMenuItem(value: 'remove', height: 34, child: Text('Удалить из контактов', style: uiText(13, 500, t.danger))),
+      if (flag(person['contact'])) PopupMenuItem(value: 'remove', height: 34, child: Text('Удалить из контактов', style: uiText(13, 500, t.danger))),
     ],
   ).then((choice) async {
     if (!context.mounted) return;
@@ -573,7 +574,7 @@ class _ProfileState extends State<_Profile> {
   }
 
   Future<void> _contact(Map<String, dynamic> u) async {
-    final error = u['contact'] == true ? await account.removeContact(widget.userId) : (await account.addContact('${u['username']}')).$1;
+    final error = flag(u['contact']) ? await account.removeContact(widget.userId) : (await account.addContact('${u['username']}')).$1;
     if (error != null && mounted) showActionToast(context, error);
     if (mounted) setState(() {});
   }
@@ -596,7 +597,7 @@ class _ProfileState extends State<_Profile> {
     final t = Tokens.of(context);
     final u = _find();
     if (u == null) return const WindowCard(title: 'Профиль', child: Padding(padding: EdgeInsets.all(24), child: Text('Человек не найден')));
-    final federated = u['federated'] == true;
+    final federated = flag(u['federated']);
     final otherSpace = !federated && u['rel'] != 'ws' && u['workspace_name'] != null;
     final canContact = federated || otherSpace;
     final blocked = account.blocked.contains(widget.userId);
@@ -637,7 +638,7 @@ class _ProfileState extends State<_Profile> {
       }),
       if (canContact) ...[
         const SizedBox(height: 6),
-        ActionRow(icon: AppIcon.userPlus, label: u['contact'] == true ? 'Из контактов' : 'В контакты', onTap: () => unawaited(_contact(u))),
+        ActionRow(icon: AppIcon.userPlus, label: flag(u['contact']) ? 'Из контактов' : 'В контакты', onTap: () => unawaited(_contact(u))),
       ],
       const SizedBox(height: 6),
       ActionRow(icon: AppIcon.ban, label: blocked ? 'Разблокировать' : 'Заблокировать', danger: !blocked, onTap: () => unawaited(_block(u, blocked))),
@@ -651,7 +652,7 @@ class _ProfileState extends State<_Profile> {
       SettingsCard(children: [
         row('Логин', login, onTap: () => unawaited(_copy(login))),
         if (federated) row('Сервер', 'Другой сервер') else if (otherSpace) row('Пространство', '${u['workspace_name']}'),
-        if (canContact) row('В ваших контактах', u['contact'] == true ? 'Да' : 'Нет'),
+        if (canContact) row('В ваших контактах', flag(u['contact']) ? 'Да' : 'Нет'),
       ]),
     ]);
     final right = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -894,7 +895,7 @@ class _GroupState extends State<_Group> {
         const SizedBox(height: 6),
       ],
       // Ссылку для человека без учётной записи создаёт хозяин группы или администратор (в комнате — администратор)
-      if (!chat.mirror && (room ? account.announcements.rights['is_admin'] == true || account.session?.user['is_admin'] == true : boss)) ...[
+      if (!chat.mirror && (room ? flag(account.announcements.rights['is_admin']) || flag(account.session?.user['is_admin']) : boss)) ...[
         ActionRow(icon: AppIcon.link, label: 'Гостевая ссылка', onTap: () => unawaited(guestLinksDialog(context, account, chat.id, chat.title(me)))),
         const SizedBox(height: 6),
       ],

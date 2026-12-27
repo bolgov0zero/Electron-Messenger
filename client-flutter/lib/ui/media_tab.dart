@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/downloads.dart';
+import '../core/flag.dart';
 import '../core/format.dart';
 import '../platform/open_url.dart';
 import 'design/controls.dart';
@@ -55,7 +56,7 @@ class _MediaTabState extends State<MediaTab> {
         return;
       }
       _items.addAll((page['items'] as List? ?? const []).cast<Map<String, dynamic>>());
-      _more = page['more'] == true;
+      _more = flag(page['more']);
       _cursor = (page['cursor'] as num?)?.toInt();
     });
   }

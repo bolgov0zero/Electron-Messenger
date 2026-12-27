@@ -35,7 +35,7 @@ import 'voice_bar.dart';
 
 /// Текст сообщения для плашек и цитат; у вложения без подписи — его название.
 String messageSnippet(Message message) {
-  final text = plainText(message.text).trim();
+  final text = bareText(message.text).trim();
   if (text.isNotEmpty) return text;
   final a = message.attachment;
   if (a == null) return '';
@@ -755,7 +755,7 @@ class ComposerState extends State<Composer> {
       if (forward != null)
         bar(
             quoted('Переслано от ${forward['name'] ?? ''}',
-                plainText('${forward['text'] ?? ''}').isEmpty && forward['attachment'] != null ? '📎 Вложение' : plainText('${forward['text'] ?? ''}')),
+                bareText('${forward['text'] ?? ''}').isEmpty && forward['attachment'] != null ? '📎 Вложение' : bareText('${forward['text'] ?? ''}')),
             c.cancelForward),
       if (c.editing != null)
         bar(Align(alignment: Alignment.centerLeft, child: Line('Редактирование', uiText(12, 400, t.accent, line: 16))), c.cancelEditing),

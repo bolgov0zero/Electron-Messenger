@@ -131,6 +131,11 @@ List<Block> parseBot(String html) {
   return blocks;
 }
 
+/// Разметка бота одним потоком отрезков: для пересылки и цитаты ответа, где блоки не рисуются.
+List<Run> botRuns(String html) => [
+      for (final (i, block) in parseBot(html).indexed) ...[if (i > 0) const Run('\n'), ...block.runs],
+    ];
+
 /// Только эмодзи (до 12 знаков): такое сообщение крупно и без пузыря (isEmojiOnly).
 bool isEmojiOnly(String text) {
   final t = text.trim();

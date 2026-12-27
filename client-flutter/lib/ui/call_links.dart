@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
+import '../core/flag.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
@@ -144,7 +145,7 @@ class _CallLinksState extends State<_CallLinks> {
 
   Widget _item(Tokens t, Map<String, dynamic> link) {
     final id = (link['id'] as num).toInt();
-    final live = link['live'] == true;
+    final live = flag(link['live']);
     final waiting = (link['waiting'] as num?)?.toInt() ?? 0;
     final expires = DateTime.fromMillisecondsSinceEpoch(((link['expires_at'] as num?)?.toInt() ?? 0) * 1000);
     String two(int n) => n.toString().padLeft(2, '0');

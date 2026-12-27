@@ -1,4 +1,6 @@
 // Вложение сообщения: фото, видео, файл, голосовое или GIF (attachBlockHtml в app.js).
+import 'flag.dart';
+
 class Att {
   Att(this.json);
 
@@ -13,9 +15,9 @@ class Att {
   int get size => (json['size'] as num?)?.toInt() ?? 0;
   double get width => (json['width'] as num?)?.toDouble() ?? 0;
   double get height => (json['height'] as num?)?.toDouble() ?? 0;
-  bool get expired => json['expired'] == true || json['expired'] == 1;
+  bool get expired => flag(json['expired']);
   Object? get unavailable => json['unavailable'];
-  bool get encrypted => json['enc'] == 1 || json['enc'] == true;
+  bool get encrypted => flag(json['enc']);
   /// Чат, ключом которого зашифрован файл, и вектор шифрования.
   int get secretChat => (json['chat'] as num?)?.toInt() ?? 0;
   String get fiv => json['fiv'] as String? ?? '';
