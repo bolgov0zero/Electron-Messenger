@@ -3,11 +3,13 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
 import '../core/electron_import.dart';
 import '../core/ha.dart';
+import 'dpapi_ng.dart';
 import 'electron_secrets.dart';
 import 'key_vault.dart';
 
@@ -53,9 +55,22 @@ HaDisk? openHaDisk({void Function(String)? log}) {
   return HaDisk(
     Directory('$drive:\\Electron\\$user'),
     log: log,
-    seal: (plain) => ('dpapi', base64Encode(dpapi(utf8.encode(plain), protect: true))),
+    // Обращение к контроллеру домена может занять время, поэтому не в потоке окна
+    seal: (plain) async {
+      try {
+        final sealed = await Isolate.run(() => ngProtect(utf8.encode(plain), 'SID=${currentUserSid()}'));
+        return (haRoaming, base64Encode(sealed));
+      } catch (e) {
+        log?.call('ключ профиля привязан к этому компьютеру: $e');
+        return ('dpapi', base64Encode(dpapi(utf8.encode(plain), protect: true)));
+      }
+    },
     open: (kind, data) async {
       try {
+        if (kind == haRoaming) {
+          final sealed = base64Decode(data);
+          return utf8.decode(await Isolate.run(() => ngUnprotect(sealed)));
+        }
         if (kind == 'dpapi') return utf8.decode(dpapi(base64Decode(data), protect: false));
         // Записал клиент на Electron на этом компьютере: его ключ лежит в «Local State»
         if (kind == 'safe') return await (safe ??= electronDecrypt(electron, log: log))(base64Decode(data));

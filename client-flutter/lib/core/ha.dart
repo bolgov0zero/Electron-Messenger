@@ -3,7 +3,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-/// Профиль с диска; key — null, если его зашифровал другой компьютер.
+/// Вид шифрования, который открывается на другом компьютере (DPAPI-NG на учётную запись домена).
+const haRoaming = 'dpapi-ng';
+
+/// Профиль с диска; key — null, если открыть его здесь нечем (зашифровал другой компьютер вне домена).
 class HaProfile {
   const HaProfile({required this.server, required this.username, this.key});
 
@@ -17,7 +20,7 @@ class HaDisk {
 
   final Directory dir;
   /// Зашифровать средствами системы: (вид, base64).
-  final (String, String) Function(String plain) seal;
+  final Future<(String, String)> Function(String plain) seal;
   /// Расшифровать по виду; null — не получилось.
   final Future<String?> Function(String kind, String data) open;
   final void Function(String message)? log;
@@ -45,8 +48,28 @@ class HaDisk {
     if (sealed is Map && sealed['data'] is String) {
       final data = sealed['data'] as String;
       key = sealed['enc'] == 'plain' ? data : await open('${sealed['enc']}', data);
+      // Ключ, привязанный к этому компьютеру, переписывается так, чтобы открылся и на другом
+      if (key != null && sealed['enc'] != haRoaming) await _upgrade(json, key);
     }
     return HaProfile(server: '${json['server'] ?? ''}', username: '${json['username'] ?? ''}', key: key);
+  }
+
+  Future<void> _upgrade(Map<String, dynamic> json, String key) async {
+    try {
+      final (kind, data) = await seal(key);
+      if (kind != haRoaming) return;
+      await _write({...json, 'key': {'enc': kind, 'data': data}});
+      log?.call('ключ профиля перезаписан для учётной записи домена');
+    } catch (e) {
+      log?.call('ключ профиля не перезаписан: $e');
+    }
+  }
+
+  Future<void> _write(Map<String, dynamic> json) async {
+    await dir.create(recursive: true);
+    final temp = File('${_file.path}.tmp');
+    await temp.writeAsString(jsonEncode(json), flush: true);
+    await temp.rename(_file.path);
   }
 
   /// Без [profileKey] прежний ключ остаётся.
@@ -54,13 +77,10 @@ class HaDisk {
     try {
       final next = {'v': 1, 'server': server, 'username': username, 'key': _read()?['key']};
       if (profileKey != null) {
-        final (kind, data) = seal(profileKey);
+        final (kind, data) = await seal(profileKey);
         next['key'] = {'enc': kind, 'data': data};
       }
-      await dir.create(recursive: true);
-      final temp = File('${_file.path}.tmp');
-      await temp.writeAsString(jsonEncode(next), flush: true);
-      await temp.rename(_file.path);
+      await _write(next);
       return true;
     } catch (e) {
       log?.call('профиль на диске не сохранён: $e');

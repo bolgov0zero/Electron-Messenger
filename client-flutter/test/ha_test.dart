@@ -18,7 +18,7 @@ void main() {
   setUp(() async => dir = await Directory.systemTemp.createTemp('ha'));
   tearDown(() => dir.delete(recursive: true));
 
-  HaDisk disk() => HaDisk(Directory('${dir.path}/disk'), seal: (p) => ('test', base64Encode(utf8.encode(p))), open: (kind, d) async => kind == 'test' ? utf8.decode(base64Decode(d)) : null);
+  HaDisk disk() => HaDisk(Directory('${dir.path}/disk'), seal: (p) async => ('test', base64Encode(utf8.encode(p))), open: (kind, d) async => kind == 'test' ? utf8.decode(base64Decode(d)) : null);
 
   test('профиль сохраняет ключ и не отдаёт зашифрованный чужим компьютером', () async {
     final ha = disk();
@@ -29,6 +29,20 @@ void main() {
     expect((profile!.server, profile.username, profile.key), ('a:2', 'anna', 'p1'));
     final foreign = HaDisk(ha.dir, seal: ha.seal, open: (_, _) async => null);
     expect((await foreign.load())!.key, isNull);
+  });
+
+  test('ключ, привязанный к компьютеру, переписывается в переезжающий при первом чтении', () async {
+    String? opened(String kind, String d) => kind == 'test' || kind == haRoaming ? utf8.decode(base64Decode(d)) : null;
+    final local = disk();
+    await local.save(server: 'a:1', username: 'anna', profileKey: 'p1');
+    final domain = HaDisk(local.dir, seal: (p) async => (haRoaming, base64Encode(utf8.encode(p))), open: (k, d) async => opened(k, d));
+    expect((await domain.load())!.key, 'p1');
+    final file = File('${local.dir.path}${Platform.pathSeparator}profile.json');
+    final saved = jsonDecode(file.readAsStringSync()) as Map;
+    expect(((saved['key'] as Map)['enc'], saved['server'], saved['username']), (haRoaming, 'a:1', 'anna'));
+    // Компьютер вне домена переписывать не должен
+    expect((await HaDisk(local.dir, seal: local.seal, open: (k, d) async => opened(k, d)).load())!.key, 'p1');
+    expect(((jsonDecode(file.readAsStringSync()) as Map)['key'] as Map)['enc'], haRoaming);
   });
 
   test('вход по ключу профиля и выход', () async {
