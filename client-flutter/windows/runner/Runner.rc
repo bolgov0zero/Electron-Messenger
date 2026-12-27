@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.corpchat" "\0"
-            VALUE "FileDescription", "electron_messenger" "\0"
+            VALUE "FileDescription", "Electron" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "electron_messenger" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.corpchat. All rights reserved." "\0"
             VALUE "OriginalFilename", "electron_messenger.exe" "\0"
-            VALUE "ProductName", "electron_messenger" "\0"
+            VALUE "ProductName", "Electron" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

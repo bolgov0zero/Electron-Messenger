@@ -1,0 +1,26 @@
+﻿# Установщик Windows: сборка, файлы во временной папке, NSIS. Запускать на Windows из client-flutter.
+#   installer\windows.ps1 -Version 4.0.0 [-Flutter путь] [-Makensis путь] [-Updater electron-updater.exe] [-Smoke]
+param([Parameter(Mandatory)][string]$Version, [string]$Flutter = 'flutter', [string]$Makensis = 'makensis',
+      [string]$Updater = '', [switch]$Smoke)
+$ErrorActionPreference = 'Stop'
+Set-Location (Split-Path $PSScriptRoot -Parent)
+$defines = @("--build-name=$Version", "--dart-define=VERSION=$Version", '--dart-define=REPLACES_ELECTRON=true')
+if ($Smoke) { $defines += '--dart-define=SMOKE=true' }
+& $Flutter build windows --release @defines
+if ($LASTEXITCODE -ne 0) { throw 'сборка не удалась' }
+
+$stage = 'build\installer\files'
+Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $stage | Out-Null
+Copy-Item 'build\windows\x64\runner\Release\*' $stage -Recurse
+Move-Item "$stage\electron_messenger.exe" "$stage\Electron.exe"
+# Библиотеки среды Visual C++ кладутся рядом: на чистой Windows их может не быть
+foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { Copy-Item "$env:SystemRoot\System32\$dll" $stage }
+if ($Updater) {
+  New-Item -ItemType Directory -Force "$stage\resources\updater" | Out-Null
+  Copy-Item $Updater "$stage\resources\updater\electron-updater.exe"
+}
+$out = "$PWD\build\installer\Electron-Setup-$Version.exe"
+& $Makensis /V2 "/DVERSION=$Version" "/DSRC=$PWD\$stage" "/DOUT=$out" installer\windows.nsi
+if ($LASTEXITCODE -ne 0) { throw 'NSIS не собрал установщик' }
+"установщик: $out"
