@@ -24,6 +24,8 @@ $stage = 'build\installer\files'
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item 'build\windows\x64\runner\Release\*' $stage -Recurse
+# Библиотеки для компоновки в работе приложения не нужны
+Remove-Item "$stage\*.lib", "$stage\*.exp", "$stage\*.pdb" -ErrorAction SilentlyContinue
 Move-Item "$stage\electron_messenger.exe" "$stage\Electron.exe"
 # Библиотеки среды Visual C++ кладутся рядом: на чистой Windows их может не быть
 foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { Copy-Item "$env:SystemRoot\System32\$dll" $stage }

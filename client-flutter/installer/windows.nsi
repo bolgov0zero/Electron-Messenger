@@ -346,6 +346,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\data"
   RMDir /r "$INSTDIR\resources"
   Delete "$INSTDIR\*.dll"
+  Delete "$INSTDIR\*.lib"   ; попадал в установщики до 3.99.1
   Delete "$INSTDIR\Electron.exe"
   Delete "$INSTDIR\${UNINSTALLER}"
 
