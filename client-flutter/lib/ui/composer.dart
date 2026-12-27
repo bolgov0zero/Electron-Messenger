@@ -46,6 +46,8 @@ String messageSnippet(Message message) {
 class EmojiDrawer extends ChangeNotifier {
   var open = false;
   void Function(String emoji)? insert;
+  /// Отправить выбранную GIF в открытый чат.
+  void Function(Map<String, dynamic> attachment)? sendGif;
 
   void toggle() => set(!open);
   void set(bool value) {
@@ -134,6 +136,7 @@ class ComposerState extends State<Composer> {
     conversation?.addListener(_modeChanged);
     widget.account.uploads.addListener(_uploaded);
     widget.drawer?.insert = insert;
+    widget.drawer?.sendGif = sendGif;
     _voice.addListener(_voiceChanged);
     _lifecycle;
     HardwareKeyboard.instance.addHandler(_escape);
@@ -152,6 +155,7 @@ class ComposerState extends State<Composer> {
     _voicePing?.cancel();
     _hintTimer?.cancel();
     if (widget.drawer?.insert == insert) widget.drawer?.insert = null;
+    if (widget.drawer?.sendGif == sendGif) widget.drawer?.sendGif = null;
     _openTimer?.cancel();
     _closeTimer?.cancel();
     _previewTimer?.cancel();
@@ -296,6 +300,11 @@ class ComposerState extends State<Composer> {
 
   // Состояния для снимка без человека (CHAT_SMOKE_DO)
   void smokeSubmit() => _send();
+
+  void smokeGif(bool gifs) {
+    EmojiPicker.startWithGifs = gifs;
+    setState(_popup.show);
+  }
 
   void smokePopup() => setState(_popup.show);
 
@@ -531,7 +540,18 @@ class ComposerState extends State<Composer> {
     return KeyEventResult.handled;
   }
 
-  void _send() {
+  // В секретном чате и при правке сообщения GIF не предлагается
+  bool get _gifAllowed => !(conversation?.secret ?? false) && conversation?.editing == null;
+
+  /// Выбранная GIF уходит сразу; набранный текст становится подписью.
+  void sendGif(Map<String, dynamic> attachment) {
+    if (!_gifAllowed) return;
+    // Приложенные файлы GIF заменяет
+    widget.account.uploads.clear();
+    _send(gif: attachment);
+  }
+
+  void _send({Map<String, dynamic>? gif}) {
     final account = widget.account, c = conversation;
     final text = cleanText(_doc.markup);
     if (c?.editing != null) {
@@ -548,17 +568,18 @@ class ComposerState extends State<Composer> {
     }
     final forward = c?.forward, reply = c?.replyTo;
     final uploads = account.uploads;
-    if (text.isEmpty && forward == null && uploads.empty) return;
+    if (gif == null && text.isEmpty && forward == null && uploads.empty) return;
     if (uploads.busy) {
       showActionToast(context, 'Дождитесь окончания загрузки');
       return;
     }
     final extra = <String, dynamic>{};
     final view = <String, dynamic>{};
-    final attachment = uploads.attachment;
+    final attachment = gif ?? uploads.attachment;
     if (attachment != null) {
       extra['attachment'] = attachment;
-      view['attachment'] = attachment;
+      // Сервер сам допишет тип и название — для ещё не отправленного пузыря они нужны сразу
+      view['attachment'] = gif == null ? attachment : {...gif, 'mime': 'image/gif', 'name': 'GIF'};
     }
     if (reply != null) _addReply(extra, view, reply, c!.replyQuote);
     if (forward != null) extra['forward_data'] = forward;
@@ -821,6 +842,8 @@ class ComposerState extends State<Composer> {
                     account: widget.account,
                     searchFocus: _popupSearch,
                     onPick: insert,
+                    gif: _gifAllowed ? widget.account.gif : null,
+                    onGif: sendGif,
                     onDock: widget.drawer == null
                         ? null
                         : () {
@@ -998,7 +1021,7 @@ class ComposerState extends State<Composer> {
     // Голосовые выключены администратором — микрофона нет, кнопка всегда «Отправить»
     if (!recording && (ready || !widget.account.voiceEnabled)) {
       return ready
-          ? square(const Ic(AppIcon.send, size: 20, color: Colors.white), color: t.accentFill, onTap: _send)
+          ? square(const Ic(AppIcon.send, size: 20, color: Colors.white), color: t.accentFill, onTap: () => _send())
           : square(Ic(AppIcon.send, size: 20, color: t.text2));
     }
     final canRecord = !ready && c?.editing == null && !(c?.secret ?? false);

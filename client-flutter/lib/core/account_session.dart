@@ -16,6 +16,7 @@ import 'secret_store.dart';
 import 'server_address.dart';
 import 'socket.dart';
 import 'uploads.dart';
+import 'gif.dart';
 
 enum Phase { loading, signedOut, passwordChange, signedIn }
 
@@ -858,6 +859,23 @@ class AccountSession extends ChangeNotifier {
     if (list is! List) return;
     modules = list.cast<Map<String, dynamic>>();
     _notify();
+  }
+
+  GifService? _gif;
+  String? _gifOwner;
+
+  /// Поиск GIF: модуль включён администратором, ключ задан и человек включил его на этом устройстве.
+  GifService? get gif {
+    final module = modules.where((m) => m['key'] == 'gif').firstOrNull;
+    final key = (module?['config'] as Map?)?['key'] as String? ?? '';
+    final s = session;
+    if (s == null || key.isEmpty || preference('module-gif') != true) return null;
+    final owner = '$key|${s.server}:${s.userId}';
+    if (owner != _gifOwner) {
+      _gifOwner = owner;
+      _gif = GifService(key, '${s.server}:${s.userId}');
+    }
+    return _gif;
   }
 
   // Сбой сети оставляет прежнее значение

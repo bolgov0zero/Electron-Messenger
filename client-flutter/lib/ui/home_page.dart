@@ -202,7 +202,18 @@ class _HomePageState extends State<HomePage> {
               ]),
             ),
             Expanded(
-              child: EmojiPicker(account: account, columns: 7, rail: true, onPick: (emoji) => _drawer.insert?.call(emoji)),
+              child: ListenableBuilder(
+                // Переписка сменилась или включили модуль — переключатель GIF появляется и пропадает
+                listenable: account,
+                builder: (context, _) => EmojiPicker(
+                  account: account,
+                  columns: 7,
+                  rail: true,
+                  onPick: (emoji) => _drawer.insert?.call(emoji),
+                  gif: account.conversation?.secret ?? true ? null : account.gif,
+                  onGif: (attachment) => _drawer.sendGif?.call(attachment),
+                ),
+              ),
             ),
           ]),
         ),

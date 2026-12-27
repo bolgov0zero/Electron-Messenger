@@ -12,6 +12,7 @@
 //                |popup|banner|headmenu|win:announce|win:anpick|win:anpopupkind — объявления
 //                |acc:add|acc:номер — несколько учётных записей (новая входит по CHAT_SMOKE_ADD_USER/PASSWORD)
 //                |rec:hold|rec:will|rec:lock|rec:send|rec:short — запись голосового (микрофон подменён)
+//                |gifon|gifpop[:emoji] — включить модуль GIF и открыть окно смайлов (CHAT_SMOKE_GIF — адрес подставного Klipy)
 //   CHAT_SMOKE_MOUSE=1 — не отключать мышь (нужно для hover)
 //   CHAT_SMOKE_OPEN=название или номер — открыть этот чат; CHAT_SMOKE_SEND=текст — отправить в него сообщение
 import 'dart:async';
@@ -24,6 +25,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core/account_session.dart';
 import 'core/accounts.dart';
 import 'core/recording.dart';
+import 'core/gif.dart';
 import 'ui/voice_bar.dart' show voiceMicrophone;
 
 const smokeEnabled = bool.fromEnvironment('SMOKE');
@@ -41,6 +43,7 @@ void runSmoke(Accounts accounts, GlobalKey shot) {
   final env = Platform.environment;
   final account = accounts.current.session;
   voiceMicrophone = _SmokeMicrophone.new;
+  if (env['CHAT_SMOKE_GIF'] != null) gifApi = env['CHAT_SMOKE_GIF']!;
   // «acc:add», «acc:номер» — добавить запись, переключиться; в новую входит CHAT_SMOKE_ADD_USER/PASSWORD
   var added = false;
   smokeCommand.addListener(() {

@@ -6,10 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
+import '../core/gif.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
+import 'gif_panel.dart';
 
 /// Разделы и слова для поиска (assets/emoji.json из emoji-data.js).
 class EmojiData {
@@ -98,6 +100,8 @@ class EmojiPicker extends StatefulWidget {
     this.onDock,
     this.autofocus = true,
     this.searchFocus,
+    this.gif,
+    this.onGif,
   });
 
   final AccountSession account;
@@ -110,6 +114,12 @@ class EmojiPicker extends StatefulWidget {
   final VoidCallback? onDock;
   final bool autofocus;
   final FocusNode? searchFocus;
+  /// Есть GIF — сверху переключатель «Смайлы | GIF».
+  final GifService? gif;
+  final void Function(Map<String, dynamic> attachment)? onGif;
+
+  /// Для снимка без человека: открыть сразу вкладку GIF.
+  static var startWithGifs = false;
 
   @override
   State<EmojiPicker> createState() => _EmojiPickerState();
@@ -129,6 +139,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
   /// Выбранный стрелками смайл (его вставит Enter).
   int? _cursor;
   var _toneOpen = false;
+  var _gifs = EmojiPicker.startWithGifs;
   List<double> _starts = const [];
   // «Часто используемые» берутся при открытии: выбор не должен сдвигать сетку под указателем
   late final _frequent = widget.account.frequentEmojis(16);
@@ -176,7 +187,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
 
   // Стрелки двигают по найденному или по всей сетке, Enter вставляет, печать уходит в поиск
   KeyEventResult _key(FocusNode node, KeyEvent event) {
-    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    if (event is KeyUpEvent || _gifs) return KeyEventResult.ignored;
     final all = _search.text.trim().isEmpty ? [for (final s in _sections) ...s.items] : _found;
     final at = _cursor;
     int? next;
@@ -241,10 +252,11 @@ class _EmojiPickerState extends State<EmojiPicker> {
         )
     ];
 
+    final gifs = _gifs && widget.gif != null;
     final top = Padding(
       padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
       child: Row(children: [
-        Expanded(
+        if (!gifs) Expanded(
           child: Container(
             height: 36,
             padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -284,7 +296,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
           ),
         ),
         if (widget.onDock != null) ...[
-          const SizedBox(width: 8),
+          if (!gifs) const SizedBox(width: 8),
           Hover(
             onTap: widget.onDock,
             builder: (context, hovered) => Container(
@@ -294,6 +306,15 @@ class _EmojiPickerState extends State<EmojiPicker> {
               decoration: BoxDecoration(color: hovered ? t.hover : null, borderRadius: BorderRadius.circular(11)),
               child: Ic(AppIcon.panel, size: 17, color: hovered ? t.text : t.muted),
             ),
+          ),
+        ],
+        if (widget.gif != null) ...[
+          if (!gifs || widget.onDock != null) const SizedBox(width: 8),
+          Container(
+            height: 34,
+            padding: const EdgeInsets.fromLTRB(3, 3, 3, 1),
+            decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [_mode(t, 'Смайлы', false), const SizedBox(width: 2), _mode(t, 'GIF', true)]),
           ),
         ],
       ]),
@@ -314,10 +335,17 @@ class _EmojiPickerState extends State<EmojiPicker> {
         ),
       Expanded(child: _grid(t, sections)),
     ]);
+    final panel = gifs
+        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            top,
+            Expanded(child: GifPanel(service: widget.gif!, focus: _focus, autofocus: widget.autofocus, onPick: (a) => widget.onGif?.call(a))),
+          ])
+        : null;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Expanded(
-        child: widget.rail
+        child: panel ??
+            (widget.rail
             ? Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
@@ -330,7 +358,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
                 ),
                 Expanded(child: main),
               ])
-            : main,
+            : main),
       ),
       if (widget.footer) _footer(t, line),
     ]);
@@ -432,7 +460,41 @@ class _EmojiPickerState extends State<EmojiPicker> {
         );
       });
 
+  Widget _mode(Tokens t, String name, bool gifs) {
+    final on = (_gifs && widget.gif != null) == gifs;
+    return Hover(
+      onTap: () {
+        setState(() {
+          _gifs = gifs;
+          _toneOpen = false;
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.autofocus) _focus.requestFocus();
+        });
+      },
+      builder: (context, hovered) => Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(color: on ? t.sideBg : null, borderRadius: BorderRadius.circular(9), boxShadow: on ? t.segmentShadow : null),
+        child: Center(
+          widthFactor: 1,
+          child: Text(name, style: uiText(12, 700, on || hovered ? t.text : t.text2, line: 16), textScaler: TextScaler.noScaling),
+        ),
+      ),
+    );
+  }
+
   Widget _footer(Tokens t, Color line) {
+    if (_gifs && widget.gif != null) {
+      return Container(
+        height: widget.rail ? 72 : 50,
+        padding: widget.rail ? const EdgeInsets.fromLTRB(14, 10, 14, 14) : const EdgeInsets.only(left: 14, right: 10),
+        decoration: widget.rail
+            ? BoxDecoration(color: t.sideBg, boxShadow: t.barShadowUp)
+            : BoxDecoration(border: Border(top: BorderSide(color: line))),
+        child: const PoweredByKlipy(),
+      );
+    }
     final hovered = _hovered;
     final words = hovered == null ? const <String>[] : (_data?.keywords[hovered] ?? '').split(' ').take(4).toList();
     final hint = Text('Наведите на смайл — здесь его название', style: uiText(12.5, 400, t.muted, line: 17), textScaler: TextScaler.noScaling);

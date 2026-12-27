@@ -217,6 +217,11 @@ class _ChatViewState extends State<ChatView> {
     if (parts.first == 'attach') return composer?.attach([for (final path in parts.last.split('|')) UploadSource.file(path)]);
     if (parts.first == 'submit') return composer?.smokeSubmit();
     if (parts.first == 'rec') return composer?.smokeRecord(parts.last);
+    if (parts.first == 'gifon') {
+      widget.account.setPreference('module-gif', true);
+      return widget.account.refresh();
+    }
+    if (parts.first == 'gifpop') return composer?.smokeGif(parts.last != 'emoji');
     final id = int.tryParse(parts.last);
     // Переход работает и к сообщению, которого ещё нет в загруженном
     if (parts.first == 'jump' && id != null) return unawaited(conversation.jumpToMessage(id));
