@@ -16,13 +16,17 @@ class Att {
   bool get expired => json['expired'] == true || json['expired'] == 1;
   Object? get unavailable => json['unavailable'];
   bool get encrypted => json['enc'] == 1 || json['enc'] == true;
+  /// Чат, ключом которого зашифрован файл, и вектор шифрования.
+  int get secretChat => (json['chat'] as num?)?.toInt() ?? 0;
+  String get fiv => json['fiv'] as String? ?? '';
   Map<String, dynamic>? get gif => json['gif'] as Map<String, dynamic>?;
   Map<String, dynamic>? get voice => json['voice'] as Map<String, dynamic>?;
   bool get isImage => mime.startsWith('image/');
   bool get isVideo => mime.startsWith('video/');
 
   /// Фото или видео, которое можно показать плиткой.
-  bool get isMedia => url.isNotEmpty && !expired && unavailable == null && !encrypted && gif == null && (isImage || isVideo);
+  /// В секретном чате так показываются только картинки, остальное — файлом.
+  bool get isMedia => url.isNotEmpty && !expired && unavailable == null && gif == null && (isImage || (isVideo && !encrypted));
   bool get isVoice => url.isNotEmpty && !expired && !encrypted && voice != null;
 
   /// Все вложения сообщения по порядку.
@@ -34,6 +38,7 @@ class Att {
 
   /// Фото в ленте — превью 720 px, а не миниатюра и не оригинал.
   String get previewPath {
+    if (encrypted) return url;
     final match = RegExp(r'^/files/([\w.\-]+\.(?:jpe?g|png|webp))$', caseSensitive: false).firstMatch(url);
     final name = match?.group(1);
     if (name != null && !name.startsWith('enc_') && !mime.contains('gif')) return '/fp/$name';

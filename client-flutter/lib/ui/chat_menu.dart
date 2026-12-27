@@ -14,6 +14,7 @@ import 'design/icons.dart';
 import 'design/tokens.dart';
 import 'dialogs.dart';
 import 'folders.dart';
+import 'secret_ui.dart';
 
 const _width = 192.0, _flyWidth = 184.0, _gap = 6.0;
 const _mutes = [('На 1 час', 3600, AppIcon.bellHours), ('На 8 часов', 28800, AppIcon.bellHours), ('На сутки', 86400, AppIcon.bellDay), ('Навсегда', 0, AppIcon.bellOff)];
@@ -172,6 +173,11 @@ class _ChatMenuState extends State<_ChatMenu> {
           onExit: (_) => _flyHover(_Fly.mute, false),
           child: _item(t, AppIcon.bellOff, 'Уведомления', () => setState(() => _fly = _fly == _Fly.mute ? null : _Fly.mute), chevron: true, active: _fly == _Fly.mute),
         ),
+      if (chat.secret) ...[
+        if (account.secrets.unlocked(chat.id))
+          _item(t, _key, 'Предоставить доступ', () => _run((host) => grantSecretAccess(host, account, chat.id))),
+        _item(t, _devices, 'Устройства чата', () => _run((host) => secretDevicesDialog(host, account, chat.id))),
+      ],
       if (peer != null)
         _item(t, AppIcon.ban, blocked ? 'Разблокировать' : 'Заблокировать', () => _run((host) async {
               if (!blocked &&
@@ -187,6 +193,12 @@ class _ChatMenuState extends State<_ChatMenu> {
     final danger = <Widget>[
       if (!room && canDelete)
         _item(t, AppIcon.trash, 'Удалить чат', () => _run((host) async {
+              if (chat.secret) {
+                if (await confirmDialog(host, 'Удалить секретный чат на этом устройстве? Ключ будет стёрт — чтобы вернуть доступ, понадобится подтверждение собеседника.')) {
+                  await account.forgetSecret(chat.id);
+                }
+                return;
+              }
               if (!await confirmDialog(host, 'Удалить чат? Для вас он исчезнет из списка.')) return;
               if (!await account.removeChat(chat.id) && host.mounted) showActionToast(host, 'Не удалось удалить чат');
             }), danger: true),
@@ -277,6 +289,9 @@ class _ChatMenuState extends State<_ChatMenu> {
     );
   }
 }
+
+const _key = AppIcon('<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>');
+const _devices = AppIcon('<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>');
 
 enum _Fly { folder, mute }
 

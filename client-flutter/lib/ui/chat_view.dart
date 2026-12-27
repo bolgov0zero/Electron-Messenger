@@ -17,6 +17,7 @@ import '../core/models.dart';
 import '../core/uploads.dart';
 import '../platform/open_url.dart';
 import '../smoke.dart';
+import 'attachments.dart' show attImage;
 import 'chat_row.dart' show ChatAvatar;
 import 'chat_menu.dart';
 import 'composer.dart';
@@ -30,6 +31,7 @@ import 'message_view.dart';
 import 'people_dialogs.dart';
 import 'pin_bar.dart';
 import 'search_bar.dart';
+import 'secret_ui.dart';
 import 'viewer.dart';
 
 class ChatView extends StatefulWidget {
@@ -76,6 +78,7 @@ class _ChatViewState extends State<ChatView> {
   int? _split;
   var _frameQueued = false;
   final _composer = GlobalKey<ComposerState>();
+  final _banner = GlobalKey<SecretBannerState>();
 
   // Поиск по чату
   var _searching = false;
@@ -180,6 +183,29 @@ class _ChatViewState extends State<ChatView> {
     final composer = _composer.currentState;
     const article = 'https://example.com/article';
     switch (parts.first) {
+      // Секретный чат: поле кода, ввод кода, выдача доступа, список устройств
+      case 'sccode':
+        return _banner.currentState?.open();
+      case 'redeem':
+        unawaited(account.secrets.redeem(widget.chat.id, parts.last));
+        return;
+      case 'grant':
+        unawaited(grantSecretAccess(context, account, widget.chat.id));
+        return;
+      case 'scnew':
+        unawaited(account.secrets.create(int.parse(parts.last)).then((r) async {
+          debugPrint('SMOKE создан секретный чат: ${r.chatId ?? r.error}');
+          if (r.chatId == null) return;
+          await account.loadChats();
+          account.openChat(r.chatId!);
+        }));
+        return;
+      case 'scforget':
+        unawaited(account.forgetSecret(widget.chat.id));
+        return;
+      case 'devices':
+        unawaited(secretDevicesDialog(context, account, widget.chat.id));
+        return;
       case 'pop':
         return composer?.smokePopup();
       case 'drawer':
@@ -216,6 +242,10 @@ class _ChatViewState extends State<ChatView> {
     // «attach:путь|путь» — приложить файлы без окна выбора
     if (parts.first == 'attach') return composer?.attach([for (final path in parts.last.split('|')) UploadSource.file(path)]);
     if (parts.first == 'submit') return composer?.smokeSubmit();
+    if (parts.first == 'type') {
+      composer?.insert(parts.sublist(1).join(':'));
+      return composer?.smokeSubmit();
+    }
     if (parts.first == 'rec') return composer?.smokeRecord(parts.last);
     if (parts.first == 'gifon') {
       widget.account.setPreference('module-gif', true);
@@ -327,7 +357,7 @@ class _ChatViewState extends State<ChatView> {
     var index = 0;
     for (final m in conversation.messages) {
       final own = Att.of(m.attachment ?? m.forward?['attachment']);
-      if (m.deleted || own == null || own.encrypted) continue;
+      if (m.deleted || own == null) continue;
       final media = own.all.where((a) => a.isMedia).toList();
       for (final a in media) {
         final url = account.fileUrl(a.url);
@@ -335,6 +365,8 @@ class _ChatViewState extends State<ChatView> {
         if (m.id == message.id && a.url == att.url) index = items.length;
         items.add(ViewerItem(
           url: url,
+          image: a.encrypted ? attImage(account, a, url) : null,
+          bytes: a.encrypted ? () => account.secrets.attachment(a.secretChat, url, a.fiv) : null,
           thumb: a.thumb.isEmpty ? (a.isVideo ? null : account.fileUrl(a.previewPath)) : account.fileUrl(a.thumb),
           name: a.name.isEmpty ? (a.isVideo ? 'video' : 'image') : a.name,
           video: a.isVideo,
@@ -780,7 +812,7 @@ class _ChatViewState extends State<ChatView> {
     final entries = <_Entry>[];
     final pending = {
       for (final p in conversation.pending)
-        p: Message({
+        p: conversation.shown(Message({
           ...p.view,
           ...p.extra,
           'id': -p.createdAt,
@@ -789,7 +821,7 @@ class _ChatViewState extends State<ChatView> {
           'sender_name': account.session!.displayName,
           'text': p.text,
           'sent_at': p.createdAt,
-        }),
+        })),
     };
     final all = [...conversation.messages, ...pending.values];
     Message? previous;
@@ -877,7 +909,9 @@ class _ChatViewState extends State<ChatView> {
     final note = account.composerNote(chat);
     final Widget? locked = chat.invited
         ? InviteBar(chat: chat, onAccept: () => unawaited(_answerInvite(true)), onDecline: () => unawaited(_answerInvite(false)))
-        : (note != null && !note.soft ? LockedBar(note.text) : null);
+        : chat.secret && !account.secrets.unlocked(chat.id)
+            ? SecretBanner(key: _banner, account: account, chatId: chat.id)
+            : (note != null && !note.soft ? LockedBar(note.text) : null);
     if (locked != null) {
       return Container(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
@@ -1169,10 +1203,10 @@ class _Header extends StatelessWidget {
               ),
             ),
           ),
-          action(AppIcon.video),
-          const SizedBox(width: 2),
+          // В секретном чате нет ни звонков, ни поиска: текст на сервере не индексируется
+          if (!chat.secret) ...[action(AppIcon.video), const SizedBox(width: 2)],
           // Открытый поиск подсвечен
-          Hover(
+          if (onSearch != null) Hover(
             key: const ValueKey('search-button'),
             onTap: onSearch,
             builder: (context, hovered) => Container(

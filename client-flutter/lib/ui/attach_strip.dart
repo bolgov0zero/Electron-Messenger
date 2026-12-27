@@ -49,7 +49,7 @@ class AttachStrip extends StatelessWidget {
         child: Stack(clipBehavior: Clip.none, fit: StackFit.expand, children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
-            child: ColoredBox(color: t.surf2, child: upload.isImage ? thumb() : file()),
+            child: ColoredBox(color: t.surf2, child: upload.isImage && !upload.secret ? thumb() : file()),
           ),
           if (upload.state != UploadState.done)
             ClipRRect(
@@ -108,7 +108,7 @@ class AttachStrip extends StatelessWidget {
                       if (i > 0) const SizedBox(width: 8),
                       _item(t, upload, context),
                     ],
-                    if (uploads.items.length < maxAttach) ...[
+                    if (uploads.items.length < maxAttach && uploads.sealedFor == null) ...[
                       const SizedBox(width: 8),
                       Semantics(
                         button: true,

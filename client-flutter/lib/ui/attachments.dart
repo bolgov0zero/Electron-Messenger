@@ -2,13 +2,16 @@
 // Размеры и цвета сняты с нынешнего клиента.
 import 'dart:async';
 import 'dart:math';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/attachment.dart';
 import '../core/audio.dart';
 import '../core/downloads.dart';
+import '../core/secret_chats.dart';
 import '../platform/open_url.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart' show Line;
@@ -101,7 +104,7 @@ class _MediaBlockState extends State<MediaBlock> {
     if (widget.items.length > 1 || _sizeOf(a) != null || path.isEmpty) return;
     final url = widget.account.fileUrl(path);
     if (url == null) return;
-    _stream = NetworkImage('$url').resolve(ImageConfiguration.empty);
+    _stream = attImage(widget.account, a, url).resolve(ImageConfiguration.empty);
     _listener = ImageStreamListener((info, _) {
       _sizes[a.url] = Size(info.image.width.toDouble(), info.image.height.toDouble());
       if (mounted) setState(() {});
@@ -140,9 +143,9 @@ class _MediaBlockState extends State<MediaBlock> {
               color: t.hover,
               child: Stack(fit: StackFit.expand, children: [
                 if (url != null)
-                  Image.network('$url',
+                  Image(
+                      image: ResizeImage(attImage(widget.account, a, url), width: (max(width, height) * density * 1.5).round()),
                       fit: BoxFit.cover,
-                      cacheWidth: (max(width, height) * density * 1.5).round(),
                       gaplessPlayback: true,
                       filterQuality: FilterQuality.medium,
                       errorBuilder: (_, _, _) => const SizedBox()),
@@ -175,7 +178,9 @@ class _MediaBlockState extends State<MediaBlock> {
     if (items.length == 1) {
       final a = items.single;
       final size = _sizeOf(a);
-      final height = size == null || size.width <= 0 ? 160.0 : min(300.0, widget.width * size.height / size.width);
+      var height = size == null || size.width <= 0 ? 160.0 : min(300.0, widget.width * size.height / size.width);
+      // .bubble-image img: ниже 160 кадр не сжимается
+      if (a.encrypted) height = max(160, height);
       return _tile(t, a, widget.width, height, grid: false);
     }
     final rects = gridRects(items.length);
@@ -193,6 +198,41 @@ class _MediaBlockState extends State<MediaBlock> {
   }
 }
 
+/// Картинка вложения: обычная — по адресу, из секретного чата — после расшифровки.
+ImageProvider attImage(AccountSession account, Att a, Uri url) =>
+    a.encrypted ? SecretImage(account.secrets, a.secretChat, url, a.fiv) : NetworkImage('$url');
+
+class SecretImage extends ImageProvider<SecretImage> {
+  SecretImage(this.secrets, this.chatId, this.url, this.fiv);
+
+  final SecretChats secrets;
+  final int chatId;
+  final Uri url;
+  final String fiv;
+
+  @override
+  Future<SecretImage> obtainKey(ImageConfiguration configuration) => SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(SecretImage key, ImageDecoderCallback decode) => MultiFrameImageStreamCompleter(
+        codec: () async {
+          final bytes = await secrets.attachment(chatId, url, fiv);
+          if (bytes == null) {
+            PaintingBinding.instance.imageCache.evict(key);
+            throw StateError('вложение не расшифровано');
+          }
+          return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+        }(),
+        scale: 1,
+      );
+
+  @override
+  bool operator ==(Object other) => other is SecretImage && other.url == url && other.fiv == fiv;
+
+  @override
+  int get hashCode => Object.hash(url, fiv);
+}
+
 /// Файл строкой: скачать в «Загрузки», после этого «Открыть».
 class FileCard extends StatelessWidget {
   const FileCard({super.key, required this.account, required this.att, required this.mine, required this.claim});
@@ -208,7 +248,14 @@ class FileCard extends StatelessWidget {
       if (!await openSaved(path) && context.mounted) showActionToast(context, 'Не удалось открыть файл');
       return;
     }
-    final saved = await downloads.fetch(url, att.name.isEmpty ? 'file' : att.name);
+    final name = att.name.isEmpty ? 'file' : att.name;
+    String? saved;
+    if (att.encrypted) {
+      final bytes = await account.secrets.attachment(att.secretChat, url, att.fiv);
+      saved = bytes == null ? null : await downloads.save(url, name, bytes);
+    } else {
+      saved = await downloads.fetch(url, name);
+    }
     if (!context.mounted) return;
     showActionToast(context, saved == null ? 'Не удалось скачать файл' : 'Файл сохранён в «Загрузки»');
   }

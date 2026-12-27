@@ -12,6 +12,7 @@ import 'chat_cache.dart';
 import 'conversation.dart';
 import 'models.dart';
 import 'outbox.dart';
+import 'secret_chats.dart';
 import 'secret_store.dart';
 import 'server_address.dart';
 import 'socket.dart';
@@ -91,6 +92,20 @@ class AccountSession extends ChangeNotifier {
     endpoint: (path) => session == null ? null : _server.api(path),
     token: () => session?.token,
   );
+  /// Ключи и расшифровка секретных чатов этой учётной записи.
+  late final SecretChats secrets = SecretChats(
+    store: store,
+    request: request,
+    deviceId: deviceId,
+    deviceLabel: Platform.isMacOS ? 'Mac' : (Platform.isWindows ? 'Windows' : 'Linux'),
+    notice: (text) => _notices.add(text),
+    token: () => session?.token,
+    onGranted: (_) => unawaited(loadChats()),
+    log: log,
+  )..addListener(_notify);
+  /// Собеседник ввёл код и ждёт подтверждения: окно показывает тот, кто слушает.
+  Stream<SecretRedeemed> get secretRequests => _secretRequests.stream;
+  final _secretRequests = StreamController<SecretRedeemed>.broadcast();
   /// Кто сейчас печатает: чат → имена.
   final typing = <int, Map<String, Timer>>{};
   /// Кто из них записывает голосовое.
@@ -165,6 +180,9 @@ class AccountSession extends ChangeNotifier {
     return {..._device, 'id': id};
   }
 
+  /// Номер этого компьютера для сервера.
+  Future<String> deviceId() async => (await _devicePayload())['id'] as String;
+
   String _randomId() {
     final random = Random.secure();
     final bytes = List.generate(16, (_) => random.nextInt(256));
@@ -210,6 +228,7 @@ class AccountSession extends ChangeNotifier {
     outbox.restore(File('${cache.dir.path}${Platform.pathSeparator}outbox-${next.userId}.json'));
     _loadEmojiFreq();
     chats = cache.load(server: next.server, userId: next.userId);
+    unawaited(secrets.open(next.userId));
     _refresh?.cancel();
     _refresh = Timer.periodic(refreshEvery, (_) => refreshToken());
     unawaited(store.write('last', jsonEncode({'server': next.server, 'username': next.username})));
@@ -937,8 +956,32 @@ class AccountSession extends ChangeNotifier {
 
   /// Отправить текст в чат: через очередь, чтобы не потерять при обрыве.
   void sendText(int chatId, String text, {Map<String, dynamic> extra = const {}, Map<String, dynamic> view = const {}}) {
+    // В секретный чат уходит только зашифрованное, каким бы путём ни отправляли
+    if ((findChat(chatId)?.secret ?? false) && extra['iv'] == null) {
+      _notices.add('Сообщение не отправлено: чат не расшифрован');
+      return;
+    }
     drafts.remove(chatId);
     outbox.add(chatId, text, extra: extra, view: view);
+    _notify();
+  }
+
+  /// Приложить файлы к сообщению чата: в секретном они шифруются до отправки.
+  Future<void> attachFiles(int chatId, List<UploadSource> files, void Function(String text) complain) {
+    if (!(findChat(chatId)?.secret ?? false)) return uploads.add(files, complain);
+    if (!secrets.unlocked(chatId)) {
+      complain('Чат не расшифрован на этом устройстве');
+      return Future<void>.value();
+    }
+    return uploads.addSecret(chatId, files, (bytes) => secrets.sealFile(chatId, bytes), complain);
+  }
+
+  /// Удалить секретный чат на этом компьютере вместе с ключом.
+  Future<void> forgetSecret(int chatId) async {
+    if (conversation?.chatId == chatId) closeChat();
+    await secrets.forget(chatId);
+    chats = [for (final c in chats) if (c.id != chatId) c];
+    _saveCache();
     _notify();
   }
 
@@ -1221,10 +1264,16 @@ class AccountSession extends ChangeNotifier {
           ? 'Редактировать можно только в течение ${editLimit % 60 == 0 && minutes > 0 ? '$minutes мин.' : '$editLimit сек.'}'
           : 'Не удалось отредактировать сообщение');
     }
+    if (type == 'secret_key_ready' || type == 'secret_grant_redeemed') {
+      final redeemed = secrets.onEvent(event);
+      if (redeemed != null) _secretRequests.add(redeemed);
+    }
     conversation?.apply(event);
     if (type == 'message') {
       final message = event['message'] as Map<String, dynamic>?;
       if (message == null) return;
+      // Новое сообщение возвращает секретный чат, удалённый на этом компьютере
+      secrets.reveal((message['chat_id'] as num).toInt());
       final clientId = message['client_id'];
       if (clientId is String) outbox.remove(clientId);
       final from = message['sender_name'] as String?;
@@ -1291,8 +1340,11 @@ class AccountSession extends ChangeNotifier {
   Future<void> loadChats() async {
     final r = await request('GET', '/chats');
     final data = r.data;
-    if (!r.ok || data is! List) return;
-    chats = [for (final c in data.cast<Map<String, dynamic>>()) Chat(c)];
+    final s = session;
+    if (!r.ok || data is! List || s == null) return;
+    await secrets.open(s.userId);
+    if (session == null) return;
+    chats = [for (final c in data.cast<Map<String, dynamic>>()) if (!(Chat(c).secret && secrets.hidden(Chat(c).id))) Chat(c)];
     _saveCache();
     _watchMutes();
     _notify();
@@ -1326,6 +1378,7 @@ class AccountSession extends ChangeNotifier {
     outbox.clear();
     drafts.clear();
     uploads.forget();
+    secrets.close();
     places.clear();
     topics.clear();
     activeRoom = null;
@@ -1371,6 +1424,8 @@ class AccountSession extends ChangeNotifier {
     _away?.cancel();
     _events.close();
     _notices.close();
+    _secretRequests.close();
+    secrets.dispose();
     cache.flush();
     super.dispose();
   }

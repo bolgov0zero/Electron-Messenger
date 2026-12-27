@@ -17,6 +17,7 @@ import '../core/format.dart';
 import '../core/markup.dart';
 import '../core/recording.dart';
 import '../core/rich_text.dart';
+import '../core/secret_chats.dart';
 import '../core/uploads.dart';
 import 'attach_strip.dart';
 import 'design/avatar.dart';
@@ -142,6 +143,12 @@ class ComposerState extends State<Composer> {
     HardwareKeyboard.instance.addHandler(_escape);
     _modeChanged();
     _watchLink();
+    // Зашифрованное для другого чата (или незашифрованное в секретном) не переносится
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final uploads = widget.account.uploads;
+      if (!uploads.empty && uploads.sealedFor != ((conversation?.secret ?? false) ? widget.chatId : null)) uploads.clear();
+    });
   }
 
   @override
@@ -263,7 +270,7 @@ class ComposerState extends State<Composer> {
   /// Приложить файлы: из окна выбора, перетаскиванием или вставкой.
   void attach(List<UploadSource> files) {
     if (files.isEmpty) return;
-    unawaited(widget.account.uploads.add(files, (text) {
+    unawaited(widget.account.attachFiles(widget.chatId, files, (text) {
       if (mounted) showActionToast(context, text);
     }));
     _doc.focus();
@@ -404,7 +411,8 @@ class ComposerState extends State<Composer> {
   // ── Карточка ссылки ──
 
   void _watchLink() {
-    final url = firstUrl(_doc.markup);
+    // В секретном чате адрес из набранного не уходит на сервер за карточкой
+    final url = (conversation?.secret ?? false) ? null : firstUrl(_doc.markup);
     if (url == _lastUrl) return;
     _lastUrl = url;
     final serial = ++_previewSerial;
@@ -551,6 +559,39 @@ class ComposerState extends State<Composer> {
     _send(gif: attachment);
   }
 
+  // Секретный чат: текст и имя файла уходят одним зашифрованным блоком, на сервер попадает только ссылка на файл и
+  // его вектор. Пересылка, карточки ссылок и цитаты здесь не работают
+  Future<void> _sendSecret(String text) async {
+    final account = widget.account, c = conversation!, chatId = widget.chatId;
+    final uploads = account.uploads;
+    if (text.isEmpty && uploads.empty) return;
+    if (uploads.busy) return showActionToast(context, 'Дождитесь окончания загрузки');
+    if (!account.secrets.unlocked(chatId)) return showActionToast(context, 'Чат ещё не расшифрован на этом устройстве');
+    final file = uploads.sealedFor == chatId ? uploads.attachment : null;
+    final reply = c.replyTo;
+    final attachment = file == null ? null : {'url': file['url'], 'enc': 1, 'fiv': file['fiv'], 'size': file['size']};
+    final payload = SecretPayload(text, file == null ? null : {'n': file['name'], 'm': file['mime'], 's': file['size']});
+    final extra = <String, dynamic>{'attachment': ?attachment, 'reply_to_id': ?reply?.id};
+    _markup = '';
+    _doc.load('');
+    _setPreview(null, '');
+    _formatting = _previewing = false;
+    if (_popup.isShowing) _popup.hide();
+    uploads.clear(sent: true);
+    c.cancelReply();
+    c.cancelForward();
+    setState(() {});
+    _doc.focus();
+    final sealed = await account.secrets.seal(chatId, payload);
+    if (sealed == null) return;
+    account.sendText(chatId, sealed.text, extra: {...extra, 'iv': sealed.iv}, view: {
+      'iv': sealed.iv,
+      'attachment': ?attachment,
+      if (reply != null) ...{'reply_to_id': reply.id, 'reply_sender_name': reply.senderName, 'reply_sender_id': reply.senderId, 'reply_sender_tag': reply.senderTag},
+    });
+    if (c.hasMoreAfter) unawaited(c.loadLatest());
+  }
+
   void _send({Map<String, dynamic>? gif}) {
     final account = widget.account, c = conversation;
     final text = cleanText(_doc.markup);
@@ -564,6 +605,10 @@ class ComposerState extends State<Composer> {
       }
       setState(() => _formatting = _previewing = false);
       c.cancelEditing();
+      return;
+    }
+    if (c?.secret ?? false) {
+      unawaited(_sendSecret(text));
       return;
     }
     final forward = c?.forward, reply = c?.replyTo;

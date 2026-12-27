@@ -70,6 +70,7 @@ class Message {
 class Conversation extends ChangeNotifier {
   Conversation(this.account, this.chatId, {this.restore}) {
     account.outbox.addListener(_changed);
+    account.secrets.addListener(_secretsChanged);
   }
 
   final AccountSession account;
@@ -80,7 +81,17 @@ class Conversation extends ChangeNotifier {
 
   static const _page = 50;
 
-  List<Message> messages = [];
+  /// Загруженные сообщения как они пришли с сервера; в секретном чате текст в них зашифрован.
+  List<Message> _loaded = [];
+  List<Message>? _shown;
+  List<Message> get _raw => _loaded;
+  set _raw(List<Message> value) {
+    _loaded = value;
+    _shown = null;
+  }
+
+  /// Сообщения для показа: в секретном чате — расшифрованные.
+  List<Message> get messages => secret ? _shown ??= [for (final m in _raw) shown(m)] : _raw;
   bool loading = true;
   bool hasMore = false;
   bool hasMoreAfter = false;
@@ -88,7 +99,24 @@ class Conversation extends ChangeNotifier {
   String? error;
 
   /// Закреплённые сообщения чата, свежие первыми.
-  List<Map<String, dynamic>> pins = [];
+  List<Map<String, dynamic>> _pins = [];
+
+  /// Закреплённые. Сервер отдаёт текст секретного чата шифротекстом без вектора, поэтому
+  /// показывается расшифрованное из уже загруженных сообщений, а не то, что пришло.
+  List<Map<String, dynamic>> get pins => !secret
+      ? _pins
+      : [
+          for (final p in _pins)
+            () {
+              final known = account.secrets.byId((p['message_id'] as num).toInt());
+              final file = known?.file;
+              return <String, dynamic>{
+                ...p,
+                'text': known?.text ?? 'Зашифровано',
+                'attachment': file == null ? null : {'name': file['n'], 'mime': file['m']},
+              };
+            }(),
+        ];
 
   // Что сейчас делает поле ввода: отвечает, правит или пересылает
   Message? replyTo;
@@ -141,7 +169,7 @@ class Conversation extends ChangeNotifier {
     if (!messages.any((m) => m.id == id)) {
       final page = await _fetch('&around=$id');
       if (_disposed || page == null) return;
-      messages = page;
+      _raw = page;
     }
     // Удалённое или скрытое: встаём на ближайшее после него
     final target = messages.where((m) => m.id >= id).firstOrNull ?? messages.lastOrNull;
@@ -154,12 +182,12 @@ class Conversation extends ChangeNotifier {
   /// Вернуться к последним сообщениям, если лента ушла в глубь истории.
   Future<void> loadLatest() async {
     loading = true;
-    messages = [];
+    _raw = [];
     _changed();
     final page = await _fetch('');
     if (_disposed) return;
     loading = false;
-    if (page != null) messages = page;
+    if (page != null) _raw = page;
     firstUnreadId = null;
     _changed();
   }
@@ -179,7 +207,7 @@ class Conversation extends ChangeNotifier {
       return null;
     }
     error = null;
-    if (r.map['pins'] is List) pins = (r.map['pins'] as List).cast<Map<String, dynamic>>();
+    if (r.map['pins'] is List) _pins = (r.map['pins'] as List).cast<Map<String, dynamic>>();
     if (query.contains('before=')) {
       hasMore = r.map['hasMore'] == true;
     } else if (query.contains('after=')) {
@@ -201,7 +229,7 @@ class Conversation extends ChangeNotifier {
     if (s == null) return;
     final saved = account.cache.tail(chatId, server: s.server, userId: s.userId);
     if (saved == null || saved.isEmpty) return;
-    messages = [for (final m in saved) Message(m)];
+    _raw = [for (final m in saved) Message(m)];
     loading = false;
     stale = true;
     _changed();
@@ -210,7 +238,7 @@ class Conversation extends ChangeNotifier {
   void _saveTail() {
     final s = account.session;
     if (s == null || hasMoreAfter || stale || secret) return;
-    account.cache.saveTail(chatId, [for (final m in messages.skip(messages.length > 40 ? messages.length - 40 : 0)) m.json], server: s.server, userId: s.userId);
+    account.cache.saveTail(chatId, [for (final m in _raw.skip(_raw.length > 40 ? _raw.length - 40 : 0)) m.json], server: s.server, userId: s.userId);
   }
 
   bool get secret => account.findChat(chatId)?.secret ?? false;
@@ -223,9 +251,9 @@ class Conversation extends ChangeNotifier {
     loading = false;
     if (page != null) {
       // Сообщения, пришедшие по сокету, пока грузилась страница, не теряются
-      final live = stale ? const <Message>[] : messages.where((m) => page.isEmpty || m.id > page.last.id).toList();
+      final live = stale ? const <Message>[] : _raw.where((m) => page.isEmpty || m.id > page.last.id).toList();
       stale = false;
-      messages = [...page, if (!hasMoreAfter) ...live];
+      _raw = [...page, if (!hasMoreAfter) ...live];
       _saveTail();
     }
     _changed();
@@ -241,30 +269,30 @@ class Conversation extends ChangeNotifier {
 
   /// Лента выросла сверх меры — оставить [from]…[to]; выпавшее догрузится при прокрутке.
   void trim(int from, int to) {
-    if (from <= 0 && to >= messages.length) return;
+    if (from <= 0 && to >= _raw.length) return;
     if (from > 0) hasMore = true;
-    if (to < messages.length) hasMoreAfter = true;
-    messages = messages.sublist(from < 0 ? 0 : from, to > messages.length ? messages.length : to);
+    if (to < _raw.length) hasMoreAfter = true;
+    _raw = _raw.sublist(from < 0 ? 0 : from, to > _raw.length ? _raw.length : to);
     _changed();
   }
 
   Future<void> loadOlder() async {
-    if (_loadingOlder || !hasMore || messages.isEmpty) return;
+    if (_loadingOlder || !hasMore || _raw.isEmpty) return;
     _loadingOlder = true;
-    final page = await _fetch('&before=${messages.first.id}');
+    final page = await _fetch('&before=${_raw.first.id}');
     _loadingOlder = false;
     if (page == null) return;
-    messages = [...page.where((m) => m.id < messages.first.id), ...messages];
+    _raw = [...page.where((m) => m.id < _raw.first.id), ..._raw];
     _changed();
   }
 
   Future<void> loadNewer() async {
-    if (_loadingNewer || !hasMoreAfter || messages.isEmpty) return;
+    if (_loadingNewer || !hasMoreAfter || _raw.isEmpty) return;
     _loadingNewer = true;
-    final page = await _fetch('&after=${messages.last.id}');
+    final page = await _fetch('&after=${_raw.last.id}');
     _loadingNewer = false;
     if (page == null) return;
-    messages = [...messages, ...page.where((m) => m.id > messages.last.id)];
+    _raw = [..._raw, ...page.where((m) => m.id > _raw.last.id)];
     _changed();
   }
 
@@ -272,20 +300,20 @@ class Conversation extends ChangeNotifier {
   Future<void> catchUp() async {
     if (loading) return;
     // Лента из сохранённого хвоста или не загрузилась — загружаем заново
-    if (stale || messages.isEmpty) return load();
+    if (stale || _raw.isEmpty) return load();
     await _resync();
-    if (_disposed || hasMoreAfter || messages.isEmpty) return;
-    final r = await account.request('GET', '/messages/chat/$chatId?limit=200&after=${messages.last.id}');
+    if (_disposed || hasMoreAfter || _raw.isEmpty) return;
+    final r = await account.request('GET', '/messages/chat/$chatId?limit=200&after=${_raw.last.id}');
     if (_disposed || !r.ok) return;
     final fresh = [for (final m in (r.map['messages'] as List).cast<Map<String, dynamic>>()) Message(m)];
-    messages = [...messages, ...fresh.where((m) => m.id > messages.last.id)];
+    _raw = [..._raw, ...fresh.where((m) => m.id > _raw.last.id)];
     hasMoreAfter = r.map['hasMoreAfter'] == true;
     _changed();
   }
 
   // Правки, удаления, реакции и отметки, прошедшие мимо, пока связи не было (resyncOpenChat)
   Future<void> _resync() async {
-    final first = messages.first.id, last = messages.last.id;
+    final first = _raw.first.id, last = _raw.last.id;
     var after = first - 1;
     for (var page = 0; page < 3; page++) {
       final r = await account.request('GET', '/messages/chat/$chatId?limit=200&after=$after');
@@ -293,7 +321,7 @@ class Conversation extends ChangeNotifier {
       final fresh = [for (final m in (r.map['messages'] as List? ?? const []).cast<Map<String, dynamic>>()) Message(m)];
       if (fresh.isEmpty) return;
       final byId = {for (final m in fresh) m.id: m};
-      messages = [for (final m in messages) byId[m.id] ?? m];
+      _raw = [for (final m in _raw) byId[m.id] ?? m];
       _changed();
       after = fresh.last.id;
       if (after >= last || r.map['hasMoreAfter'] != true) return;
@@ -305,29 +333,29 @@ class Conversation extends ChangeNotifier {
       case 'message':
         final m = Message(event['message'] as Map<String, dynamic>);
         if (m.chatId != chatId || hasMoreAfter) return;
-        final i = messages.indexWhere((x) => x.id == m.id);
-        messages = i < 0 ? [...messages, m] : ([...messages]..[i] = m);
+        final i = _raw.indexWhere((x) => x.id == m.id);
+        _raw = i < 0 ? [..._raw, m] : ([..._raw]..[i] = m);
       case 'message_edited':
         final m = Message(event['message'] as Map<String, dynamic>);
         if (m.chatId != chatId) return;
-        messages = [for (final x in messages) x.id == m.id ? x.merge(m.json) : x];
+        _raw = [for (final x in _raw) x.id == m.id ? x.merge(m.json) : x];
       case 'message_deleted':
         final id = (event['message_id'] as num?)?.toInt();
-        messages = [for (final x in messages) x.id == id ? x.merge({'deleted': 1, 'text': '', 'attachment': null}) : x];
+        _raw = [for (final x in _raw) x.id == id ? x.merge({'deleted': 1, 'text': '', 'attachment': null}) : x];
       case 'forward_count':
         final id = (event['message_id'] as num?)?.toInt();
-        messages = [for (final x in messages) x.id == id ? x.merge({'forward_count': event['count']}) : x];
+        _raw = [for (final x in _raw) x.id == id ? x.merge({'forward_count': event['count']}) : x];
       case 'reaction_update':
         final id = (event['message_id'] as num?)?.toInt();
-        messages = [for (final x in messages) x.id == id ? x.merge({'reactions': event['counts']}) : x];
+        _raw = [for (final x in _raw) x.id == id ? x.merge({'reactions': event['counts']}) : x];
       case 'pins_updated':
         if ((event['chat_id'] as num?)?.toInt() != chatId) return;
-        pins = (event['pins'] as List? ?? const []).cast<Map<String, dynamic>>();
+        _pins = (event['pins'] as List? ?? const []).cast<Map<String, dynamic>>();
       case 'status_update':
         final m = event['message'] as Map<String, dynamic>;
         final id = (m['id'] as num?)?.toInt();
         if (m['status'] == null) return;
-        messages = [for (final x in messages) x.id == id ? x.merge({'status': m['status']}) : x];
+        _raw = [for (final x in _raw) x.id == id ? x.merge({'status': m['status']}) : x];
       case 'status_range':
         if ((event['chat_id'] as num?)?.toInt() != chatId) return;
         _applyRange(event);
@@ -344,8 +372,8 @@ class Conversation extends ChangeNotifier {
   void _applyRange(Map<String, dynamic> e) {
     final from = (e['min_id'] as num).toInt(), to = (e['max_id'] as num).toInt();
     final kind = e['kind'], reader = e['reader_id'];
-    messages = [
-      for (final m in messages)
+    _raw = [
+      for (final m in _raw)
         if (m.id >= from && m.id <= to && m.senderId == account.userId && m.status != null && _applied.add('$kind:$reader:${m.id}'))
           m.merge({'status': _bumped(m.status!, kind == 'read')})
         else
@@ -370,6 +398,42 @@ class Conversation extends ChangeNotifier {
     }
   }
 
+  void _secretsChanged() {
+    if (!secret) return;
+    _shown = null;
+    _changed();
+  }
+
+  /// Сообщение, каким его видит лента. В секретном чате: расшифрованный текст и файл, а пока ключа нет —
+  /// пустое, с пометкой `sc_locked` (длина шифротекста, по ней рисуются серые полоски).
+  Message shown(Message m) {
+    if (!secret || m.deleted || m.system) return m;
+    final secrets = account.secrets;
+    final payload = secrets.peek(chatId, cipher: m.text, iv: m.json['iv'] as String?, id: m.id);
+    final a = m.attachment, file = payload?.file;
+    return Message({
+      ...m.json,
+      'text': payload?.text ?? '',
+      if (payload == null) 'sc_locked': m.text.length,
+      'link_preview': null,
+      if (a != null)
+        'attachment': {
+          'url': a['url'],
+          'enc': 1,
+          'chat': chatId,
+          'fiv': a['fiv'],
+          'expired': a['expired'],
+          'size': file?['s'] ?? a['size'],
+          if (file != null) ...{'name': file['n'], 'mime': file['m']},
+        },
+      if (m.replyTo != null && m.json['reply_deleted'] != true) ...{
+        'reply_text': secrets.byId(m.replyTo!)?.text ?? 'Зашифровано',
+        'reply_quote': null,
+        'reply_attachment': null,
+      },
+    });
+  }
+
   void _changed() {
     if (!_disposed) notifyListeners();
   }
@@ -378,6 +442,7 @@ class Conversation extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     account.outbox.removeListener(_changed);
+    account.secrets.removeListener(_secretsChanged);
     super.dispose();
   }
 }

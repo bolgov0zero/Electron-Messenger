@@ -222,6 +222,18 @@ class _Kind extends StatelessWidget {
   }
 }
 
+Future<void> _openSecret(BuildContext host, AccountSession account, int userId, Nav? nav) async {
+  final created = await account.secrets.create(userId);
+  if (created.chatId == null) {
+    if (host.mounted) showActionToast(host, created.error!);
+    return;
+  }
+  await account.loadChats();
+  nav?.open(SideTab.chats);
+  account.activeRoom = null;
+  account.openChat(created.chatId!);
+}
+
 /// Клик по контакту: личный или секретный.
 Future<void> chatKindDialog(BuildContext context, AccountSession account, int userId, Nav? nav) => showWindow<void>(
       context,
@@ -245,7 +257,7 @@ Future<void> chatKindDialog(BuildContext context, AccountSession account, int us
                 about: 'Сквозное шифрование, сообщения только на ваших устройствах',
                 onTap: () {
                   Navigator.of(dialog).pop();
-                  showActionToast(context, 'Секретные чаты в новом клиенте пока не открываются');
+                  unawaited(_openSecret(context, account, userId, nav));
                 }),
           ]),
         ),
@@ -277,6 +289,7 @@ class _NewChatState extends State<_NewChat> {
   final _picked = <int>{};
   String? _avatar;
   var _busy = false;
+  var _secret = false;
 
   @override
   void dispose() {
@@ -319,13 +332,19 @@ class _NewChatState extends State<_NewChat> {
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-            _Kind(icon: AppIcon.csUser, title: 'Личный чат', about: 'Личная переписка с пользователем', onTap: () => setState(() => _step = _Step.person)),
+            _Kind(icon: AppIcon.csUser, title: 'Личный чат', about: 'Личная переписка с пользователем', onTap: () => setState(() {
+                  _secret = false;
+                  _step = _Step.person;
+                })),
             const SizedBox(height: 10),
             _Kind(
                 icon: AppIcon.lock,
                 title: 'Секретный чат',
                 about: 'Сквозное шифрование, сообщения только на ваших устройствах',
-                onTap: () => showActionToast(widget.host, 'Секретные чаты в новом клиенте пока не открываются')),
+                onTap: () => setState(() {
+                      _secret = true;
+                      _step = _Step.person;
+                    })),
             const SizedBox(height: 10),
             _Kind(icon: AppIcon.people, title: 'Группа', about: 'Общая переписка с названием и участниками', onTap: () => setState(() => _step = _Step.group)),
           ]),
@@ -337,10 +356,10 @@ class _NewChatState extends State<_NewChat> {
     // Людей с других серверов при создании группы не взять: их приглашают в уже созданную
     final people = [
       for (final u in widget.account.pickable)
-        if (personMatches(u, query) && !(group && u['federated'] == true)) u,
+        if (personMatches(u, query) && !((group || _secret) && u['federated'] == true)) u,
     ]..sort((a, b) => naturalCompare('${a['display_name']}', '${b['display_name']}'));
     return WindowCard(
-      title: group ? 'Новая группа' : 'Личный чат',
+      title: group ? 'Новая группа' : (_secret ? 'Секретный чат' : 'Личный чат'),
       step: 'Шаг 2 из 2',
       height: group ? 530 : 456,
       onBack: () => setState(() {
@@ -396,7 +415,7 @@ class _NewChatState extends State<_NewChat> {
                           setState(() => _picked.contains(id) ? _picked.remove(id) : _picked.add(id));
                         } else {
                           Navigator.of(context).pop();
-                          unawaited(_openDirect(widget.account, id, widget.nav));
+                          unawaited(_secret ? _openSecret(widget.host, widget.account, id, widget.nav) : _openDirect(widget.account, id, widget.nav));
                         }
                       },
                     ),

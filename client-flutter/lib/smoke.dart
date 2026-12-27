@@ -74,7 +74,12 @@ void runSmoke(Accounts accounts, GlobalKey shot) {
           final action = env['CHAT_SMOKE_DO'];
           if (action != null) _play(action);
           final text = env['CHAT_SMOKE_SEND'];
-          if (text != null) Timer(const Duration(seconds: 2), () => account.sendText(chat.id, text));
+          // В секретный чат — через поле ввода: там текст шифруется
+          if (text != null && chat.secret) {
+            Timer(const Duration(seconds: 3), () => smokeCommand.value = 'type:$text');
+          } else if (text != null) {
+            Timer(const Duration(seconds: 2), () => account.sendText(chat.id, text));
+          }
         });
       }
     }
@@ -97,6 +102,20 @@ void runSmoke(Accounts accounts, GlobalKey shot) {
       tried = true;
       stdout.writeln('SMOKE вход восстановлен без пароля: ${account.session!.username}');
     }
+  });
+  // Выдача доступа к секретному чату: код — в вывод, подтверждение — через CHAT_SMOKE_APPROVE секунд после запроса
+  var shownCode = false;
+  account.secrets.addListener(() {
+    final grant = account.secrets.grants.values.firstOrNull;
+    if (grant == null || shownCode) return;
+    shownCode = true;
+    stdout.writeln('SMOKE код ${grant.code}');
+  });
+  account.secretRequests.listen((request) {
+    stdout.writeln('SMOKE запрос доступа');
+    final after = int.tryParse(env['CHAT_SMOKE_APPROVE'] ?? '');
+    if (after == null) return;
+    Timer(Duration(seconds: after), () async => stdout.writeln('SMOKE подтверждение: ${await account.secrets.approve(request) ?? 'готово'}'));
   });
   account.events.listen((e) {
     if (e['type'] != 'message') return;

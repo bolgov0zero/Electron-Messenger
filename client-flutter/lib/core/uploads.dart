@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -11,6 +12,10 @@ import 'package:http_parser/http_parser.dart';
 import 'api.dart';
 
 const maxAttach = 10;
+/// Предел файла в секретном чате: он шифруется целиком на этом компьютере.
+const secretMaxMb = 50;
+
+typedef SealFile = Future<({Uint8List data, String fiv})?> Function(Uint8List bytes);
 
 /// Откуда брать файл: с диска или из памяти (вставка из буфера).
 class UploadSource {
@@ -57,10 +62,14 @@ typedef UploadRule = ({int maxMb, List<String> extensions});
 enum UploadState { up, processing, done }
 
 class Upload {
-  Upload(this.id, this.source);
+  Upload(this.id, this.source, {this.secret = false}) : wire = source;
 
   final int id;
   final UploadSource source;
+  /// Файл секретного чата: на сервер уходит [wire] — зашифрованное содержимое.
+  final bool secret;
+  UploadSource wire;
+  String? fiv;
   var state = UploadState.up;
   var percent = 0;
 
@@ -107,6 +116,42 @@ class Uploads extends ChangeNotifier {
     return items.every((a) => a.isImage) ? '${items.length} изображений' : 'Вложений: ${items.length}';
   }
 
+  /// Секретный чат, ключом которого зашифрованы приложенные файлы; null — обычные вложения.
+  int? sealedFor;
+
+  /// Один файл секретного чата: без списка разрешённых расширений, сервер получает только шифротекст.
+  Future<void> addSecret(int chatId, List<UploadSource> files, SealFile seal, void Function(String text) complain) async {
+    if (sealedFor != chatId) clear();
+    var chosen = files.where((f) => f.length != null).toList();
+    if (chosen.length > 1 || items.isNotEmpty) {
+      if (chosen.isNotEmpty) complain('В секретном чате прикрепляется по одному файлу');
+      chosen = items.isNotEmpty ? [] : chosen.take(1).toList();
+    }
+    if (chosen.isEmpty) return;
+    final source = chosen.single;
+    if (source.length! > secretMaxMb * 1024 * 1024) return complain('Файл слишком большой (макс. $secretMaxMb МБ)');
+    final upload = Upload(++_next, source, secret: true);
+    sealedFor = chatId;
+    items.add(upload);
+    notifyListeners();
+    try {
+      final bytes = await source.open().fold(BytesBuilder(copy: false), (b, chunk) => b..add(chunk));
+      final sealed = await seal(bytes.takeBytes());
+      if (upload._dead) return; // отменили, пока шифровали
+      if (sealed == null) {
+        complain('Чат не расшифрован на этом устройстве');
+        return remove(upload.id);
+      }
+      upload
+        ..wire = UploadSource('enc.bin', bytes: sealed.data)
+        ..fiv = sealed.fiv;
+      await _send(upload, complain);
+    } on FileSystemException {
+      complain('Не удалось прочитать файл');
+      remove(upload.id);
+    }
+  }
+
   Future<void> _load() async {
     if (_loaded) return;
     final r = await request('GET', '/upload/settings');
@@ -122,6 +167,7 @@ class Uploads extends ChangeNotifier {
 
   /// Приложить файлы. [complain] — сказать пользователю, почему не взяли.
   Future<void> add(List<UploadSource> files, void Function(String text) complain) async {
+    if (sealedFor != null) clear();
     await _load();
     var chosen = files.where((f) => f.length != null).toList();
     final room = maxAttach - items.length;
@@ -187,7 +233,7 @@ class Uploads extends ChangeNotifier {
   }
 
   Future<void> _send(Upload upload, void Function(String text) complain, {bool retried = false}) async {
-    final url = endpoint('/upload');
+    final url = endpoint(upload.secret ? '/upload?enc=1' : '/upload');
     final client = _client();
     void fail(String text) {
       if (upload._dead) return;
@@ -197,10 +243,10 @@ class Uploads extends ChangeNotifier {
 
     try {
       if (url == null) return fail('Ошибка загрузки');
-      final total = upload.source.length;
+      final total = upload.wire.length;
       if (total == null) return fail('Ошибка загрузки');
       var sent = 0;
-      final body = upload.source.open().map((chunk) {
+      final body = upload.wire.open().map((chunk) {
         sent += chunk.length;
         final percent = total == 0 ? 100 : (sent * 100 / total).round();
         if (!upload._dead && percent != upload.percent) {
@@ -213,7 +259,7 @@ class Uploads extends ChangeNotifier {
       });
       final message = http.AbortableMultipartRequest('POST', url, abortTrigger: upload._abort.future)
         ..headers['Authorization'] = 'Bearer ${token()}'
-        ..files.add(http.MultipartFile('file', body, total, filename: upload.name, contentType: MediaType.parse(upload.source.mime)));
+        ..files.add(http.MultipartFile('file', body, total, filename: upload.wire.name, contentType: MediaType.parse(upload.wire.mime)));
       final response = await client.send(message);
       final text = await response.stream.bytesToString();
       if (upload._dead) return;
@@ -236,7 +282,7 @@ class Uploads extends ChangeNotifier {
         return fail((data is Map ? data['error'] as String? : null) ?? 'Ошибка загрузки');
       }
       upload
-        ..data = data
+        ..data = upload.secret ? {...data, 'enc': 1, 'fiv': upload.fiv, 'name': upload.name, 'mime': upload.source.mime, 'size': upload.source.length} : data
         ..state = UploadState.done;
       notifyListeners();
     } catch (_) {
@@ -260,6 +306,7 @@ class Uploads extends ChangeNotifier {
     final i = items.indexWhere((a) => a.id == id);
     if (i < 0) return;
     _drop(items.removeAt(i));
+    if (items.isEmpty) sealedFor = null;
     notifyListeners();
   }
 
@@ -270,6 +317,7 @@ class Uploads extends ChangeNotifier {
       _drop(upload, keepFile: sent);
     }
     items.clear();
+    sealedFor = null;
     notifyListeners();
   }
 
@@ -279,6 +327,7 @@ class Uploads extends ChangeNotifier {
       _drop(upload, keepFile: true);
     }
     items.clear();
+    sealedFor = null;
     _loaded = false;
     notifyListeners();
   }

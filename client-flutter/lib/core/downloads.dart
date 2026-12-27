@@ -71,6 +71,22 @@ class Downloads extends ChangeNotifier {
     return result;
   }
 
+  /// Сохранить уже полученное содержимое (расшифрованный файл секретного чата).
+  Future<String?> save(Uri url, String name, Uint8List bytes) async {
+    try {
+      final dir = folder ?? systemFolder();
+      await dir.create(recursive: true);
+      final target = _free(dir, safeName(name));
+      await target.writeAsBytes(bytes, flush: true);
+      _done['$url'] = target.path;
+      _save();
+      notifyListeners();
+      return target.path;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   /// Скачать; null — не получилось.
   Future<String?> fetch(Uri url, String name) async {
     final key = '$url';

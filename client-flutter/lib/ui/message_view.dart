@@ -421,8 +421,11 @@ class _Bubble extends StatelessWidget {
     final blocks = deleted ? const <Block>[] : (bot ? parseBot(cleanText(message.text)) : parseMessage(cleanText(message.text)));
     // Пересланное вложение показывается так же, как своё
     final att = deleted ? null : Att.of(message.attachment ?? forward?['attachment']);
-    final secretFile = att != null && att.encrypted && !att.expired ? att : null;
-    final shown = secretFile == null ? att : null;
+    // Файл секретного чата, имя которого ещё не расшифровано
+    final sealed = att != null && att.encrypted && att.name.isEmpty && !att.expired;
+    final shown = sealed ? null : att;
+    // Текст секретного чата без ключа: серые полоски, длина — по шифротексту
+    final locked = deleted ? null : message.json['sc_locked'] as int?;
     final voice = shown != null && shown.isVoice ? shown : null;
     final gif = shown?.gif;
     final missing = shown == null || gif != null ? null : missingNote(shown);
@@ -430,7 +433,9 @@ class _Bubble extends StatelessWidget {
     final media = items.where((a) => a.isMedia).toList();
     final files = items.where((a) => !a.isMedia && (a.url.isNotEmpty || a.unavailable != null)).toList();
     // Пузырь, в котором нет ничего, кроме кадра: тот занимает его целиком, время ложится поверх
-    final bare = !deleted && message.text.isEmpty && message.replyTo == null && forward == null && (gif != null || (media.isNotEmpty && files.isEmpty));
+    // Картинка секретного чата кадром во весь пузырь не становится: время под ней (scRenderMessage)
+    final bare = !deleted && locked == null && message.text.isEmpty && message.replyTo == null && forward == null &&
+        (gif != null || (media.isNotEmpty && files.isEmpty && !media.first.encrypted));
     final preview = message.linkPreview;
     // Код и карточка ссылки идут краями пузыря: такой пузырь собирается из полос (.bubble-comp)
     final compound = !deleted && (preview != null || blocks.any((b) => b.code != null));
@@ -459,10 +464,27 @@ class _Bubble extends StatelessWidget {
           claim: claim,
           onTap: actions == null ? null : () => actions!.jump(message.replyTo!),
         ),
-      if (forward != null) _Forward(data: forward, mine: mine, attached: att != null && secretFile == null),
+      if (forward != null) _Forward(data: forward, mine: mine, attached: att != null && !sealed),
     ];
-    // Файлы секретных чатов расшифровываются на этапе секретных чатов — пока названием
-    final file = secretFile == null ? null : Line('🔒 ${secretFile.name.isEmpty ? 'Файл' : secretFile.name}', style);
+    final file = !sealed
+        ? null
+        // Карточка заезжает в поля пузыря: по 5 с боков и по 1 сверху и снизу
+        : SizedBox(
+            width: 290,
+            height: 32,
+            child: OverflowBox(
+              maxWidth: 300,
+              maxHeight: 34,
+              child: Container(
+                width: 300,
+                height: 34,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                    color: mine ? const Color(0x29FFFFFF) : Color.lerp(t.bubbleBg, t.text, .06), borderRadius: BorderRadius.circular(12)),
+                child: Line('Вложение', uiText(14, 600, mine ? Colors.white : t.text, line: 18)),
+              ),
+            ),
+          );
     Widget cards() => SizedBox(
           width: 300,
           // Карточки находят друг на друга на пиксель (margin -1)
@@ -579,7 +601,7 @@ class _Bubble extends StatelessWidget {
       body = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
         if (showName) Padding(padding: const EdgeInsets.only(bottom: 2), child: name()),
         ...quoted,
-        if (file != null) Padding(padding: const EdgeInsets.only(bottom: 2.54), child: file),
+        ?file,
         if (voice != null)
           VoiceMessage(account: account, att: voice, mine: mine, messageId: message.id, meta: _meta(context, metaColor), claim: claim),
         if (missing != null)
@@ -612,6 +634,7 @@ class _Bubble extends StatelessWidget {
               ),
             ),
           ),
+        if (locked != null) _Skeleton(length: locked, spacer: reactions.isEmpty),
         for (final (i, block) in blocks.indexed)
           Padding(
             padding: EdgeInsets.only(bottom: reactions.isNotEmpty && i == blocks.length - 1 ? 0 : 2.54),
@@ -724,7 +747,7 @@ class _Bubble extends StatelessWidget {
           else
             Padding(
               // Без своего текста (только пересланное или вложение) время получает отдельное место снизу
-              padding: EdgeInsets.fromLTRB(12, 7, 12, !deleted && blocks.isEmpty && missing == null ? 26 : 3.5),
+              padding: EdgeInsets.fromLTRB(12, 7, 12, !deleted && blocks.isEmpty && missing == null && locked == null ? 26 : 3.5),
               child: IntrinsicWidth(child: body),
             ),
           // Рядом с реакциями время стоит выше — на середине их строки
@@ -743,6 +766,61 @@ class _Bubble extends StatelessWidget {
 }
 
 /// Реакция под текстом: эмодзи и сколько человек.
+/// Заглушка вместо текста секретного чата (scSkelHtml): одна или две переливающиеся полоски.
+class _Skeleton extends StatefulWidget {
+  const _Skeleton({required this.length, required this.spacer});
+
+  final int length;
+  /// Под полосками остаётся строка для времени.
+  final bool spacer;
+
+  @override
+  State<_Skeleton> createState() => _SkeletonState();
+}
+
+class _SkeletonState extends State<_Skeleton> with SingleTickerProviderStateMixin {
+  late final _shimmer = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))..repeat();
+
+  @override
+  void dispose() {
+    _shimmer.dispose();
+    super.dispose();
+  }
+
+  Widget _bar(Tokens t, double width) => AnimatedBuilder(
+        animation: _shimmer,
+        builder: (context, _) {
+          // background-size 200%: полоса светлее бежит справа налево
+          final x = 2 - 4 * _shimmer.value;
+          return Container(
+            width: width,
+            height: 12,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              gradient: LinearGradient(
+                  begin: Alignment(x - 2, 0), end: Alignment(x + 2, 0), tileMode: TileMode.repeated, colors: [t.hover, t.line, t.hover], stops: const [.25, .5, .75]),
+            ),
+          );
+        },
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final n = widget.length;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2.54),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        const SizedBox(height: 2),
+        _bar(t, (n * .5).round().clamp(90, 220).toDouble()),
+        const SizedBox(height: 6),
+        if (n > 120) ...[_bar(t, (n * .3).round().clamp(50, 140).toDouble()), const SizedBox(height: 6)],
+        if (widget.spacer) const SizedBox(height: 20.59),
+      ]),
+    );
+  }
+}
+
 class _ReactionChip extends StatefulWidget {
   const _ReactionChip(
       {required this.reaction, required this.mine, required this.ownBubble, required this.card, required this.onTap, required this.claim, this.who, this.overlay = false});

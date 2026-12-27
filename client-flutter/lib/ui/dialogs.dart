@@ -28,6 +28,10 @@ Future<T?> _modal<T>(BuildContext context, Widget Function(BuildContext context)
 
 BoxDecoration _card(Tokens t) => BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(22), boxShadow: t.popShadow);
 
+/// Окно поверх затемнения для других разделов интерфейса: та же рамка и анимация, что у окон этого файла.
+Future<T?> showModal<T>(BuildContext context, Widget Function(BuildContext context) builder) => _modal<T>(context, builder);
+BoxDecoration modalCard(Tokens t) => _card(t);
+
 /// «Подтверждение»: true — человек согласился.
 Future<bool> confirmDialog(BuildContext context, String text, {String ok = 'Удалить'}) async {
   final result = await _modal<bool>(context, (context) {
@@ -164,8 +168,9 @@ class _ForwardPickerState extends State<_ForwardPicker> {
     final t = Tokens.of(context);
     final account = widget.account, me = account.userId;
     final q = _search.text.trim().toLowerCase();
-    final chats = [for (final c in account.chats) if (q.isEmpty || c.title(me).toLowerCase().contains(q)) c];
-    final direct = {for (final c in account.chats) if (c.type == 'direct') (c.peer(me)?['id'] as num?)?.toInt()};
+    // В секретные чаты не пересылают
+    final chats = [for (final c in account.chats) if (!c.secret && (q.isEmpty || c.title(me).toLowerCase().contains(q))) c];
+    final direct = {for (final c in account.chats) if (c.type == 'direct' && !c.secret) (c.peer(me)?['id'] as num?)?.toInt()};
     final users = [
       for (final u in _users)
         if ((u['id'] as num).toInt() != me &&

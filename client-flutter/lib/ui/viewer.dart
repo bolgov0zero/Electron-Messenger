@@ -27,8 +27,13 @@ class ViewerItem {
     this.messageId = 0,
     this.mine = false,
     this.total = 1,
+    this.image,
+    this.bytes,
   });
 
+  /// Расшифрованная картинка секретного чата: показывается и сохраняется не по адресу, а из этих источников.
+  final ImageProvider? image;
+  final Future<Uint8List?> Function()? bytes;
   final Uri url;
   final Uri? thumb;
   final String name, sender, caption;
@@ -125,7 +130,13 @@ class _ViewerState extends State<_Viewer> {
   Future<void> _download() async {
     final item = _item;
     if (downloads.pathOf(item.url) != null) return;
-    final saved = await downloads.fetch(item.url, item.name);
+    final String? saved;
+    if (item.bytes == null) {
+      saved = await downloads.fetch(item.url, item.name);
+    } else {
+      final data = await item.bytes!();
+      saved = data == null ? null : await downloads.save(item.url, item.name, data);
+    }
     if (!mounted) return;
     showActionToast(context, saved == null ? 'Не удалось скачать файл' : 'Файл сохранён в «Загрузки»');
   }
@@ -199,7 +210,7 @@ class _ViewerState extends State<_Viewer> {
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(12),
                         // Крупное фото вписывается в окно, мелкое не растягивается
-                        child: Image.network('${item.url}',
+                        child: Image(image: item.image ?? NetworkImage('${item.url}'),
                             fit: BoxFit.scaleDown,
                             gaplessPlayback: true,
                             filterQuality: FilterQuality.medium,
@@ -320,7 +331,10 @@ class _ViewerState extends State<_Viewer> {
                                   color: const Color(0xFF222222),
                                   child: items[i].thumb == null
                                       ? const SizedBox.expand()
-                                      : Image.network('${items[i].thumb}', fit: BoxFit.cover, cacheWidth: 100, errorBuilder: (_, _, _) => const SizedBox()),
+                                      : Image(
+                                          image: ResizeImage(items[i].image ?? NetworkImage('${items[i].thumb}'), width: 100),
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) => const SizedBox()),
                                 ),
                               ),
                             ),

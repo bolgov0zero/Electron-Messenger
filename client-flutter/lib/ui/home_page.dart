@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/accounts.dart';
+import '../core/secret_chats.dart';
 import '../core/socket.dart';
 import '../core/uploads.dart';
 import '../smoke.dart';
@@ -19,6 +20,7 @@ import 'dialogs.dart';
 import 'emoji_picker.dart';
 import 'nav.dart';
 import 'people_dialogs.dart';
+import 'secret_ui.dart';
 import 'folders.dart';
 import 'guest_links.dart';
 import 'announce.dart';
@@ -43,11 +45,12 @@ class _HomePageState extends State<HomePage> {
   var _dragging = false;
 
   // Файлы принимаются, когда открыт обычный чат (в секретном — по одному, на этапе секретных чатов)
-  bool get _takesFiles => account.conversation != null && !account.conversation!.secret;
+  bool get _takesFiles => account.conversation != null && (!account.conversation!.secret || account.secrets.unlocked(account.conversation!.chatId));
 
   AccountSession get account => widget.account;
 
   StreamSubscription<String>? _notices;
+  StreamSubscription<SecretRedeemed>? _secretRequests;
 
   @override
   void initState() {
@@ -55,6 +58,9 @@ class _HomePageState extends State<HomePage> {
     if (smokeEnabled) smokeCommand.addListener(_smoke);
     _notices = account.notices.listen((text) {
       if (mounted) showActionToast(context, text);
+    });
+    _secretRequests = account.secretRequests.listen((request) {
+      if (mounted) unawaited(showSecretRequest(context, account, request));
     });
   }
 
@@ -98,6 +104,7 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     if (smokeEnabled) smokeCommand.removeListener(_smoke);
     _notices?.cancel();
+    _secretRequests?.cancel();
     _drawer.dispose();
     _nav.dispose();
     super.dispose();
@@ -116,7 +123,7 @@ class _HomePageState extends State<HomePage> {
       onDragDone: (details) {
         setState(() => _dragging = false);
         if (!_takesFiles) return;
-        unawaited(account.uploads.add([for (final f in details.files) UploadSource.file(f.path)], (text) {
+        unawaited(account.attachFiles(account.conversation!.chatId, [for (final f in details.files) UploadSource.file(f.path)], (text) {
           if (mounted) showActionToast(context, text);
         }));
       },
