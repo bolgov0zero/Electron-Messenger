@@ -14,6 +14,7 @@ import '../core/conversation.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
 import '../core/models.dart';
+import '../core/uploads.dart';
 import '../platform/open_url.dart';
 import '../smoke.dart';
 import 'chat_row.dart' show ChatAvatar;
@@ -212,6 +213,9 @@ class _ChatViewState extends State<ChatView> {
         return GestureBinding.instance.handlePointerEvent(PointerHoverEvent(
             kind: PointerDeviceKind.mouse, position: Offset(double.parse(parts[1]), double.parse(parts[2]))));
     }
+    // «attach:путь|путь» — приложить файлы без окна выбора
+    if (parts.first == 'attach') return composer?.attach([for (final path in parts.last.split('|')) UploadSource.file(path)]);
+    if (parts.first == 'submit') return composer?.smokeSubmit();
     final id = int.tryParse(parts.last);
     // Переход работает и к сообщению, которого ещё нет в загруженном
     if (parts.first == 'jump' && id != null) return unawaited(conversation.jumpToMessage(id));

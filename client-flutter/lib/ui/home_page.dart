@@ -1,12 +1,15 @@
 // Главное окно: боковая панель 376 и панель переписки, как в нынешнем клиенте. Размеры и отступы сняты с него.
 import 'dart:async';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/accounts.dart';
 import '../core/socket.dart';
+import '../core/uploads.dart';
 import '../smoke.dart';
+import 'attach_strip.dart';
 import 'chat_view.dart';
 import 'composer.dart';
 import 'design/controls.dart';
@@ -36,6 +39,11 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final _drawer = EmojiDrawer();
   final _nav = Nav();
+  /// Над окном тащат файлы.
+  var _dragging = false;
+
+  // Файлы принимаются, когда открыт обычный чат (в секретном — по одному, на этапе секретных чатов)
+  bool get _takesFiles => account.conversation != null && !account.conversation!.secret;
 
   AccountSession get account => widget.account;
 
@@ -59,6 +67,8 @@ class _HomePageState extends State<HomePage> {
       _nav.settings(SettingsSection.values.asNameMap()[parts.last] ?? SettingsSection.profile);
     } else if (parts.first == 'tab') {
       _nav.open(SideTab.values.asNameMap()[parts.last] ?? SideTab.chats);
+    } else if (parts.first == 'drag') {
+      setState(() => _dragging = true);
     } else if (parts.first == 'popup') {
       account.announcements.onEvent({'type': 'announcement', 'text': 'Сегодня в 18:00 перезагрузка сервера. Сохраните черновики.'});
     } else if (parts.first == 'banner') {
@@ -96,7 +106,21 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
-    return Stack(children: [
+    return DropTarget(
+      // Окна остальных учётных записей тоже построены, но не видны — им файлы не достаются
+      enable: Visibility.of(context),
+      onDragEntered: (_) {
+        if (_takesFiles) setState(() => _dragging = true);
+      },
+      onDragExited: (_) => setState(() => _dragging = false),
+      onDragDone: (details) {
+        setState(() => _dragging = false);
+        if (!_takesFiles) return;
+        unawaited(account.uploads.add([for (final f in details.files) UploadSource.file(f.path)], (text) {
+          if (mounted) showActionToast(context, text);
+        }));
+      },
+      child: Stack(children: [
       Padding(
         padding: const EdgeInsets.all(10),
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -114,7 +138,9 @@ class _HomePageState extends State<HomePage> {
       ),
       _ConnectionToast(visible: account.link != LinkState.online),
       Positioned.fill(child: AnnouncementLayer(account: account)),
-    ]);
+      if (_dragging) const Positioned.fill(child: DropHint()),
+    ]),
+    );
   }
 
   // Список чатов; с папками или пространствами слева встаёт полоса в той же ширине

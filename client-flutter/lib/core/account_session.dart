@@ -15,6 +15,7 @@ import 'outbox.dart';
 import 'secret_store.dart';
 import 'server_address.dart';
 import 'socket.dart';
+import 'uploads.dart';
 
 enum Phase { loading, signedOut, passwordChange, signedIn }
 
@@ -81,6 +82,12 @@ class AccountSession extends ChangeNotifier {
   late final Outbox outbox = Outbox(send: send);
   /// Набранное и не отправленное — по чатам.
   final drafts = <int, String>{};
+  /// Приложенные к сообщению, но ещё не отправленные файлы.
+  late final uploads = Uploads(
+    request: request,
+    endpoint: (path) => session == null ? null : _server.api(path),
+    token: () => session?.token,
+  );
   /// Кто сейчас печатает: чат → имена.
   final typing = <int, Map<String, Timer>>{};
   /// «в сети N из M» открытой группы.
@@ -1278,6 +1285,7 @@ class AccountSession extends ChangeNotifier {
     conversation = null;
     outbox.clear();
     drafts.clear();
+    uploads.forget();
     places.clear();
     topics.clear();
     activeRoom = null;

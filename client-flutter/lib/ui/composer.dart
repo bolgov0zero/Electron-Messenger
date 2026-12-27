@@ -4,14 +4,18 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pasteboard/pasteboard.dart';
 
 import '../core/account_session.dart';
 import '../core/conversation.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
 import '../core/rich_text.dart';
+import '../core/uploads.dart';
+import 'attach_strip.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
@@ -108,6 +112,7 @@ class ComposerState extends State<Composer> {
     _doc.addListener(_typed);
     _doc.focus();
     conversation?.addListener(_modeChanged);
+    widget.account.uploads.addListener(_uploaded);
     widget.drawer?.insert = insert;
     _modeChanged();
     _watchLink();
@@ -116,6 +121,7 @@ class ComposerState extends State<Composer> {
   @override
   void dispose() {
     conversation?.removeListener(_modeChanged);
+    widget.account.uploads.removeListener(_uploaded);
     if (widget.drawer?.insert == insert) widget.drawer?.insert = null;
     _openTimer?.cancel();
     _closeTimer?.cancel();
@@ -125,7 +131,51 @@ class ComposerState extends State<Composer> {
     super.dispose();
   }
 
+  void _uploaded() {
+    if (mounted) setState(() {});
+  }
+
+  /// Приложить файлы: из окна выбора, перетаскиванием или вставкой.
+  void attach(List<UploadSource> files) {
+    if (files.isEmpty) return;
+    unawaited(widget.account.uploads.add(files, (text) {
+      if (mounted) showActionToast(context, text);
+    }));
+    _doc.focus();
+  }
+
+  Future<void> _pickFiles() async {
+    final files = await openFiles();
+    if (mounted) attach([for (final f in files) UploadSource.file(f.path)]);
+  }
+
+  // Ctrl/Cmd+V: файлы и картинка из буфера прикладываются, текст вставляется как обычно
+  Future<void> _paste() async {
+    var files = const <String>[];
+    try {
+      files = await Pasteboard.files();
+    } on Object {
+      // буфер без файлов или платформа их не отдаёт
+    }
+    if (files.isNotEmpty) {
+      if (mounted) attach([for (final path in files) UploadSource.file(path)]);
+      return;
+    }
+    final text = (await Clipboard.getData('text/plain'))?.text;
+    if (!mounted) return;
+    if (text != null && text.isNotEmpty) return _doc.insert(text.replaceAll('\r\n', '\n'));
+    Uint8List? image;
+    try {
+      image = await Pasteboard.image;
+    } on Object {
+      // картинки нет
+    }
+    if (mounted && image != null && image.isNotEmpty) attach([UploadSource('image.png', bytes: image)]);
+  }
+
   // Состояния для снимка без человека (CHAT_SMOKE_DO)
+  void smokeSubmit() => _send();
+
   void smokePopup() => setState(_popup.show);
 
   void smokeLink(Map<String, dynamic> preview, String text) {
@@ -346,6 +396,10 @@ class ComposerState extends State<Composer> {
         _doc.toggle(bit);
         return KeyEventResult.handled;
       }
+      if (!keyboard.isShiftPressed && pressed(LogicalKeyboardKey.keyV, PhysicalKeyboardKey.keyV)) {
+        unawaited(_paste());
+        return KeyEventResult.handled;
+      }
     }
     // Пока идёт набор с IME, Enter принадлежит ему
     if (!enter || !_doc.current.text.value.composing.isCollapsed) return KeyEventResult.ignored;
@@ -372,9 +426,19 @@ class ComposerState extends State<Composer> {
       return;
     }
     final forward = c?.forward, reply = c?.replyTo;
-    if (text.isEmpty && forward == null) return;
+    final uploads = account.uploads;
+    if (text.isEmpty && forward == null && uploads.empty) return;
+    if (uploads.busy) {
+      showActionToast(context, 'Дождитесь окончания загрузки');
+      return;
+    }
     final extra = <String, dynamic>{};
     final view = <String, dynamic>{};
+    final attachment = uploads.attachment;
+    if (attachment != null) {
+      extra['attachment'] = attachment;
+      view['attachment'] = attachment;
+    }
     if (reply != null) {
       extra['reply_to_id'] = reply.id;
       if (c!.replyQuote != null) extra['reply_quote'] = c.replyQuote;
@@ -393,6 +457,8 @@ class ComposerState extends State<Composer> {
     _formatting = _previewing = false;
     if (_popup.isShowing) _popup.hide();
     account.sendText(widget.chatId, text, extra: extra, view: view);
+    // Файлы теперь принадлежат сообщению
+    uploads.clear(sent: true);
     c?.cancelReply();
     c?.cancelForward();
     // Ушли вглубь истории — после отправки возвращаемся к последним
@@ -443,7 +509,7 @@ class ComposerState extends State<Composer> {
               formatting: _formatting,
               onAttach: () {
                 setState(_upMenu.hide);
-                showActionToast(context, 'Вложения в новом клиенте пока не отправляются');
+                unawaited(_pickFiles());
               },
               onFormat: () {
                 setState(() {
@@ -662,7 +728,8 @@ class ComposerState extends State<Composer> {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
-    final ready = cleanText(_markup).isNotEmpty || conversation?.forward != null;
+    final uploads = widget.account.uploads;
+    final ready = cleanText(_markup).isNotEmpty || conversation?.forward != null || !uploads.empty;
     // Высота набранного известна только после раскладки
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final multi = (_field.currentContext?.size?.height ?? 0) > 24;
@@ -682,6 +749,7 @@ class ComposerState extends State<Composer> {
     final preview = _preview;
     final bars = [
       if (widget.note != null) SoftNote(widget.note!),
+      if (!uploads.empty) AttachStrip(uploads: uploads, onAdd: () => unawaited(_pickFiles())),
       ..._bars(t),
       if (preview != null) _previewBar(t, preview),
       if (_formatting && _previewing)
