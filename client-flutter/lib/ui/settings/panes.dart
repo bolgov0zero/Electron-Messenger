@@ -568,6 +568,7 @@ class ModulesPane extends StatelessWidget {
                 value: account.preference('module-${m['key']}') == true,
                 onChanged: (v) {
                   account.setPreference('module-${m['key']}', v);
+                  unawaited(account.reportModule('${m['key']}'));
                   account.refresh();
                 }),
           ),

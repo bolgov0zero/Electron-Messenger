@@ -101,6 +101,9 @@ class AccountSession extends ChangeNotifier {
   late final Outbox outbox = Outbox(send: send);
   /// Набранное и не отправленное — по чатам.
   final drafts = <int, String>{};
+  /// Черновики переживают перезапуск (localStorage «chat_drafts»).
+  File? _draftsFile;
+  var _emptySwept = false;
   /// Приложенные к сообщению, но ещё не отправленные файлы.
   late final uploads = Uploads(
     request: request,
@@ -266,6 +269,8 @@ class AccountSession extends ChangeNotifier {
     session = next;
     lastServer = next.server;
     outbox.restore(File('${cache.dir.path}${Platform.pathSeparator}outbox-${next.userId}.json'));
+    _restoreDrafts(File('${cache.dir.path}${Platform.pathSeparator}drafts-${next.userId}.json'));
+    _emptySwept = false;
     _loadEmojiFreq();
     chats = cache.load(server: next.server, userId: next.userId);
     unawaited(secrets.open(next.userId));
@@ -648,6 +653,9 @@ class AccountSession extends ChangeNotifier {
 
   void openChat(int chatId) {
     if (conversation?.chatId == chatId) return;
+    // Уходим из пустого личного чата — он больше не нужен ни здесь, ни на сервере
+    final left = conversation?.chatId;
+    if (left != null) unawaited(_dropEmptyDirect(left));
     conversation?.dispose();
     // С непрочитанным чат открывается на нём, а не на оставленном месте
     final unread = findChat(chatId)?.unread ?? 0;
@@ -658,6 +666,40 @@ class AccountSession extends ChangeNotifier {
     unawaited(conversation!.load());
     _watch();
     _notify();
+  }
+
+  // ── Пустые личные чаты и черновики ──
+
+  /// Выбрали человека, передумали писать — чат без сообщений и черновика удаляется (dropEmptyDirect).
+  Future<void> _dropEmptyDirect(int chatId) async {
+    final chat = findChat(chatId);
+    if (chat == null || chat.type != 'direct' || chat.secret || chat.lastMessage != null) return;
+    if ((drafts[chatId] ?? '').trim().isNotEmpty || outbox.forChat(chatId).isNotEmpty) return;
+    await removeChat(chatId);
+  }
+
+  void _restoreDrafts(File file) {
+    _draftsFile = file;
+    drafts.clear();
+    try {
+      final saved = jsonDecode(file.readAsStringSync());
+      if (saved is Map) {
+        for (final e in saved.entries) {
+          final id = int.tryParse('${e.key}');
+          if (id != null && e.value is String) drafts[id] = e.value as String;
+        }
+      }
+    } on Object {
+      // файла ещё нет или он испорчен — черновиков нет
+    }
+  }
+
+  void saveDrafts() {
+    try {
+      _draftsFile?.writeAsStringSync(jsonEncode({for (final e in drafts.entries) '${e.key}': e.value}));
+    } on FileSystemException {
+      // диск недоступен: черновики останутся только до выхода из приложения
+    }
   }
 
   // ── Ограничения и приглашения ──
@@ -1004,7 +1046,20 @@ class AccountSession extends ChangeNotifier {
     if (list is! List) return;
     modules = list.cast<Map<String, dynamic>>();
     _notify();
+    for (final m in modules) {
+      if (preference('module-${m['key']}') == true) unawaited(reportModule('${m['key']}'));
+    }
   }
+
+  /// Сообщить серверу, включён ли модуль на этом компьютере, — для статистики в админке (modules.js, report).
+  /// Приложение для компьютера сервер знает под именем electron.
+  Future<void> reportModule(String key) async => await request('POST', '/modules/$key/device', {
+        'device_id': await deviceId(),
+        'client': 'electron',
+        'version': clientVersion,
+        'enabled': preference('module-$key') == true,
+        'pack': 0,
+      });
 
   GifService? _gif;
   String? _gifOwner;
@@ -1088,6 +1143,7 @@ class AccountSession extends ChangeNotifier {
       return;
     }
     drafts.remove(chatId);
+    saveDrafts();
     outbox.add(chatId, text, extra: extra, view: view);
     _notify();
   }
@@ -1351,6 +1407,7 @@ class AccountSession extends ChangeNotifier {
     'chat_cleared',
     'chat_read',
     'reload_chats',
+    'fed_link',
     'user_updated',
     'directory_changed',
     'perms',
@@ -1526,6 +1583,13 @@ class AccountSession extends ChangeNotifier {
     // Комнаты, которой больше нет, не остаётся и на экране
     if (activeRoom != null && !chats.any((c) => c.id == activeRoom)) leaveRoom();
     topics.removeWhere((id, _) => !chats.any((c) => c.id == id && c.hasTopics));
+    // Приложение закрыли, не выходя из пустого чата, — убираем при запуске, один раз
+    if (!_emptySwept) {
+      _emptySwept = true;
+      for (final c in [...chats]) {
+        if (c.id != conversation?.chatId) unawaited(_dropEmptyDirect(c.id));
+      }
+    }
     _openPending();
     await Future.wait([for (final c in chats) if (c.hasTopics) loadTopics(c.id)]);
     _openPending();
@@ -1559,6 +1623,8 @@ class AccountSession extends ChangeNotifier {
     conversation = null;
     outbox.clear();
     drafts.clear();
+    saveDrafts();
+    _draftsFile = null;
     uploads.forget();
     secrets.close();
     calls.reset();

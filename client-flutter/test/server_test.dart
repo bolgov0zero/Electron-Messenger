@@ -437,4 +437,48 @@ void main() {
     await api.send(address, 'DELETE', '/users/${s.userId}', token: admin);
     await until(() => s.phase == Phase.signedOut, 'удалённую учётную запись выбрасывает');
   });
+
+  test('пустой личный чат удаляется, чат с черновиком остаётся и после перезапуска', () async {
+    final keys = MemorySecretStore();
+    var s = session(keys);
+    await s.start();
+    expect(await s.login(via(), 'anna', users['anna'] as String), isNull);
+    await until(() => s.link == LinkState.online && s.chats.isNotEmpty, 'подключение и список чатов');
+    final boris = s.chats.firstWhere((c) => c.title(s.userId) == 'Борис').id;
+    final taken = {for (final c in s.chats) if (c.type == 'direct') (c.peer(s.userId)?['id'] as num?)?.toInt()};
+    final people = (await s.request('GET', '/users')).data as List;
+    final other = people.cast<Map<String, dynamic>>().map((u) => (u['id'] as num).toInt()).firstWhere((id) => id != s.userId && !taken.contains(id));
+
+    final empty = (await s.directChat(other))!;
+    s.openChat(empty);
+    expect(s.findChat(empty), isNotNull);
+    s.openChat(boris);
+    await until(() => s.findChat(empty) == null, 'пустой чат убран');
+
+    final kept = (await s.directChat(other))!;
+    s.openChat(kept);
+    s.drafts[kept] = 'недописанное';
+    s.saveDrafts();
+    s.openChat(boris);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(s.findChat(kept), isNotNull);
+
+    stop(s);
+    s = session(keys);
+    await s.start();
+    await until(() => s.link == LinkState.online && s.findChat(kept) != null, 'вход по ключу');
+    await s.loadChats();
+    expect(s.drafts[kept], 'недописанное');
+    expect(s.findChat(kept), isNotNull);
+
+    // Черновик стёрли и перезапустили — чат убирается при запуске
+    s.drafts.remove(kept);
+    s.saveDrafts();
+    stop(s);
+    s = session(keys);
+    await s.start();
+    await until(() => s.link == LinkState.online && s.chats.isNotEmpty && s.findChat(kept) == null, 'уборка при запуске');
+    await s.logout(intentional: true);
+    stop(s);
+  });
 }

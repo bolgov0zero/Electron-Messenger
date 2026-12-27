@@ -673,6 +673,7 @@ class ComposerState extends State<Composer> {
           widget.account.drafts[widget.chatId] = markup;
           widget.account.sendTyping(widget.chatId);
         }
+        widget.account.saveDrafts();
       }
       _watchLink();
     }
