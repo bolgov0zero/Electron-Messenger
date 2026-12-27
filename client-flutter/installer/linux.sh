@@ -2,6 +2,7 @@
 # Пакет deb — замена клиента на Electron: то же имя пакета electron, та же папка /opt/Electron и файл electron,
 # поэтому «apt-get install» из обновления прежнего клиента ставит новый поверх, а сам клиент перезапускается.
 #   installer/linux.sh 4.0.0     (на Linux, из client-flutter; SMOKE=1 — с проверочным режимом)
+# Пакет для людей собирает installer/linux-container.sh: он запускает этот сценарий в Debian 12.
 set -eu
 version=${1:?нужна версия}
 cd "$(dirname "$0")/.."
@@ -21,6 +22,12 @@ for s in 16 32 48 64 128 256 512; do
   mkdir -p "$stage/usr/share/icons/hicolor/${s}x$s/apps"
   cp "installer/icons/$s.png" "$stage/usr/share/icons/hicolor/${s}x$s/apps/electron.png"
 done
+
+# Самая старая система — Debian 12 (glibc 2.36): пакет, которому нужно больше, не выпускаем
+need=$(find "$stage/opt/Electron" -type f \( -name '*.so*' -o -name electron \) -exec objdump -T {} + 2>/dev/null | grep -o 'GLIBC_2\.[0-9]*' | sort -Vu | tail -1)
+if [ "$(printf '%s\nGLIBC_2.36\n' "$need" | sort -V | tail -1)" != GLIBC_2.36 ]; then
+  echo "ОШИБКА: пакет требует $need — собирайте через installer/linux-container.sh"; exit 1
+fi
 
 cat > "$stage/usr/share/applications/electron.desktop" <<DESKTOP
 [Desktop Entry]
@@ -42,7 +49,7 @@ Version: $version
 Architecture: amd64
 Maintainer: bolgov0zero
 Installed-Size: $(du -sk "$stage/opt" "$stage/usr" | awk '{ s += $1 } END { print s }')
-Depends: libgtk-3-0t64 | libgtk-3-0, libglib2.0-0t64 | libglib2.0-0, libcairo2, libepoxy0, libfontconfig1, libgbm1, libdrm2, libpulse0, libmpv2, libayatana-appindicator3-1, libwayland-client0, libwayland-egl1, libx11-6, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxrandr2, xdg-utils
+Depends: libc6 (>= 2.36), libgtk-3-0t64 | libgtk-3-0, libglib2.0-0t64 | libglib2.0-0, libcairo2, libepoxy0, libfontconfig1, libgbm1, libdrm2, libpulse0, libmpv2, libayatana-appindicator3-1, libwayland-client0, libwayland-egl1, libx11-6, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxrandr2, xdg-utils
 Recommends: ffmpeg, pulseaudio-utils, libenchant-2-2, hunspell-ru, hunspell-en-us
 Section: net
 Priority: optional
