@@ -620,8 +620,8 @@ class _ProfileState extends State<_Profile> {
           ),
         );
     final left = Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      Center(child: PersonAvatar(account: account, person: u, size: 96, fontSize: 30, dot: false)),
-      const SizedBox(height: 12),
+      Center(child: PersonAvatar(account: account, person: u, size: 88, fontSize: 30, markSize: 16, markRing: 2.5, halo: t.sideBg)),
+      const SizedBox(height: 8),
       Text('${u['display_name'] ?? u['username']}', textAlign: TextAlign.center, style: uiText(18, 700, t.text, line: 23), textScaler: TextScaler.noScaling),
       Text(status, textAlign: TextAlign.center, style: uiText(12.5, 400, account.presence[widget.userId] == 'online' ? t.accentInk : t.text2, line: 17), textScaler: TextScaler.noScaling),
       if (tag != null && tag.isNotEmpty)

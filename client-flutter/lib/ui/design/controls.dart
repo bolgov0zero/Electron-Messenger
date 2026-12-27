@@ -361,3 +361,51 @@ Widget inputMenu(BuildContext context, EditableTextState state, {VoidCallback? o
   return AdaptiveTextSelectionToolbar.buttonItems(
       anchors: state.contextMenuAnchors, buttonItems: [for (final type in labels.keys) ?items[type]]);
 }
+
+/// Отметка «в сети» на аватаре (.presence-dot): кружок, а у вошедшего с телефона — значок телефона (.mob).
+/// Ставится прямо в Stack аватара; [size] — кружок без ободка [ring] цвета фона.
+class PresenceMark extends StatelessWidget {
+  const PresenceMark({super.key, required this.status, required this.halo, this.mobile = false, this.size = 13, this.ring = 2.5, this.inset = 0});
+
+  /// online или away.
+  final String status;
+  final Color halo;
+  final bool mobile;
+  final double size, ring;
+  /// Отступ кружка от правого нижнего угла аватара.
+  final double inset;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    if (mobile && status == 'online') {
+      return Positioned(
+        right: 1 + inset,
+        bottom: inset,
+        child: Container(
+          width: 10,
+          height: 15,
+          alignment: Alignment.bottomCenter,
+          padding: const EdgeInsets.only(bottom: .5),
+          decoration: BoxDecoration(
+              color: halo,
+              borderRadius: BorderRadius.circular(2.5),
+              border: Border.all(color: t.online, width: 1.6),
+              boxShadow: [BoxShadow(color: halo, spreadRadius: 2)]),
+          child: Container(width: 1.6, height: 1.6, decoration: BoxDecoration(color: t.online, shape: BoxShape.circle)),
+        ),
+      );
+    }
+    return Positioned(
+      right: inset - ring,
+      bottom: inset - ring,
+      child: Container(
+        width: size + ring * 2,
+        height: size + ring * 2,
+        padding: EdgeInsets.all(ring),
+        decoration: BoxDecoration(color: halo, shape: BoxShape.circle),
+        child: DecoratedBox(decoration: BoxDecoration(color: status == 'away' ? Tokens.away : t.online, shape: BoxShape.circle)),
+      ),
+    );
+  }
+}

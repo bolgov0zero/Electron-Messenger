@@ -215,17 +215,7 @@ class ChatAvatar extends StatelessWidget {
           icon: room ? Ic(AppIcon.house, size: fontSize * 1.15, color: Colors.white) : null,
         ),
         if (dot && status != null)
-          Positioned(
-            right: -2.5,
-            bottom: -2.5,
-            child: Container(
-              width: 18,
-              height: 18,
-              padding: const EdgeInsets.all(2.5),
-              decoration: BoxDecoration(color: t.sideBg.withValues(alpha: .85), shape: BoxShape.circle),
-              child: DecoratedBox(decoration: BoxDecoration(color: status == 'away' ? Tokens.away : t.online, shape: BoxShape.circle)),
-            ),
-          ),
+          PresenceMark(status: status, mobile: account.presenceMobile.contains(peerId), halo: t.sideBg.withValues(alpha: .85)),
       ]),
     );
   }

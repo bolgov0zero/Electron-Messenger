@@ -38,12 +38,16 @@ int naturalCompare(String a, String b) {
 
 /// Аватарка человека с точкой присутствия.
 class PersonAvatar extends StatelessWidget {
-  const PersonAvatar({super.key, required this.account, required this.person, this.size = 36, this.fontSize = 13, this.dot = true});
+  const PersonAvatar(
+      {super.key, required this.account, required this.person, this.size = 36, this.fontSize = 13, this.dot = true, this.halo, this.markSize = 9, this.markRing = 2});
 
   final AccountSession account;
   final Map<String, dynamic> person;
   final double size, fontSize;
   final bool dot;
+  /// Ободок отметки «в сети»: цвет фона под аватаром.
+  final Color? halo;
+  final double markSize, markRing;
 
   @override
   Widget build(BuildContext context) {
@@ -62,18 +66,7 @@ class PersonAvatar extends StatelessWidget {
           color: avatarColorName(id, person['tag'] as String?),
           url: account.avatarUrl('users', id),
         ),
-        if (status != null)
-          Positioned(
-            right: -2,
-            bottom: -2,
-            child: Container(
-              width: 13,
-              height: 13,
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(color: t.sideBg, shape: BoxShape.circle),
-              child: DecoratedBox(decoration: BoxDecoration(color: status == 'away' ? Tokens.away : t.online, shape: BoxShape.circle)),
-            ),
-          ),
+        if (status != null) PresenceMark(status: status, mobile: account.presenceMobile.contains(id), halo: halo ?? t.sideBg, size: markSize, ring: markRing),
       ]),
     );
   }

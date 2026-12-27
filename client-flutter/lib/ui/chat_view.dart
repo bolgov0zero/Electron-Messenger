@@ -91,6 +91,8 @@ class _ChatViewState extends State<ChatView> {
   Timer? _searchTimer;
 
   Timer? _trimTimer;
+  /// «Был в сети 5 мин. назад» в шапке не должно замирать.
+  late final Timer _seenTimer;
 
   final _bubbles = <int, GlobalKey>{};
   final _days = <DateTime, GlobalKey>{};
@@ -118,6 +120,9 @@ class _ChatViewState extends State<ChatView> {
   @override
   void initState() {
     super.initState();
+    _seenTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
     conversation.addListener(_update);
     _scroll.addListener(_scrolled);
     HardwareKeyboard.instance.addHandler(_escape);
@@ -127,6 +132,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    _seenTimer.cancel();
     conversation.removeListener(_update);
     HardwareKeyboard.instance.removeHandler(_escape);
     if (smokeEnabled) smokeCommand.removeListener(_smoke);

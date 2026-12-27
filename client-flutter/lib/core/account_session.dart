@@ -143,6 +143,8 @@ class AccountSession extends ChangeNotifier {
   Map<int, int> lastSeen = {};
   /// Кто в сети: номер человека → online | away.
   Map<int, String> presence = {};
+  /// Кто из тех, что в сети, сидит с телефона.
+  Set<int> presenceMobile = {};
   /// У кого есть фото: 'u5' или 'c3' → версия файла.
   Map<String, int> avatars = const {};
   LinkState link = LinkState.offline;
@@ -490,6 +492,10 @@ class AccountSession extends ChangeNotifier {
     presence = {
       for (final e in r.map.entries)
         if (e.value is Map) int.parse(e.key): (e.value as Map)['status'] as String? ?? 'offline',
+    };
+    presenceMobile = {
+      for (final e in r.map.entries)
+        if (e.value is Map && (e.value as Map)['status'] == 'online' && (e.value as Map)['mobile'] == true) int.parse(e.key),
     };
     lastSeen = {
       for (final e in r.map.entries)
@@ -1469,6 +1475,7 @@ class AccountSession extends ChangeNotifier {
       if (id != null) {
         final status = event['status'] as String? ?? 'offline';
         presence[id] = status;
+        status == 'online' && event['mobile'] == true ? presenceMobile.add(id) : presenceMobile.remove(id);
         if (event['last_seen'] is num) lastSeen[id] = (event['last_seen'] as num).toInt();
         _notify();
       }
@@ -1569,6 +1576,7 @@ class AccountSession extends ChangeNotifier {
     _muteTimer?.cancel();
     lastSeen = {};
     presence = {};
+    presenceMobile = {};
     avatars = const {};
     final key = _decode(await store.read('device_key'))['key'];
     await store.delete('device_key');
