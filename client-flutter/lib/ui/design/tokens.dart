@@ -145,7 +145,18 @@ class Tokens {
         selShadow: selShadow,
       );
 
-  static Tokens of(BuildContext context) => withAccent(Theme.of(context).brightness == Brightness.dark, appearance.accent);
+  static Tokens of(BuildContext context) {
+    // Заодно подписка на остальное оформление (AppearanceScope)
+    context.dependOnInheritedWidgetOfExactType<AppearanceScope>();
+    return withAccent(Theme.of(context).brightness == Brightness.dark, appearance.accent);
+  }
+}
+
+/// Всё, что берёт цвета через [Tokens.of], перерисовывается и при смене того, что цветов не меняет: размера текста,
+/// масштаба, узора. Без этого постоянные (const) виджеты настроек и фон переписки оставались прежними до
+/// следующего открытия.
+class AppearanceScope extends InheritedNotifier<Appearance> {
+  AppearanceScope({super.key, required super.child}) : super(notifier: appearance);
 }
 
 /// box-shadow из CSS: там размытие — удвоенная сигма, во Flutter радиус переводится в сигму иначе.

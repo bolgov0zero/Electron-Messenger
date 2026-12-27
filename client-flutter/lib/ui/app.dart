@@ -83,7 +83,7 @@ class _ChatAppState extends State<ChatApp> {
                   fit: BoxFit.fill,
                   child: SizedBox.fromSize(size: media.size / scale, child: MediaQuery(data: media.copyWith(size: media.size / scale), child: child!)),
                 );
-          return Stack(children: [
+          return AppearanceScope(child: Stack(children: [
             scaled,
             AnimatedPositioned(
               duration: const Duration(milliseconds: 180),
@@ -99,7 +99,7 @@ class _ChatAppState extends State<ChatApp> {
                 ),
               ),
             ),
-          ]);
+          ]));
         },
         home: Scaffold(
           body: ListenableBuilder(
