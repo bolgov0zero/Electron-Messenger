@@ -1,5 +1,6 @@
 // Обновление приложения (client/main.js, AUTO UPDATE, и client/winupdater.js): последний релиз своего репозитория,
 // загрузка с проверкой SHA-256, установка на каждой системе и дистанционные команды из админки.
+// Каналов два: стабильный — releases/latest, бета — самый новый из стабильных и бета-релизов (pre-release с тегом b…).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -10,8 +11,13 @@ import 'package:flutter/foundation.dart';
 const _repo = 'bolgov0zero/Electron-Messenger';
 const _releases = 'https://api.github.com/repos/$_repo/releases/latest';
 
+enum UpdateChannel { stable, beta }
+
 class Release {
-  Release({required this.version, this.notes = '', this.published, required this.url, this.sha256});
+  Release({required this.version, this.notes = '', this.published, required this.url, this.sha256, this.beta = false});
+
+  /// Релиз помечен в GitHub как pre-release.
+  final bool beta;
 
   final String version, notes, url;
   final DateTime? published;
@@ -48,11 +54,32 @@ Release? parseRelease(Map<String, dynamic> data, String current, {String? suffix
   final asset = (data['assets'] as List? ?? const []).whereType<Map>().where((a) => '${a['name']}'.toLowerCase().endsWith(suffix ?? _assetSuffix)).firstOrNull;
   final url = asset?['browser_download_url'];
   if (url is! String) return null;
-  return Release(version: version, notes: '${data['body'] ?? ''}', published: DateTime.tryParse('${data['published_at'] ?? ''}'), url: url, sha256: sha256Of(asset!['digest']));
+  return Release(
+      version: version,
+      notes: '${data['body'] ?? ''}',
+      published: DateTime.tryParse('${data['published_at'] ?? ''}'),
+      url: url,
+      sha256: sha256Of(asset!['digest']),
+      beta: data['prerelease'] == true);
+}
+
+/// Самый новый релиз канала беты из списка: черновики и чужие pre-release (не с тегом b…) пропускаются.
+Release? newestRelease(List<dynamic> list, String current, {String? suffix, bool Function(Release release)? where}) {
+  Release? best;
+  for (final data in list.whereType<Map>()) {
+    if (data['draft'] == true) continue;
+    if (data['prerelease'] == true && !RegExp(r'^b\d').hasMatch('${data['tag_name']}')) continue;
+    final release = parseRelease(data.cast<String, dynamic>(), best?.version ?? current, suffix: suffix);
+    if (release != null && (where == null || where(release))) best = release;
+  }
+  return best;
 }
 
 class Updater extends ChangeNotifier {
-  Updater({required this.dir, required this.version, required this.log, required this.quit, this.releasesUrl, this.dryRun = false});
+  Updater({required this.dir, required this.version, required this.log, required this.quit, this.releasesUrl, this.dryRun = false, this.betaByDefault = false});
+
+  /// Бета-сборка стоит на канале беты, пока человек не выбрал другой.
+  final bool betaByDefault;
 
   /// Обновление запущенного приложения; null — в тестах.
   static Updater? current;
@@ -87,12 +114,44 @@ class Updater extends ChangeNotifier {
   Stream<UpdateWindow> get windows => _windows.stream;
   File get _file => File('${dir.path}${Platform.pathSeparator}update.json');
 
-  String? get _skipped {
+  Map<String, dynamic> get _saved {
     try {
-      return (jsonDecode(_file.readAsStringSync()) as Map)['skipped'] as String?;
+      return (jsonDecode(_file.readAsStringSync()) as Map).cast<String, dynamic>();
     } catch (_) {
-      return null;
+      return {};
     }
+  }
+
+  void _save(String key, String value) {
+    try {
+      _file.writeAsStringSync(jsonEncode({..._saved, key: value}));
+    } on FileSystemException {
+      // не запомнится до следующего раза
+    }
+  }
+
+  String? get _skipped => _saved['skipped'] as String?;
+
+  UpdateChannel get channel => switch (_saved['channel']) {
+        'beta' => UpdateChannel.beta,
+        'stable' => UpdateChannel.stable,
+        _ => betaByDefault ? UpdateChannel.beta : UpdateChannel.stable,
+      };
+
+  /// Переключатель в настройках: найденное в прежнем канале забывается, новый проверяется сразу.
+  Future<void> setChannel(UpdateChannel value) async {
+    if (value == channel) return;
+    _save('channel', value.name);
+    log('Обновление: канал — ${value == UpdateChannel.beta ? 'бета' : 'стабильный'}');
+    available = null;
+    badge = false;
+    status = '';
+    progress = null;
+    error = null;
+    notifyListeners();
+    await check(silent: true);
+    if (available == null && status.isEmpty) status = 'Версия актуальна';
+    notifyListeners();
   }
 
   /// Проверка через 10 секунд после запуска и дальше каждые два часа.
@@ -109,17 +168,34 @@ class Updater extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<Map<String, dynamic>> _latest() async {
+  Future<Object?> _get(Uri url) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     try {
-      final request = await client.getUrl(Uri.parse(releasesUrl ?? _releases));
+      final request = await client.getUrl(url);
       request.headers.set(HttpHeaders.userAgentHeader, 'Electron');
       final response = await request.close().timeout(const Duration(seconds: 20));
       final body = await response.transform(utf8.decoder).join().timeout(const Duration(seconds: 20));
-      return (jsonDecode(body) as Map).cast<String, dynamic>();
+      return jsonDecode(body);
     } finally {
       client.close(force: true);
     }
+  }
+
+  /// Новее [current] в канале; null — такого нет. [where] отбирает нужный релиз.
+  Future<Release?> _newest(UpdateChannel channel, String current, {bool Function(Release release)? where}) async {
+    final latest = Uri.parse(releasesUrl ?? _releases);
+    // Список всех релизов — тот же адрес без «latest»
+    final url = channel == UpdateChannel.stable
+        ? latest
+        : latest.replace(pathSegments: latest.pathSegments.sublist(0, latest.pathSegments.length - 1), queryParameters: {'per_page': '30'});
+    final data = await _get(url);
+    if (data is Map) {
+      if (data['status'] == '404' || data['message'] == 'Not Found') return null;
+      if (data['message'] != null) throw HttpException('${data['message']}');
+    }
+    if (channel == UpdateChannel.beta) return newestRelease(data as List, current, where: where);
+    final release = parseRelease((data as Map).cast<String, dynamic>(), current);
+    return release != null && (where == null || where(release)) ? release : null;
   }
 
   Future<void> check({bool silent = false}) async {
@@ -129,10 +205,13 @@ class Updater extends ChangeNotifier {
     notifyListeners();
     try {
       log('Обновление: проверяю наличие новой версии');
-      final data = await _latest();
-      final missing = data['status'] == '404' || data['message'] == 'Not Found';
-      if (!missing && data['message'] != null) throw HttpException('${data['message']}');
-      final release = missing ? null : parseRelease(data, version);
+      // Канал могли переключить, пока шёл запрос: тогда ответ не о том
+      UpdateChannel asked;
+      Release? release;
+      do {
+        asked = channel;
+        release = await _newest(asked, version);
+      } while (asked != channel);
       if (release == null) {
         log('Обновление: установлена актуальная версия $version');
         available = null;
@@ -174,11 +253,7 @@ class Updater extends ChangeNotifier {
     final release = available;
     if (release == null) return;
     badge = false;
-    try {
-      _file.writeAsStringSync(jsonEncode({'skipped': release.version}));
-    } on FileSystemException {
-      // в следующий раз предложим снова
-    }
+    _save('skipped', release.version);
     notifyListeners();
   }
 
@@ -254,17 +329,21 @@ class Updater extends ChangeNotifier {
       var release = available;
       if (release?.url != url) {
         try {
-          release = parseRelease(await _latest(), '0.0.0');
+          release = await _newest(UpdateChannel.stable, '0.0.0', where: (r) => r.url == url);
+          if (release == null && channel == UpdateChannel.beta) release = await _newest(channel, '0.0.0', where: (r) => r.url == url);
         } catch (e) {
           return 'Не удалось проверить обновление: $e';
         }
       }
       if (release == null || release.url != url) return 'Адрес обновления не совпадает с найденным. Проверьте обновление ещё раз';
+      // Админка предлагает последний стабильный релиз, а стоять может бета новее: назад не откатываемся
+      if (versionGreater(version, release.version)) return 'Установлена более новая версия';
       final expected = release.sha256;
       if (expected == null) return 'У релиза нет контрольной суммы, установка остановлена';
 
-      // Windows, установка «для всех»: ставит служба, без запроса прав. Не вышло до начала установки — обычный путь
-      if (Platform.isWindows && !dryRun && WindowsUpdater.available()) {
+      // Windows, установка «для всех»: ставит служба, без запроса прав. Не вышло до начала установки — обычный путь.
+      // Служба знает только стабильные релизы, поэтому бету ставит сам установщик
+      if (Platform.isWindows && !dryRun && !release.beta && WindowsUpdater.available()) {
         try {
           log('Обновление: передаю службе обновления');
           await WindowsUpdater.update(onProgress: onProgress, onInstalling: () {

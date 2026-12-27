@@ -27,6 +27,30 @@ void main() {
     expect(sha256Of('md5:123'), isNull);
   });
 
+  test('канал беты: самый новый из стабильных и бет, черновики и чужие pre-release мимо', () {
+    Map<String, dynamic> release(String tag, {bool prerelease = false, bool draft = false}) => {
+          'tag_name': tag,
+          'prerelease': prerelease,
+          'draft': draft,
+          'assets': [
+            {'name': 'a.deb', 'browser_download_url': 'u-$tag'},
+          ],
+        };
+    final list = [
+      release('b3.99.1', prerelease: true),
+      release('b5.0.0', prerelease: true, draft: true),
+      release('nightly-9.0.0', prerelease: true),
+      release('b3.99.2', prerelease: true),
+      release('c3.43.0'),
+    ];
+    final newest = newestRelease(list, '3.99.0', suffix: '.deb')!;
+    expect((newest.version, newest.beta), ('3.99.2', true));
+    expect(newestRelease(list, '3.99.2', suffix: '.deb'), isNull);
+    // Вышедший стабильный приходит и бете
+    final stable = newestRelease([...list, release('c4.0.0')], '3.99.2', suffix: '.deb')!;
+    expect((stable.version, stable.beta), ('4.0.0', false));
+  });
+
   group('установка', () {
     late HttpServer server;
     late Directory dir;
@@ -39,11 +63,15 @@ void main() {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
         final base = 'http://127.0.0.1:${server.port}';
+        String release(String tag, String file, {bool prerelease = false}) =>
+            '{"tag_name":"$tag","prerelease":$prerelease,"assets":['
+            '{"name":"a.exe","browser_download_url":"$base/$file","digest":"$digest"},'
+            '{"name":"a.dmg","browser_download_url":"$base/$file","digest":"$digest"},'
+            '{"name":"a.deb","browser_download_url":"$base/$file","digest":"$digest"}]}';
         if (request.uri.path == '/latest') {
-          request.response.write('{"tag_name":"c4.1.0","assets":['
-              '{"name":"a.exe","browser_download_url":"$base/file","digest":"$digest"},'
-              '{"name":"a.dmg","browser_download_url":"$base/file","digest":"$digest"},'
-              '{"name":"a.deb","browser_download_url":"$base/file","digest":"$digest"}]}');
+          request.response.write(release('c4.1.0', 'file'));
+        } else if (request.uri.path == '/') {
+          request.response.write('[${release('b4.2.0', 'beta-file', prerelease: true)},${release('c4.1.0', 'file')}]');
         } else {
           request.response.contentLength = body.length;
           request.response.add(body);
@@ -74,6 +102,27 @@ void main() {
       expect((next.available, next.badge), (null, false));
       await next.check();
       expect(next.available?.version, '4.1.0');
+    });
+
+    test('бета-сборка видит бету, стабильный канал — нет; выбор запоминается', () async {
+      Updater beta() => Updater(dir: dir, version: '4.0.0', log: (_) {}, quit: () async {}, releasesUrl: 'http://127.0.0.1:${server.port}/latest', dryRun: true, betaByDefault: true);
+      final updater = beta();
+      await updater.check();
+      expect((updater.channel, updater.available?.version), (UpdateChannel.beta, '4.2.0'));
+      await updater.install();
+      expect((updater.progress, updater.error), (100, null));
+      await updater.setChannel(UpdateChannel.stable);
+      expect(updater.available?.version, '4.1.0');
+      expect(beta().channel, UpdateChannel.stable);
+      final plain = make();
+      await plain.setChannel(UpdateChannel.beta);
+      expect(plain.available?.version, '4.2.0');
+    });
+
+    test('команда из админки не откатывает на версию старее', () async {
+      final updater = Updater(dir: dir, version: '4.5.0', log: (_) {}, quit: () async {}, releasesUrl: 'http://127.0.0.1:${server.port}/latest', dryRun: true);
+      await updater.force('http://127.0.0.1:${server.port}/file', report: (_, _, _) {}, notice: (_) {});
+      expect(updater.forcedText, 'Ошибка: Установлена более новая версия');
     });
 
     test('загрузка с совпавшей суммой доходит до установщика', () async {

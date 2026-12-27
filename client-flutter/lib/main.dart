@@ -132,6 +132,7 @@ Future<void> main(List<String> args) async {
   final shell = AppShell(dir, log: diag.call, quiet: smokeEnabled && Platform.environment['CHAT_SMOKE_NOTIFY'] != '1');
   final env = Platform.environment;
   final updater = Updater.current = Updater(
+    betaByDefault: clientBeta,
     dir: dir,
     version: clientVersion,
     log: diag.call,

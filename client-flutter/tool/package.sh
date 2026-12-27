@@ -4,6 +4,7 @@
 #   WIN_HOST, LINUX_HOST — как в build_all.sh; WIN_FLUTTER, WIN_MAKENSIS — пути на Windows; LINUX_WRAP — обёртка на Linux
 #   WIN_UPDATER — путь на Windows к electron-updater.exe (собранная служба из client/updater)
 #   SMOKE=1 — сборка с проверочным режимом (lib/smoke.dart): не для людей
+#   BETA=1 — бета-сборка: сразу стоит на канале беты (tool/release_beta.sh)
 set -eu
 cd "$(dirname "$0")/.."
 version=${1:?нужна версия, например 4.0.0}
@@ -19,14 +20,14 @@ sources() {
 for target in $targets; do
   case $target in
     mac)
-      SMOKE=${SMOKE:-} installer/macos.sh "$version"
+      SMOKE=${SMOKE:-} BETA=${BETA:-} installer/macos.sh "$version"
       cp "build/installer/Electron-$version.dmg" dist/ ;;
     win)
-      smoke=${SMOKE:+-Smoke}
+      smoke="${SMOKE:+-Smoke} ${BETA:+-Beta}"
       sources | ssh -o BatchMode=yes "$WIN_HOST" "cd /d %USERPROFILE% && (if not exist client-flutter mkdir client-flutter) && cd client-flutter && (if exist lib rmdir /s /q lib) && (if exist installer rmdir /s /q installer) && tar -xzf - && powershell -NoProfile -ExecutionPolicy Bypass -File installer\\windows.ps1 -Version $version $smoke -Flutter ${WIN_FLUTTER:-flutter} -Makensis ${WIN_MAKENSIS:-makensis} -Updater \"${WIN_UPDATER:-}\""
       scp -q -o BatchMode=yes "$WIN_HOST:client-flutter/build/installer/Electron-Setup-$version.exe" dist/ ;;
     linux)
-      sources | ssh -o BatchMode=yes "$LINUX_HOST" "mkdir -p client-flutter && cd client-flutter && rm -rf lib installer && tar -xzf - && ${LINUX_WRAP:-} sh -c 'SMOKE=${SMOKE:-} sh installer/linux.sh $version'"
+      sources | ssh -o BatchMode=yes "$LINUX_HOST" "mkdir -p client-flutter && cd client-flutter && rm -rf lib installer && tar -xzf - && ${LINUX_WRAP:-} sh -c 'SMOKE=${SMOKE:-} BETA=${BETA:-} sh installer/linux.sh $version'"
       scp -q -o BatchMode=yes "$LINUX_HOST:client-flutter/build/installer/electron_${version}_amd64.deb" dist/ ;;
   esac
   echo "$target: готово"

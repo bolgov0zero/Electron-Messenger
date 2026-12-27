@@ -638,6 +638,20 @@ class UpdatePane extends StatelessWidget {
           ),
       ]),
       SettingsHint(release != null ? 'Загрузка и установка идут в отдельном окне с прогрессом.' : 'Приложение само проверяет обновления после запуска и дальше каждые два часа.'),
+      if (updater != null) ...[
+        SettingsCard(children: [
+          SettingsRow(
+            title: 'Канал обновлений',
+            about: updater.channel == UpdateChannel.beta ? 'Новые версии раньше, в них возможны ошибки' : 'Только проверенные версии',
+            trailing: Segmented<UpdateChannel>(
+              items: [(UpdateChannel.stable, segmentLabel('Стабильный'), null), (UpdateChannel.beta, segmentLabel('Бета'), null)],
+              value: updater.channel,
+              onChanged: (value) => unawaited(updater.setChannel(value)),
+            ),
+          ),
+        ]),
+        const SettingsHint('Версия не откатывается: после перехода на стабильный канал обновление придёт, когда там выйдет версия новее установленной.'),
+      ],
     ]);
   }
 }

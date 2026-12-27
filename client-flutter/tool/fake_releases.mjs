@@ -10,14 +10,16 @@ const digest = 'sha256:' + createHash('sha256').update(body).digest('hex');
 
 createServer((req, res) => {
   const base = `http://${req.headers.host}`;
-  if (req.url === '/releases/latest') {
+  const release = (tag_name, prerelease) => ({
+    tag_name,
+    prerelease,
+    body: 'Новые звонки и быстрый запуск.\nИсправлены уведомления.',
+    published_at: '2026-12-20T10:00:00Z',
+    assets: ['exe', 'dmg', 'deb'].map(x => ({ name: `Electron.${x}`, browser_download_url: `${base}/file.${x}`, digest })),
+  });
+  if (req.url === '/releases/latest' || req.url.startsWith('/releases?')) {
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({
-      tag_name: 'c4.1.0',
-      body: 'Новые звонки и быстрый запуск.\nИсправлены уведомления.',
-      published_at: '2026-12-20T10:00:00Z',
-      assets: ['exe', 'dmg', 'deb'].map(x => ({ name: `Electron.${x}`, browser_download_url: `${base}/file.${x}`, digest })),
-    }));
+    res.end(JSON.stringify(req.url === '/releases/latest' ? release('c4.1.0', false) : [release('b4.2.0', true), release('c4.1.0', false)]));
   } else if (req.url.startsWith('/file.')) {
     // Отдаём частями, чтобы был виден ход загрузки
     res.setHeader('Content-Length', body.length);

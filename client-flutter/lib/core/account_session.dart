@@ -25,8 +25,12 @@ import 'gif.dart';
 
 enum Phase { loading, signedOut, passwordChange, signedIn }
 
-/// Установочные сборки задают версию сами (tool/package_*).
-const clientVersion = String.fromEnvironment('VERSION', defaultValue: '4.0.0-dev');
+/// Бета-сборка: стоит на канале беты и помечает свой номер.
+const clientBeta = bool.fromEnvironment('BETA');
+/// Установочные сборки задают версию сами (tool/package.sh).
+const _version = String.fromEnvironment('VERSION', defaultValue: '4.0.0-dev');
+/// Номер, который видят человек и сервер: у беты с припиской, по ней она заметна в списке клиентов админки.
+const clientVersion = clientBeta ? '$_version-beta' : _version;
 
 /// Всё, что относится к одной учётной записи: вход, ключ устройства, соединение, список чатов.
 /// Правила входа и продления — как в client/src/app.js (keyRotate, refreshToken, logout, connectWS).

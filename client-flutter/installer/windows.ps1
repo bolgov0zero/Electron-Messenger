@@ -1,11 +1,12 @@
 ﻿# Установщик Windows: сборка, файлы во временной папке, NSIS. Запускать на Windows из client-flutter.
 #   installer\windows.ps1 -Version 4.0.0 [-Flutter путь] [-Makensis путь] [-Updater electron-updater.exe] [-Smoke]
 param([Parameter(Mandatory)][string]$Version, [string]$Flutter = 'flutter', [string]$Makensis = 'makensis',
-      [string]$Updater = '', [switch]$Smoke)
+      [string]$Updater = '', [switch]$Smoke, [switch]$Beta)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $defines = @("--build-name=$Version", "--dart-define=VERSION=$Version", '--dart-define=REPLACES_ELECTRON=true')
 if ($Smoke) { $defines += '--dart-define=SMOKE=true' }
+if ($Beta) { $defines += '--dart-define=BETA=true' }
 & $Flutter build windows --release @defines
 if ($LASTEXITCODE -ne 0) { throw 'сборка не удалась' }
 

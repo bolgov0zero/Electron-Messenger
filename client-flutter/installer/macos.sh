@@ -8,6 +8,7 @@ version=${1:?нужна версия}
 cd "$(dirname "$0")/.."
 defines="--build-name=$version --dart-define=VERSION=$version --dart-define=REPLACES_ELECTRON=true"
 [ -n "${SMOKE:-}" ] && defines="$defines --dart-define=SMOKE=true"
+[ -n "${BETA:-}" ] && defines="$defines --dart-define=BETA=true"
 # shellcheck disable=SC2086
 flutter build macos --release $defines
 
