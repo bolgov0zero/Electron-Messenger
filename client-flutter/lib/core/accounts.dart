@@ -35,7 +35,10 @@ class AccountEntry {
 }
 
 class Accounts extends ChangeNotifier {
-  Accounts({required this.dir, required this.create, this.log});
+  Accounts({required this.dir, required this.create, this.log, this.single = false});
+
+  /// Режим «Высокая доступность»: в клиенте одна учётная запись.
+  final bool single;
 
   /// Папка данных клиента: в ней же лежит первая запись, чтобы уже сделанный вход не пропал.
   final Directory dir;
@@ -67,6 +70,7 @@ class Accounts extends ChangeNotifier {
     } catch (e) {
       log?.call('список учётных записей не прочитан: $e');
     }
+    if (single) saved = [for (final a in saved) if (a['id'] == 'main') a];
     if (saved.isEmpty) saved = [{'id': 'main'}];
     for (final a in saved) {
       _attach(AccountEntry(a['id'] as String, create(_dirOf(a['id'] as String)), meta: a['meta'] as Map<String, dynamic>?));
@@ -152,6 +156,7 @@ class Accounts extends ChangeNotifier {
 
   /// Новая запись: окно входа; закрыть его можно и вернуться к прежней.
   void add() {
+    if (single) return;
     final waiting = entries.where((e) => e.pending).firstOrNull;
     if (waiting != null) return select(waiting.id);
     final id = 'a${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
@@ -183,6 +188,8 @@ class Accounts extends ChangeNotifier {
   }
 
   void _save() {
+    // Остальные записи не теряются: после выключения режима они вернутся
+    if (single) return;
     final keep = listed;
     if (keep.isEmpty) return;
     final active = current.pending ? _previous : current.id;

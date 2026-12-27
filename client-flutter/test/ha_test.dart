@@ -1,0 +1,80 @@
+// «Высокая доступность»: новый компьютер входит по ключу профиля с диска, явный выход профиль снимает.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:electron_messenger/core/account_session.dart';
+import 'package:electron_messenger/core/accounts.dart';
+import 'package:electron_messenger/core/appearance.dart';
+import 'package:electron_messenger/core/chat_cache.dart';
+import 'package:electron_messenger/core/ha.dart';
+import 'package:electron_messenger/core/secret_store.dart';
+import 'package:electron_messenger/platform/system_info.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const system = SystemInfo(name: 'test', os: 'win32', osUser: 'test', osRelease: '10.0');
+
+void main() {
+  late Directory dir;
+  setUp(() async => dir = await Directory.systemTemp.createTemp('ha'));
+  tearDown(() => dir.delete(recursive: true));
+
+  HaDisk disk() => HaDisk(Directory('${dir.path}/disk'), seal: (p) => ('test', base64Encode(utf8.encode(p))), open: (kind, d) async => kind == 'test' ? utf8.decode(base64Decode(d)) : null);
+
+  test('профиль сохраняет ключ и не отдаёт зашифрованный чужим компьютером', () async {
+    final ha = disk();
+    expect(await ha.load(), isNull);
+    await ha.save(server: 'a:1', username: 'anna', profileKey: 'p1');
+    await ha.save(server: 'a:2', username: 'anna');
+    final profile = await ha.load();
+    expect((profile!.server, profile.username, profile.key), ('a:2', 'anna', 'p1'));
+    final foreign = HaDisk(ha.dir, seal: ha.seal, open: (_, _) async => null);
+    expect((await foreign.load())!.key, isNull);
+  });
+
+  test('вход по ключу профиля и выход', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    const user = {'id': 1, 'username': 'anna', 'display_name': 'Анна'};
+    final asked = <String, Map<String, dynamic>>{};
+    server.listen((request) async {
+      final path = request.uri.path.replaceFirst('/api', '');
+      final body = await utf8.decoder.bind(request).join();
+      if (body.isNotEmpty) asked[path] = jsonDecode(body) as Map<String, dynamic>;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(jsonEncode(path == '/auth/device-register' ? {'token': 't', 'user': user, 'device_key': 'k'} : <String, dynamic>{}));
+      await request.response.close();
+    });
+    final address = '127.0.0.1:${server.port}';
+    final ha = disk();
+    await ha.save(server: address, username: 'anna', profileKey: 'profile-key');
+    final store = MemorySecretStore();
+    final s = AccountSession(store: store, cache: ChatCache(dir), system: system)..ha = ha;
+    await s.start();
+    expect((s.phase, s.session?.token, s.lastUsername), (Phase.signedIn, 't', 'anna'));
+    expect(asked['/auth/device-register']!['profile_key'], 'profile-key');
+    expect((asked['/auth/device-register']!['device'] as Map)['ha'], true);
+    expect((jsonDecode(store.values['device_key']!) as Map)['key'], 'k');
+
+    await s.logout(intentional: true);
+    expect(await ha.load(), isNull);
+    s.dispose();
+    await server.close(force: true);
+  });
+
+  test('в режиме одна учётная запись, остальные в списке сохраняются', () async {
+    final file = File('${dir.path}/accounts.json')..writeAsStringSync(jsonEncode({'accounts': [{'id': 'main'}, {'id': 'x1'}], 'active': 'x1'}));
+    final accounts = Accounts(dir: dir, single: true, create: (folder) => AccountSession(store: MemorySecretStore(), cache: ChatCache(folder), system: system));
+    await accounts.load();
+    accounts.add();
+    expect(accounts.current.id, 'main');
+    expect(accounts.entries.map((e) => e.id), ['main']);
+    expect((jsonDecode(file.readAsStringSync()) as Map)['accounts'], hasLength(2));
+  });
+
+  test('оформление едет за человеком в формате прежнего клиента', () {
+    final local = File('${dir.path}/appearance.json'), roaming = File('${dir.path}/disk/app-settings.json');
+    Appearance(local, roaming).change(theme: ThemeChoice.navy, textSize: 'large', scale: 90);
+    expect((jsonDecode(roaming.readAsStringSync()) as Map)['fontSize'], 'large');
+    final other = Appearance(File('${dir.path}/other.json'), roaming);
+    expect((other.theme, other.textSize, other.scale), (ThemeChoice.navy, 'large', 90));
+  });
+}

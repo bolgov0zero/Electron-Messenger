@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:webcrypto/webcrypto.dart';
 
+import 'appearance.dart';
 import 'secret_store.dart';
 
 /// Расшифровка файла safeStorage: null — не открылся.
@@ -143,16 +144,6 @@ Future<bool> importElectron({
 void _importAppearance(File from, File to) {
   final old = _readJson(from);
   if (old == null || to.existsSync()) return;
-  final scale = old['uiScale'];
-  final look = <String, Object>{
-    if (const ['system', 'light', 'navy'].contains(old['theme'])) 'theme': old['theme'] as String,
-    if (old['accent'] is String) 'accent': old['accent'] as String,
-    if (old['fontSize'] is String) 'textSize': old['fontSize'] as String,
-    // У прежнего клиента масштаб был от 50 до 200, здесь — 80, 90 или 100
-    if (scale is num) 'scale': scale < 85 ? 80 : scale < 95 ? 90 : 100,
-    if (old['chatPattern'] is String) 'pattern': old['chatPattern'] as String,
-    if (old['chatPatternLevel'] is int) 'patternLevel': old['chatPatternLevel'] as int,
-  };
   to.parent.createSync(recursive: true);
-  to.writeAsStringSync(jsonEncode(look));
+  to.writeAsStringSync(jsonEncode(appearanceFromElectron(old)));
 }

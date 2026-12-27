@@ -19,6 +19,7 @@ import 'server_address.dart';
 import 'socket.dart';
 import 'uploads.dart';
 import 'format.dart';
+import 'ha.dart';
 import 'gif.dart';
 
 enum Phase { loading, signedOut, passwordChange, signedIn }
@@ -163,6 +164,9 @@ class AccountSession extends ChangeNotifier {
   int get userId => session!.userId;
   ServerAddress get _server => ServerAddress.parse(session!.server);
   /// Адрес сайта сервера: для ссылок, которые открывают в браузере.
+  /// Режим «Высокая доступность»: профиль на сетевом диске. null — выключен.
+  HaDisk? ha;
+
   String get siteUrl => '${_server.file('')}';
 
   // ── Запуск и вход ──
@@ -176,6 +180,11 @@ class AccountSession extends ChangeNotifier {
     if (saved != null) {
       _enter(saved);
       return;
+    }
+    if (ha case final disk?) {
+      final profile = await disk.load();
+      if (profile != null && lastUsername.isEmpty) lastUsername = profile.username;
+      if (profile != null && profile.server.isNotEmpty) lastServer = profile.server;
     }
     if (await keyLogin()) return;
     _show(Phase.signedOut);
@@ -195,7 +204,7 @@ class AccountSession extends ChangeNotifier {
         'name': system.name,
         'os': system.os,
         'os_user': system.osUser,
-        'ha': false,
+        'ha': ha != null,
       };
 
   /// Номер установки: один на компьютер, переживает выход из учётной записи.
@@ -231,7 +240,7 @@ class AccountSession extends ChangeNotifier {
     final token = r.map['token'], user = r.map['user'];
     if (token is! String || user is! Map<String, dynamic>) return r.error ?? 'Неверный логин или пароль';
     lastUsername = username;
-    await _storeKey(server.value, r.map);
+    await _storeKey(server.value, r.map, username: user['username'] as String? ?? username);
     log?.call('выполнен вход на сервере ${server.value}');
     _enter(Session(server: server.value, token: token, user: user));
     await _saveSession();
@@ -247,7 +256,7 @@ class AccountSession extends ChangeNotifier {
     await _saveSession();
     _show(Phase.signedIn);
     _connect();
-    await _ensureKey();
+    await _ensureKey(newProfile: true);
     return null;
   }
 
@@ -299,9 +308,12 @@ class AccountSession extends ChangeNotifier {
 
   // ── Ключ устройства ──
 
-  Future<void> _storeKey(String server, Map<String, dynamic> reply) async {
+  Future<void> _storeKey(String server, Map<String, dynamic> reply, {String? username}) async {
     final key = reply['device_key'];
     if (key is String) await store.write('device_key', jsonEncode({'server': server, 'key': key}));
+    final profile = reply['profile_key'];
+    final name = username ?? session?.username ?? '';
+    if (profile is String && name.isNotEmpty) await ha?.save(server: server, username: name, profileKey: profile);
   }
 
   /// Обмен ключа устройства на новый и новый токен. Один обмен за раз: два параллельных оставили бы не тот ключ,
@@ -311,7 +323,7 @@ class AccountSession extends ChangeNotifier {
   Future<bool> _rotate() async {
     final saved = _decode(await store.read('device_key'));
     final key = saved['key'], server = saved['server'];
-    if (key is! String || server is! String) return false;
+    if (key is! String || server is! String) return _profileLogin();
     if (session != null && session!.server != server) return false; // ключ от другого сервера
     final epoch = _epoch;
     final r = await api.send(ServerAddress.parse(server), 'POST', '/auth/device-login',
@@ -335,16 +347,47 @@ class AccountSession extends ChangeNotifier {
       await _saveSession();
       return true;
     }
-    if (r.status == 401) await store.delete('device_key'); // отозван, не найден, истёк или использован повторно
-    return false;
+    if (r.status != 401) return false; // сервер не ответил или заблокировал вход: профиль не пробуем
+    await store.delete('device_key'); // отозван, не найден, истёк или использован повторно
+    return _profileLogin();
+  }
+
+  /// Новый компьютер в режиме «Высокая доступность» регистрирует своё устройство по ключу профиля с диска.
+  Future<bool> _profileLogin() async {
+    if (session != null) return false;
+    final epoch = _epoch;
+    final profile = await ha?.load();
+    final key = profile?.key;
+    if (profile == null || key == null || profile.server.isEmpty) return false;
+    final r = await api.send(ServerAddress.parse(profile.server), 'POST', '/auth/device-register',
+        body: {'profile_key': key, 'device': await _devicePayload()});
+    if (epoch != _epoch) return false;
+    final token = r.map['token'], user = r.map['user'];
+    if (!r.ok || token is! String || user is! Map<String, dynamic>) {
+      log?.call('ключ профиля не принят (${r.code ?? r.status})');
+      return false;
+    }
+    log?.call('вход по ключу профиля: устройство зарегистрировано');
+    _enter(Session(server: profile.server, token: token, user: user));
+    await _storeKey(profile.server, r.map);
+    await _saveSession();
+    return true;
   }
 
   /// Ключ по действующему входу: если его нет (вход перенесён или сменили пароль).
-  Future<void> _ensureKey() async {
+  /// [newProfile] — выдать ключ профиля заново: после смены пароля сервер прежние сбрасывает.
+  Future<void> _ensureKey({bool newProfile = false}) async {
     final s = session;
     final epoch = _epoch;
-    if (s == null || _decode(await store.read('device_key'))['server'] == s.server) return;
-    final r = await request('POST', '/auth/device-keys', {'device': await _devicePayload(), 'device_key': true});
+    if (s == null) return;
+    final hasKey = _decode(await store.read('device_key'))['server'] == s.server;
+    var needProfile = false;
+    if (ha case final disk?) {
+      final profile = await disk.load();
+      needProfile = newProfile || profile?.key == null || profile?.server != s.server;
+    }
+    if (hasKey && !needProfile) return;
+    final r = await request('POST', '/auth/device-keys', {'device': await _devicePayload(), 'device_key': !hasKey, 'profile': needProfile});
     if (!r.ok || epoch != _epoch || session?.server != s.server) return;
     await _storeKey(s.server, r.map);
     if (epoch != _epoch) return store.delete('device_key');
@@ -1531,6 +1574,8 @@ class AccountSession extends ChangeNotifier {
     await store.delete('device_key');
     await store.delete('session');
     cache.clear();
+    // Явный выход снимает и профиль с диска, иначе следующий запуск вошёл бы снова
+    if (intentional) await ha?.clear();
     if (intentional) onLeft?.call();
     _show(Phase.signedOut);
     if (intentional && key is String) await api.send(server, 'POST', '/auth/device-logout', body: {'key': key});

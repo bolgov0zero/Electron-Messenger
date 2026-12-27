@@ -28,9 +28,18 @@ const chatPatterns = <String, String>{'': 'Без узора', 'pets': 'Пито
 const patternAlpha = (light: [.045, .07, .105], dark: [.055, .085, .13]);
 
 class Appearance extends ChangeNotifier {
-  Appearance([this.file]) {
+  Appearance([this.file, this.roaming]) {
     try {
-      final json = jsonDecode(file!.readAsStringSync()) as Map<String, dynamic>;
+      var json = <String, dynamic>{};
+      try {
+        json = jsonDecode(file!.readAsStringSync()) as Map<String, dynamic>;
+      } catch (_) {
+        if (roaming == null) rethrow;
+      }
+      // «Высокая доступность»: выбранное на другом компьютере важнее местного
+      if (roaming != null && roaming!.existsSync()) {
+        json = {...json, ...appearanceFromElectron(jsonDecode(roaming!.readAsStringSync()) as Map<String, dynamic>)};
+      }
       theme = ThemeChoice.values.asNameMap()[json['theme']] ?? theme;
       if (accents.containsKey(json['accent'])) accent = json['accent'] as String;
       if (const ['small', 'medium', 'large'].contains(json['textSize'])) textSize = json['textSize'] as String;
@@ -45,6 +54,8 @@ class Appearance extends ChangeNotifier {
 
   /// null — не сохранять (тесты).
   final File? file;
+  /// Копия оформления на сетевом диске, в формате app-settings.json клиента на Electron.
+  final File? roaming;
 
   var theme = ThemeChoice.system;
   var accent = 'teal';
@@ -76,6 +87,15 @@ class Appearance extends ChangeNotifier {
         'patternLevel': this.patternLevel,
         'hideSidebar': this.hideSidebar,
       }));
+      roaming?.parent.createSync(recursive: true);
+      roaming?.writeAsStringSync(jsonEncode({
+        'theme': this.theme.name,
+        'accent': this.accent,
+        'fontSize': this.textSize,
+        'uiScale': this.scale,
+        'chatPattern': this.pattern,
+        'chatPatternLevel': this.patternLevel,
+      }));
     } on FileSystemException {
       // не записалось — выбор не переживёт перезапуск
     }
@@ -85,3 +105,17 @@ class Appearance extends ChangeNotifier {
 
 /// Внешний вид окна. Заменяется при запуске на сохранённый.
 Appearance appearance = Appearance();
+
+/// app-settings.json клиента на Electron в полях этого клиента.
+Map<String, Object> appearanceFromElectron(Map<String, dynamic> old) {
+  final scale = old['uiScale'];
+  return {
+    if (const ['system', 'light', 'navy'].contains(old['theme'])) 'theme': old['theme'] as String,
+    if (old['accent'] is String) 'accent': old['accent'] as String,
+    if (old['fontSize'] is String) 'textSize': old['fontSize'] as String,
+    // У прежнего клиента масштаб был от 50 до 200, здесь — 80, 90 или 100
+    if (scale is num) 'scale': scale < 85 ? 80 : scale < 95 ? 90 : 100,
+    if (old['chatPattern'] is String) 'pattern': old['chatPattern'] as String,
+    if (old['chatPatternLevel'] is int) 'patternLevel': old['chatPatternLevel'] as int,
+  };
+}

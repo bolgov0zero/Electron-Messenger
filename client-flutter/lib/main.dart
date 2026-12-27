@@ -20,10 +20,12 @@ import 'platform/app_shell.dart';
 import 'platform/single_instance.dart';
 import 'core/chat_cache.dart';
 import 'core/electron_import.dart';
+import 'core/ha.dart';
 import 'core/secret_store.dart';
 import 'core/update.dart';
 import 'platform/diag.dart';
 import 'platform/electron_secrets.dart';
+import 'platform/ha_windows.dart';
 import 'platform/key_vault.dart';
 import 'platform/system_info.dart';
 import 'smoke.dart';
@@ -92,6 +94,28 @@ Future<void> main(List<String> args) async {
     }
     appearance = Appearance(File('${dir.path}${Platform.pathSeparator}appearance.json'));
   }
+  // «Высокая доступность» (Windows): профиль и оформление на выбранном диске
+  final ha = openHaDisk(log: diag.call);
+  if (ha != null) appearance = Appearance(File('${dir.path}${Platform.pathSeparator}appearance.json'), ha.settings);
+  if (Platform.isWindows && haSetup == null) {
+    haSetup = HaSetup(
+      current: haDrive(),
+      drives: listDrives,
+      apply: (letter) async {
+        if (!setHaDrive(letter)) return false;
+        await Updater.current?.relaunch('--restart');
+        return true;
+      },
+    );
+  }
+  // Проверка окна «Высокой доступности» на других системах: выдуманные диски, ничего не записывается
+  if (smokeEnabled && Platform.environment['CHAT_SMOKE_HA'] == '1') {
+    haSetup = HaSetup(
+      current: 'U',
+      drives: () => const [Drive('C', '', 'local'), Drive('U', 'Мои документы', 'network')],
+      apply: (letter) async => false,
+    );
+  }
   final shell = AppShell(dir, log: diag.call, quiet: smokeEnabled && Platform.environment['CHAT_SMOKE_NOTIFY'] != '1');
   final env = Platform.environment;
   final updater = Updater.current = Updater(
@@ -116,12 +140,14 @@ Future<void> main(List<String> args) async {
       }
 
       session = AccountSession(store: FileSecretStore(folder, vault, log: diag.call), cache: ChatCache(folder), system: system, log: log);
+      session.ha = ha;
       shell.attach(session);
       session.onForceUpdate = (url) => unawaited(updater.force(url, report: session.reportUpdate, notice: session.notice));
       session.onForceRestart = () => unawaited(updater.relaunch('--restart'));
       return session;
     },
     log: diag.call,
+    single: ha != null,
   );
   await loadEmoji();
   MediaKit.ensureInitialized();

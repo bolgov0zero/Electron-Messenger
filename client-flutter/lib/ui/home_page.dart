@@ -5,7 +5,9 @@ import 'dart:io';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/ha.dart';
 import '../core/update.dart';
+import 'ha_dialog.dart';
 import '../core/account_session.dart';
 import '../core/accounts.dart';
 import '../core/appearance.dart';
@@ -111,6 +113,8 @@ class _HomePageState extends State<HomePage> {
       _peek(true);
     } else if (parts.first == 'quit') {
       unawaited(AppShell.current?.quit());
+    } else if (parts.first == 'ha') {
+      if (haSetup case final setup?) unawaited(haDialog(context, setup));
     } else if (parts.first == 'update') {
       unawaited(Updater.current?.check());
     } else if (parts.first == 'updateinstall') {
@@ -222,7 +226,7 @@ class _HomePageState extends State<HomePage> {
               child: ListenableBuilder(
                 listenable: _nav,
                 builder: (context, _) => _nav.tab == SideTab.settings
-                    ? _Panel(child: SettingsPane(account: account, section: _nav.section, addAccount: widget.accounts?.add))
+                    ? _Panel(child: SettingsPane(account: account, section: _nav.section, addAccount: widget.accounts?.single == true ? null : widget.accounts?.add))
                     : _chatWithDrawer(t),
               ),
             ),

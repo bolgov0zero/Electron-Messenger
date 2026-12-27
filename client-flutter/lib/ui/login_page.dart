@@ -1,11 +1,15 @@
 // Окно входа: копия .login-wrap нынешнего клиента (карточка 400, поля 46, отступы как там).
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
+import '../core/ha.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
+import 'ha_dialog.dart';
 
 class AuthCard extends StatelessWidget {
   const AuthCard({super.key, required this.children});
@@ -119,7 +123,7 @@ class _LoginPageState extends State<LoginPage> {
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     final copy = uiText(11.5, 400, t.muted, line: 15);
-    return AuthCard(children: [
+    final card = AuthCard(children: [
       const AuthHeader(subtitle: 'Корпоративный мессенджер'),
       LabeledField(label: 'Адрес сервера', controller: _server, placeholder: '192.168.1.10:3000', onSubmitted: _usernameFocus.requestFocus),
       const SizedBox(height: 12),
@@ -142,6 +146,38 @@ class _LoginPageState extends State<LoginPage> {
         ]),
         textAlign: TextAlign.center,
         textScaler: TextScaler.noScaling,
+      ),
+    ]);
+    final setup = haSetup;
+    if (setup == null) return card;
+    final on = setup.current != null;
+    const green = Color(0xFF22C55E);
+    return Stack(children: [
+      Positioned.fill(child: card),
+      // Кнопка «Высокая доступность» в правом верхнем углу (#ha-toggle-btn)
+      Positioned(
+        top: 16,
+        right: 16,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: () => unawaited(haDialog(context, setup)),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+              decoration: BoxDecoration(
+                color: on ? green.withValues(alpha: .07) : t.sideBg,
+                border: Border.all(color: on ? green.withValues(alpha: .35) : t.text.withValues(alpha: .08)),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Ic(haShield, size: 15, color: on ? green : t.muted),
+                const SizedBox(width: 7),
+                Text(on ? 'Высокая доступность: ${setup.current}:\\' : 'Высокая доступность',
+                    style: uiText(12, 600, on ? green : t.muted, line: 15), textScaler: TextScaler.noScaling),
+              ]),
+            ),
+          ),
+        ),
       ),
     ]);
   }
