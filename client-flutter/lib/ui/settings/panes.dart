@@ -6,13 +6,16 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/account_session.dart';
+import '../../core/appearance.dart';
 import '../../core/format.dart';
+import '../../platform/app_shell.dart';
 import '../../platform/image_tools.dart';
 import '../../platform/sound.dart';
 import '../design/avatar.dart';
 import '../design/controls.dart';
 import '../design/icons.dart';
 import '../design/tokens.dart';
+import '../diag_dialog.dart';
 import '../folders.dart';
 import '../dialogs.dart';
 import '../nav.dart';
@@ -449,8 +452,63 @@ class GeneralPane extends StatelessWidget {
           ]),
         ),
       ]),
+      _AppGroup(account: account),
+      _group('Журнал работы', [
+        SettingsRow(
+          title: 'Журнал событий',
+          about: 'Учётные записи, соединения с сервером и обновления — пригодится, если что-то работает не так',
+          trailing: SettingsButton('Открыть журнал', onTap: () => unawaited(diagDialog(context))),
+        ),
+      ]),
     ]);
   }
+}
+
+class _AppGroup extends StatefulWidget {
+  const _AppGroup({required this.account});
+
+  final AccountSession account;
+
+  @override
+  State<_AppGroup> createState() => _AppGroupState();
+}
+
+class _AppGroupState extends State<_AppGroup> {
+  var _autostart = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(AppShell.current?.autostart().then((on) {
+      if (mounted) setState(() => _autostart = on);
+    }));
+  }
+
+  Future<void> _set(bool on) async {
+    setState(() => _autostart = on);
+    final error = await AppShell.current?.setAutostart(on);
+    if (error != null && mounted) {
+      setState(() => _autostart = !on);
+      showActionToast(context, error);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: appearance,
+        builder: (context, _) => _group('Приложение', [
+          SettingsRow(
+            title: 'Автозапуск при старте',
+            about: 'Приложение откроется само после входа в систему',
+            trailing: SettingsSwitch(key: const ValueKey('autostart'), value: _autostart, onChanged: (v) => unawaited(_set(v))),
+          ),
+          SettingsRow(
+            title: 'Скрыть сайдбар',
+            about: 'Список чатов прячется и выезжает при наведении на левый край окна',
+            trailing: SettingsSwitch(key: const ValueKey('hide-sidebar'), value: appearance.hideSidebar, onChanged: (_) => toggleSidebar(widget.account)),
+          ),
+        ]),
+      );
 }
 
 // ── Блокировки ──

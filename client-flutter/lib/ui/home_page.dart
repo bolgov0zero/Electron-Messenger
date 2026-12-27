@@ -1,24 +1,29 @@
 // Главное окно: боковая панель 376 и панель переписки, как в нынешнем клиенте. Размеры и отступы сняты с него.
 import 'dart:async';
+import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/accounts.dart';
+import '../core/appearance.dart';
 import '../core/secret_chats.dart';
 import '../core/socket.dart';
 import '../core/uploads.dart';
+import '../platform/app_shell.dart';
 import '../smoke.dart';
 import 'attach_strip.dart';
 import 'chat_view.dart';
 import 'composer.dart';
 import 'design/controls.dart';
+import 'diag_dialog.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
 import 'dialogs.dart';
 import 'emoji_picker.dart';
 import 'nav.dart';
+import 'popup.dart';
 import 'people_dialogs.dart';
 import 'secret_ui.dart';
 import 'folders.dart';
@@ -52,6 +57,7 @@ class _HomePageState extends State<HomePage> {
 
   StreamSubscription<String>? _notices;
   StreamSubscription<SecretRedeemed>? _secretRequests;
+  StreamSubscription<int>? _opened;
 
   @override
   void initState() {
@@ -60,6 +66,7 @@ class _HomePageState extends State<HomePage> {
     _notices = account.notices.listen((text) {
       if (mounted) showActionToast(context, text);
     });
+    _opened = account.opened.listen((_) => _nav.open(SideTab.chats));
     _secretRequests = account.secretRequests.listen((request) {
       if (mounted) unawaited(showSecretRequest(context, account, request));
     });
@@ -85,6 +92,16 @@ class _HomePageState extends State<HomePage> {
       account.calls.toggle(parts.last);
     } else if (parts.first == 'calllinks') {
       unawaited(callLinksDialog(context, account));
+    } else if (parts.first == 'hidepanel') {
+      toggleSidebar(account);
+    } else if (parts.first == 'peek') {
+      _peek(true);
+    } else if (parts.first == 'quit') {
+      unawaited(AppShell.current?.quit());
+    } else if (parts.first == 'diag') {
+      unawaited(diagDialog(context));
+    } else if (parts.first == 'autostart') {
+      unawaited(AppShell.current?.setAutostart(parts.last == 'on').then((error) async => stdout.writeln('SMOKE автозапуск: ${await AppShell.current?.autostart()} $error')));
     } else if (parts.first == 'drag') {
       setState(() => _dragging = true);
     } else if (parts.first == 'popup') {
@@ -117,6 +134,8 @@ class _HomePageState extends State<HomePage> {
     if (smokeEnabled) smokeCommand.removeListener(_smoke);
     _notices?.cancel();
     _secretRequests?.cancel();
+    _opened?.cancel();
+    _peekTimer?.cancel();
     _drawer.dispose();
     _nav.dispose();
     super.dispose();
@@ -140,27 +159,82 @@ class _HomePageState extends State<HomePage> {
         }));
       },
       child: Stack(children: [
-      Padding(
-        padding: const EdgeInsets.all(10),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SizedBox(width: 376, child: _side(t)),
-          const SizedBox(width: 10),
-          Expanded(
-            child: ListenableBuilder(
-              listenable: _nav,
-              builder: (context, _) => _nav.tab == SideTab.settings
-                  ? _Panel(child: SettingsPane(account: account, section: _nav.section, addAccount: widget.accounts?.add))
-                  : _chatWithDrawer(t),
-            ),
-          ),
-        ]),
-      ),
+      Positioned.fill(child: _columns(t)),
       _ConnectionToast(visible: account.link != LinkState.online),
       Positioned.fill(child: AnnouncementLayer(account: account)),
       if (_dragging) const Positioned.fill(child: DropHint()),
     ]),
     );
   }
+
+  /// Курсор у левого края: спрятанная панель выдвинута поверх переписки.
+  var _peeking = false;
+  Timer? _peekTimer;
+
+  void _peek(bool show) {
+    _peekTimer?.cancel();
+    if (show) {
+      if (!_peeking) setState(() => _peeking = true);
+    } else {
+      _peekTimer = Timer(const Duration(milliseconds: 120), () {
+        // Меню шапки лежит вне панели: пока оно открыто, панель не прячем
+        if (mounted && !headMenuVisible.value) setState(() => _peeking = false);
+      });
+    }
+  }
+
+  // Панель 376 и переписка; «Скрыть панель» убирает список за левый край, откуда он выезжает при наведении
+  Widget _columns(Tokens t) => ListenableBuilder(
+        listenable: appearance,
+        builder: (context, _) {
+          final hidden = appearance.hideSidebar;
+          const slide = Duration(milliseconds: 220), curve = Cubic(.4, 0, .2, 1);
+          return Stack(children: [
+            AnimatedPositioned(
+              duration: slide,
+              curve: curve,
+              left: hidden ? 10 : 396,
+              top: 10,
+              right: 10,
+              bottom: 10,
+              child: ListenableBuilder(
+                listenable: _nav,
+                builder: (context, _) => _nav.tab == SideTab.settings
+                    ? _Panel(child: SettingsPane(account: account, section: _nav.section, addAccount: widget.accounts?.add))
+                    : _chatWithDrawer(t),
+              ),
+            ),
+            if (hidden)
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: 16,
+                child: MouseRegion(
+                  onEnter: (_) => _peek(true),
+                  onExit: (_) => _peek(false),
+                  child: Center(child: Text('›', style: uiText(16, 400, const Color(0x809CA3AF), line: 16), textScaler: TextScaler.noScaling)),
+                ),
+              ),
+            AnimatedPositioned(
+              duration: slide,
+              curve: curve,
+              left: !hidden || _peeking ? 10 : -392,
+              top: 10,
+              bottom: 10,
+              width: 376,
+              child: MouseRegion(
+                onEnter: (_) => hidden ? _peek(true) : null,
+                onExit: (_) => hidden ? _peek(false) : null,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(22), boxShadow: hidden && _peeking ? t.popShadow : null),
+                  child: _side(t),
+                ),
+              ),
+            ),
+          ]);
+        },
+      );
 
   // Список чатов; с папками или пространствами слева встаёт полоса в той же ширине
   Widget _side(Tokens t) => ListenableBuilder(

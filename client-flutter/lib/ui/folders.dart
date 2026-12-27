@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/accounts.dart';
+import '../core/appearance.dart';
+import '../platform/app_shell.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
@@ -38,6 +40,13 @@ String _spaceInitials(String name) {
 }
 
 /// Нужна ли полоса слева: есть папки или включённые пространства.
+/// «Скрыть панель»: список прячется и выезжает от левого края, окно сужается на его ширину.
+void toggleSidebar(AccountSession account) {
+  final shell = AppShell.current;
+  if (shell == null) return appearance.change(hideSidebar: !appearance.hideSidebar);
+  unawaited(shell.toggleSidebar(rail: railShown(account, shell.accounts)));
+}
+
 bool railShown(AccountSession account, [Accounts? accounts]) => (accounts?.listed.length ?? 0) > 1 || account.folders.isNotEmpty || account.spacesShown;
 
 /// Полоса слева: папки, пространства и своя аватарка внизу.

@@ -4,6 +4,7 @@
 
 #include "call_window.h"
 #include "flutter/generated_plugin_registrant.h"
+#include "shell.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -29,10 +30,16 @@ bool FlutterWindow::OnCreate() {
   // Окно звонка — отдельный процесс этого же приложения (lib/calls/bridge.dart): оно само решает, когда показаться
   const bool call_window = ::GetEnvironmentVariableW(L"CHAT_CALL_WINDOW", nullptr, 0) > 0;
   RegisterCallWindow(flutter_controller_.get(), call_window);
+  if (!call_window) RegisterShell(flutter_controller_.get());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([this, call_window]() {
-    if (!call_window) this->Show();
+    if (call_window) return;
+    if (StartHidden()) {
+      ::ShowWindow(GetHandle(), SW_SHOWMINNOACTIVE);
+    } else {
+      this->Show();
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -55,6 +62,11 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Крестик, значок в трее и границы окна — раньше Flutter: тот на WM_CLOSE начал бы выход
+  if (const auto handled = HandleShellMessage(hwnd, message, wparam, lparam)) {
+    return *handled;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

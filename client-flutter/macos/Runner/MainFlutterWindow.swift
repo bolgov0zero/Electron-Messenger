@@ -1,6 +1,8 @@
 import AVFoundation
 import Cocoa
 import FlutterMacOS
+import ServiceManagement
+import UserNotifications
 import Security
 import desktop_multi_window
 
@@ -51,6 +53,7 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
     registerKeychain(flutterViewController)
     mainCallWindow = CallWindowChannel(flutterViewController, sub: false)
+    shell = ShellChannel(flutterViewController, window: self)
 
     // Окна звонка — отдельные экземпляры Flutter (lib/calls): плагины регистрируются в них заново
     FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
@@ -62,6 +65,7 @@ class MainFlutterWindow: NSWindow {
   }
 
   private var mainCallWindow: CallWindowChannel?
+  private(set) var shell: ShellChannel?
   private var trafficLightsShown = true
   private var windowChannel: FlutterMethodChannel?
 
@@ -375,5 +379,170 @@ final class ShareOverlay {
     pill?.close()
     frame = nil
     pill = nil
+  }
+}
+
+/// Главное окно, значок в строке меню, счётчик на значке в Dock, уведомления и автозапуск (lib/platform/app_shell.dart).
+final class ShellChannel: NSObject, NSWindowDelegate, UNUserNotificationCenterDelegate {
+  private let channel: FlutterMethodChannel
+  private weak var window: NSWindow?
+  private var status: NSStatusItem?
+
+  init(_ controller: FlutterViewController, window: NSWindow) {
+    channel = FlutterMethodChannel(name: "app/shell", binaryMessenger: controller.engine.binaryMessenger)
+    self.window = window
+    super.init()
+    window.delegate = self
+    UNUserNotificationCenter.current().delegate = self
+    channel.setMethodCallHandler { [weak self] call, result in self?.handle(call, result) }
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    sender.orderOut(nil)
+    return false
+  }
+
+  func windowDidMove(_ notification: Notification) { saveBounds() }
+  func windowDidResize(_ notification: Notification) { saveBounds() }
+
+  private func saveBounds() {
+    guard let window = window, window.isVisible, !window.isZoomed, !window.isMiniaturized else { return }
+    let f = window.frame
+    channel.invokeMethod("bounds", arguments: ["x": f.origin.x, "y": f.origin.y, "width": f.width, "height": f.height])
+  }
+
+  func show() {
+    guard let window = window else { return }
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  // Окно обязано помещаться в рабочую область экрана, даже если та меньше 1000×700
+  private func limit(_ args: [String: Any]) {
+    guard let window = window else { return }
+    let area = (window.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 1000, height: 700)
+    window.minSize = NSSize(width: min(args["minWidth"] as? Double ?? 1000, area.width), height: min(args["minHeight"] as? Double ?? 700, area.height))
+  }
+
+  @objc private func openFromTray() { channel.invokeMethod("activate", arguments: nil) }
+  @objc private func quitFromTray() { channel.invokeMethod("quit", arguments: nil) }
+
+  private func image(_ args: [String: Any]) {
+    guard let one = args["icon"] as? FlutterStandardTypedData, let rep = NSBitmapImageRep(data: one.data) else { return }
+    let size = NSSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+    let image = NSImage(size: size)
+    rep.size = size
+    image.addRepresentation(rep)
+    if let two = args["icon2x"] as? FlutterStandardTypedData, let big = NSBitmapImageRep(data: two.data) {
+      big.size = size
+      image.addRepresentation(big)
+    }
+    image.isTemplate = args["template"] as? Bool ?? false
+    status?.button?.image = image
+  }
+
+  private func tray(_ args: [String: Any]) {
+    if status == nil {
+      status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    }
+    let label = args["label"] as? String ?? "Electron"
+    status?.button?.toolTip = label
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    let header = NSMenuItem(title: label, action: nil, keyEquivalent: "")
+    header.isEnabled = false
+    menu.addItem(header)
+    menu.addItem(.separator())
+    for (title, action) in [("Открыть", #selector(openFromTray)), ("Выйти", #selector(quitFromTray))] {
+      if title == "Выйти" { menu.addItem(.separator()) }
+      let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+      item.target = self
+      menu.addItem(item)
+    }
+    status?.menu = menu
+    image(args)
+  }
+
+  private func notify(_ args: [String: Any], _ result: @escaping FlutterResult) {
+    let center = UNUserNotificationCenter.current()
+    center.requestAuthorization(options: [.alert]) { granted, error in
+      guard granted else {
+        DispatchQueue.main.async { result(error?.localizedDescription ?? "уведомления выключены в настройках системы") }
+        return
+      }
+      let content = UNMutableNotificationContent()
+      content.title = args["title"] as? String ?? ""
+      content.body = args["body"] as? String ?? ""
+      let request = UNNotificationRequest(identifier: "\(args["id"] as? Int ?? 0)", content: content, trigger: nil)
+      center.add(request) { error in DispatchQueue.main.async { result(error?.localizedDescription) } }
+    }
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                              withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+    done([.banner, .list])
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+    if let id = Int(response.notification.request.identifier) {
+      DispatchQueue.main.async { self.channel.invokeMethod("notification", arguments: ["id": id]) }
+    }
+    done()
+  }
+
+  private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any] ?? [:]
+    switch call.method {
+    case "start":
+      limit(args)
+      if let b = args["bounds"] as? [String: Any], let x = b["x"] as? Double, let y = b["y"] as? Double,
+         let width = b["width"] as? Double, let height = b["height"] as? Double {
+        let frame = NSRect(x: x, y: y, width: width, height: height)
+        // Монитор могли отключить: вне экранов окно не ставим
+        if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) { window?.setFrame(frame, display: true) }
+      }
+      result([:] as [String: Any])
+    case "tray":
+      tray(args)
+      result(nil)
+    case "trayIcon":
+      image(args)
+      result(nil)
+    case "badge":
+      let count = args["count"] as? Int ?? 0
+      NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
+      result(nil)
+    case "flash", "allowForeground":
+      result(nil)
+    case "notify":
+      notify(args, result)
+    case "show":
+      show()
+      result(nil)
+    case "quit":
+      result(nil)
+      NSApp.terminate(nil)
+    case "resize":
+      limit(args)
+      if let window = window, !window.isZoomed {
+        var frame = window.frame
+        frame.size.width = max(frame.width + (args["delta"] as? Double ?? 0), 400)
+        window.setFrame(frame, display: true, animate: false)
+      }
+      result(nil)
+    case "autostart":
+      if #available(macOS 13.0, *) { result(SMAppService.mainApp.status == .enabled) } else { result(false) }
+    case "setAutostart":
+      guard #available(macOS 13.0, *) else { return result("нужна macOS 13 или новее") }
+      do {
+        if args["on"] as? Bool ?? false { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        result(nil)
+      } catch {
+        result(error.localizedDescription)
+      }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
   }
 }

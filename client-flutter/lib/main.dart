@@ -16,6 +16,8 @@ import 'calls/tones.dart';
 import 'core/audio.dart';
 import 'core/calls.dart';
 import 'core/downloads.dart';
+import 'platform/app_shell.dart';
+import 'platform/single_instance.dart';
 import 'core/chat_cache.dart';
 import 'core/secret_store.dart';
 import 'platform/diag.dart';
@@ -25,11 +27,11 @@ import 'smoke.dart';
 import 'ui/app.dart';
 import 'ui/design/emoji.dart';
 
-// Держит замок, пока приложение живёт
-// ignore: unused_element
-RandomAccessFile? _lock;
+// Держит замок, пока приложение живёт. Именно список: переменную, которую никто не читает, релизная сборка
+// выбрасывает — файл закрывался сборщиком мусора, замок снимался и запускалась вторая копия
+final _held = <RandomAccessFile>[];
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   // Окна звонка запускают тот же main: у них свои связь и память, ни замка, ни учётных записей им не нужно
   switch (await subWindowKind()) {
@@ -43,24 +45,40 @@ Future<void> main() async {
   final dir = appDataDir();
   await dir.create(recursive: true);
   // Одна копия на папку данных: две по очереди меняли бы ключ устройства, и сервер отозвал бы его как украденный.
-  // Показ уже открытого окна — этап 8 (один экземпляр)
+  // Повторный запуск показывает уже открытое окно
   final lock = File('${dir.path}${Platform.pathSeparator}lock').openSync(mode: FileMode.append);
   try {
     lock.lockSync();
   } on FileSystemException {
     stdout.writeln('клиент уже запущен');
+    await wakeInstance(dir, args);
     exit(0);
   }
-  _lock = lock;
+  _held.add(lock);
   final diag = Diag(dir);
   appearance = Appearance(File('${dir.path}${Platform.pathSeparator}appearance.json'));
   final vault = SharedVault(smokeEnabled && Platform.environment['CHAT_SMOKE_PLAIN_KEY'] == '1'
       ? PlainFileVault(File('${dir.path}${Platform.pathSeparator}vault.key'))
       : platformKeyVault(dir, log: diag.call));
   final system = SystemInfo.current();
+  final shell = AppShell(dir, log: diag.call, quiet: smokeEnabled && Platform.environment['CHAT_SMOKE_NOTIFY'] != '1');
   final accounts = Accounts(
     dir: dir,
-    create: (folder) => AccountSession(store: FileSecretStore(folder, vault, log: diag.call), cache: ChatCache(folder), system: system, log: diag.call),
+    create: (folder) {
+      late final AccountSession session;
+      // Строка журнала называет запись: «Имя (сервер)» (accLabel в main.js)
+      void log(String message) {
+        final saved = session.session;
+        final label = saved != null
+            ? '«${saved.user['display_name']}» (${saved.server})'
+            : folder.path == dir.path ? 'первая запись' : 'запись ${folder.path.split('acc-').last}';
+        diag.call('Запись $label: $message');
+      }
+
+      session = AccountSession(store: FileSecretStore(folder, vault, log: diag.call), cache: ChatCache(folder), system: system, log: log);
+      shell.attach(session);
+      return session;
+    },
     log: diag.call,
   );
   await loadEmoji();
@@ -87,9 +105,12 @@ Future<void> main() async {
   };
   final shot = GlobalKey();
   await accounts.load();
+  diag.call('Приложение запущено, версия $clientVersion, учётных записей: ${accounts.listed.length}');
   final app = ChatApp(accounts: accounts, themeMode: smokeEnabled ? smokeTheme : ThemeMode.system);
   // Пока снимается экран для сверки, мышь не действует: окно проверки появляется поверх работы человека
   final capturing = smokeEnabled && Platform.environment.containsKey('CHAT_SMOKE_SHOT') && !Platform.environment.containsKey('CHAT_SMOKE_MOUSE');
   runApp(RepaintBoundary(key: shot, child: capturing ? AbsorbPointer(child: app) : app));
+  await shell.start(accounts);
+  await serveInstance(dir, (_) => unawaited(shellCall('show')));
   if (smokeEnabled) runSmoke(accounts, shot);
 }

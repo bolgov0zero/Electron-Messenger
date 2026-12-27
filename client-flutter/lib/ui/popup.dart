@@ -104,6 +104,9 @@ class HeadItem {
 }
 
 /// Меню под стрелкой в шапке (.head-menu): столбец значков по центру под [at], подписи слева.
+/// Меню шапки открыто: выдвинутая боковая панель не прячется, пока мышь в нём.
+final headMenuVisible = ValueNotifier(false);
+
 void showHeadMenu(BuildContext context, Offset at, List<HeadItem> items) {
   final overlay = Overlay.of(context, rootOverlay: true);
   late final OverlayEntry entry;
@@ -112,6 +115,7 @@ void showHeadMenu(BuildContext context, Offset at, List<HeadItem> items) {
   void close() {
     if (!open) return;
     open = false;
+    headMenuVisible.value = false;
     HardwareKeyboard.instance.removeHandler(keys!);
     entry.remove();
   }
@@ -121,6 +125,7 @@ void showHeadMenu(BuildContext context, Offset at, List<HeadItem> items) {
     close();
     return true;
   };
+  headMenuVisible.value = true;
   entry = OverlayEntry(builder: (context) {
     final t = Tokens.of(context);
     return Material(

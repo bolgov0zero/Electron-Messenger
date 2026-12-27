@@ -169,6 +169,8 @@ class Accounts extends ChangeNotifier {
   }
 
   /// Окно в фокусе. «Смотрит» только открытая запись: остальные не помечают прочитанным и уходят в «отошёл».
+  bool get focused => _focused;
+
   set focused(bool value) {
     _focused = value;
     _applyViewing();

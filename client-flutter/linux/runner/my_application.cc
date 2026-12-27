@@ -4,6 +4,7 @@
 
 #include "call_window.h"
 #include "flutter/generated_plugin_registrant.h"
+#include "shell.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -16,6 +17,8 @@ G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 static void first_frame_cb(MyApplication* self, FlView* view) {
   // Окно звонка показывает себя само (lib/calls)
   if (g_getenv("CHAT_CALL_WINDOW")) return;
+  // Запуск после входа в систему: окно не показываем, приложение сидит в трее
+  if (self->dart_entrypoint_arguments && g_strv_contains(self->dart_entrypoint_arguments, "--hidden")) return;
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
@@ -50,6 +53,7 @@ static void my_application_activate(GApplication* application) {
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
+  if (!g_getenv("CHAT_CALL_WINDOW")) register_shell(view, window);
 
   // Show the window when Flutter renders.
   // Requires the view to be realized so we can start rendering.

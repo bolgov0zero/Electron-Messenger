@@ -70,6 +70,14 @@ String _attachmentLabel(Map a, {bool voice = true}) {
   return '📎 ${a['name'] ?? 'Файл'}';
 }
 
+/// Текст сообщения для уведомления: без разметки, у пустого — подпись вложения.
+String alertText(Map<String, dynamic> message) {
+  final text = plainText(message['text'] as String? ?? '');
+  if (text.isNotEmpty) return text;
+  final attachment = message['attachment'];
+  return attachment is Map ? _attachmentLabel(attachment) : '';
+}
+
 /// Текст последнего сообщения для строки списка (не длиннее 40 знаков, как в renderChatRow).
 String previewText(Map<String, dynamic>? message) {
   if (message == null) return 'Нет сообщений';

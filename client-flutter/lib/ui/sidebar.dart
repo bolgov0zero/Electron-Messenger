@@ -22,7 +22,7 @@ import '../core/appearance.dart';
 import 'popup.dart';
 import 'announce.dart';
 import 'people_dialogs.dart';
-import 'dialogs.dart';
+import 'folders.dart';
 import 'settings/kit.dart';
 import 'settings/settings_list.dart';
 
@@ -322,7 +322,7 @@ class _SidebarState extends State<Sidebar> {
     if (box == null) return;
     final at = box.localToGlobal(Offset(box.size.width / 2, box.size.height + 6));
     showHeadMenu(context, at, [
-      HeadItem(AppIcon.sidebarHide, 'Скрыть панель', () => showActionToast(context, 'Скрытие панели появится вместе с треем')),
+      HeadItem(AppIcon.sidebarHide, 'Скрыть панель', () => toggleSidebar(account)),
       HeadItem(Tokens.of(context).dark ? AppIcon.sun : AppIcon.moonFill, 'Сменить тему', () => appearance.change(theme: Tokens.of(context).dark ? ThemeChoice.light : ThemeChoice.navy)),
       if (account.announcements.allowed) HeadItem(AppIcon.megaphone, 'Отправить объявление', () => announceDialog(context, account)),
       if (account.announcements.callLinksAllowed) HeadItem(AppIcon.video, 'Ссылка на видеозвонок', () => callLinksDialog(context, account)),

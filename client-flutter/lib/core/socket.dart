@@ -23,6 +23,8 @@ class ChatSocket {
   final void Function() onRejected;
   final void Function(LinkState state)? onState;
   final void Function()? onOpen;
+  /// Код, с которым закрылось последнее соединение; null — без кода (обрыв, нет ответа на ping).
+  int? lastCode;
   final Duration pingEvery;
   final Duration retryStep;
 
@@ -80,7 +82,10 @@ class ChatSocket {
         }
       },
       onError: (_) {},
-      onDone: () => _lost(generation, socket.closeCode),
+      onDone: () {
+        lastCode = socket.closeCode;
+        _lost(generation, socket.closeCode);
+      },
       cancelOnError: false,
     );
     _ping = Timer.periodic(pingEvery, (_) {

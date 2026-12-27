@@ -88,6 +88,7 @@ class Calls extends ChangeNotifier {
     required this.people,
     required this.myId,
     this.soundOn,
+    this.alert,
   });
 
   final Future<ApiResult> Function(String method, String path, [Object? body]) request;
@@ -96,6 +97,8 @@ class Calls extends ChangeNotifier {
   final List<Map<String, dynamic>> Function() people;
   final int Function() myId;
   final bool Function()? soundOn;
+  /// Уведомление о звонке, когда окно не в фокусе.
+  final void Function(String title, String body, int? chatId)? alert;
 
   // Подставляются приложением: в тестах и без окон звонки только считаются
   static CallSurface? surface;
@@ -375,6 +378,7 @@ class Calls extends ChangeNotifier {
         incoming = d;
         _showIncoming();
         _ring('in');
+        alert?.call('Входящий ${d['video'] == true ? 'видеозвонок' : 'аудиозвонок'}', '${(d['from'] as Map?)?['name'] ?? ''}', (d['chat_id'] as num?)?.toInt());
       case 'call_config':
         enabled = d['enabled'] == true;
         if (!enabled) {
@@ -411,6 +415,7 @@ class Calls extends ChangeNotifier {
             incoming = {...d, 'group': true, 'name': chatById(chatId)?.title(myId()) ?? 'Группа', 'timeout': 60};
             _showIncoming();
             if (soundOn?.call() != false) tones?.beep();
+            alert?.call('Групповой звонок', '${(d['from'] as Map?)?['name'] ?? ''} · ${incoming!['name']}', chatId);
           }
         }
       case 'call_conf':

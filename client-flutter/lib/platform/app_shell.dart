@@ -1,0 +1,212 @@
+// Окно приложения, значок в трее, счётчик непрочитанного, уведомления, автозапуск и скрытие панели (client/main.js).
+// Системные вызовы — в runner каждой платформы (канал app/shell).
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import '../core/account_session.dart';
+import '../core/accounts.dart';
+import '../core/appearance.dart';
+import 'sound.dart';
+
+const _channel = MethodChannel('app/shell');
+
+/// Вызов runner; в тестах и там, где функции нет, — null.
+Future<T?> shellCall<T>(String method, [Object? arguments]) async {
+  try {
+    return await _channel.invokeMethod<T>(method, arguments);
+  } on MissingPluginException {
+    return null;
+  }
+}
+
+class AppShell with WidgetsBindingObserver {
+  AppShell(this.dir, {required this.log, this.quiet = false});
+
+  /// Запущенная оболочка; null — в тестах.
+  static AppShell? current;
+
+  final Directory dir;
+  final void Function(String message) log;
+  /// Проверка без человека: уведомления только в журнал, звука нет.
+  final bool quiet;
+
+  Accounts? _accounts;
+  Accounts? get accounts => _accounts;
+  final _alerts = <int, (AccountSession, int?)>{};
+  var _alertId = 0;
+  var _count = 0;
+  Timer? _blink, _saveBounds;
+  var _lit = false;
+  var _taskbarDark = true;
+  final _icons = <String, Uint8List>{};
+  /// На сколько окно сузилось при скрытии панели: на столько же и расширится.
+  int? _narrowed;
+
+  File get _boundsFile => File('${dir.path}${Platform.pathSeparator}window-bounds.json');
+
+  void attach(AccountSession session) {
+    session.onAlert = (title, body, chatId) => unawaited(_notify(session, title, body, chatId));
+    session.onBeep = () {
+      if (!quiet) unawaited(playNotificationSound());
+    };
+  }
+
+  Future<void> start(Accounts accounts) async {
+    current = this;
+    _accounts = accounts;
+    _channel.setMethodCallHandler(_onCall);
+    Object? bounds;
+    try {
+      bounds = jsonDecode(_boundsFile.readAsStringSync());
+    } catch (_) {
+      // окно ещё не двигали
+    }
+    final state = await shellCall<Map>('start', {'bounds': bounds is Map ? bounds : null, 'minWidth': appearance.hideSidebar ? 400 : 1000, 'minHeight': 700});
+    _taskbarDark = state?['taskbarDark'] != false;
+    WidgetsBinding.instance.addObserver(this);
+    accounts.addListener(_update);
+    await _tray();
+    _update();
+  }
+
+  Future<Object?> _onCall(MethodCall call) async {
+    final args = call.arguments is Map ? call.arguments as Map : const {};
+    switch (call.method) {
+      case 'activate':
+        await shellCall('show');
+      case 'quit':
+        await quit();
+      case 'notification':
+        final target = _alerts.remove((args['id'] as num?)?.toInt());
+        await shellCall('show');
+        if (target == null) return null;
+        final (session, chatId) = target;
+        final entry = _accounts?.entries.where((e) => identical(e.session, session)).firstOrNull;
+        // Уведомление записи, которая сейчас не открыта, — переключаемся на неё
+        if (entry != null) _accounts!.select(entry.id);
+        if (chatId != null) session.openFromAlert(chatId);
+      case 'bounds':
+        _saveBounds?.cancel();
+        _saveBounds = Timer(const Duration(milliseconds: 400), () {
+          try {
+            _boundsFile.writeAsStringSync(jsonEncode(args));
+          } on FileSystemException {
+            // положение окна не переживёт перезапуск
+          }
+        });
+      case 'theme':
+        _taskbarDark = args['taskbarDark'] != false;
+        await _icon();
+    }
+    return null;
+  }
+
+  Future<void> quit() async {
+    _blink?.cancel();
+    await shellCall('quit');
+  }
+
+  Future<void> _notify(AccountSession session, String title, String body, int? chatId) async {
+    final id = ++_alertId;
+    _alerts[id] = (session, chatId);
+    if (_alerts.length > 50) _alerts.remove(_alerts.keys.first);
+    if (quiet) {
+      stdout.writeln('SMOKE уведомление системы: $title | $body | $chatId');
+      return;
+    }
+    final error = await shellCall<String>('notify', {'id': id, 'title': title, 'body': body});
+    if (error != null) log('ОШИБКА: уведомление не показано ($error)');
+  }
+
+  // ── Значок и счётчик ──
+
+  Future<Uint8List> _asset(String name) async => _icons[name] ??= (await rootBundle.load('assets/tray/$name')).buffer.asUint8List();
+
+  Future<Map<String, Object>> _image() async {
+    if (_lit) return {'icon': await _asset('tray-message.png'), 'icon2x': await _asset('tray-message-2x.png'), 'template': false};
+    if (Platform.isMacOS) return {'icon': await _asset('trayTemplate.png'), 'icon2x': await _asset('trayTemplate-2x.png'), 'template': true};
+    final dark = Platform.isWindows ? _taskbarDark : WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
+    return {'icon': await _asset(dark ? 'tray-white-24.png' : 'tray-dark-24.png'), 'template': false};
+  }
+
+  Future<void> _tray() async => shellCall('tray', {'label': _count > 0 ? 'Electron ($_count)' : 'Electron', ...await _image()});
+  Future<void> _icon() async => shellCall('trayIcon', await _image());
+
+  @override
+  void didChangePlatformBrightness() => unawaited(_icon());
+
+  /// Счётчик — сумма по всем учётным записям.
+  void _update() {
+    final accounts = _accounts!;
+    final count = accounts.entries.fold(0, (n, e) => n + e.session.unreadTotal);
+    if (count == _count) return;
+    final grew = count > _count;
+    _count = count;
+    if (count > 0) {
+      _blink ??= Timer.periodic(const Duration(milliseconds: 600), (_) {
+        _lit = !_lit;
+        unawaited(_icon());
+      });
+    } else {
+      _blink?.cancel();
+      _blink = null;
+      _lit = false;
+    }
+    unawaited(_tray());
+    unawaited(() async {
+      await shellCall('badge', {'count': count, 'overlay': count > 0 && Platform.isWindows ? await _asset(count > 99 ? 'overlay-more.png' : 'overlay-$count.png') : null});
+      if (count == 0) {
+        await shellCall('flash', {'on': false});
+      } else if (grew && !accounts.focused) {
+        await shellCall('flash', {'on': true});
+      }
+    }());
+  }
+
+  // ── Скрытие боковой панели ──
+
+  /// Окно меняется на ширину убранных колонок (toggleSidebar в app.js).
+  Future<void> toggleSidebar({required bool rail}) async {
+    final hide = !appearance.hideSidebar;
+    appearance.change(hideSidebar: hide);
+    final delta = _narrowed ?? (rail ? 304 : 376) - 70 + (rail ? 84 : 0);
+    _narrowed = hide ? delta : null;
+    await shellCall('resize', {'delta': hide ? -delta : delta, 'minWidth': hide ? 400 : 1000, 'minHeight': 700});
+  }
+
+  // ── Автозапуск ──
+
+  File get _desktopEntry {
+    final env = Platform.environment;
+    final config = env['XDG_CONFIG_HOME'];
+    final base = config != null && config.isNotEmpty ? config : '${env['HOME']}/.config';
+    return File('$base/autostart/electron-messenger-flutter.desktop');
+  }
+
+  Future<bool> autostart() async => Platform.isLinux ? _desktopEntry.existsSync() : await shellCall<bool>('autostart') ?? false;
+
+  /// Приложение открывается само после входа в систему, свёрнутым. null — получилось.
+  Future<String?> setAutostart(bool on) async {
+    try {
+      if (Platform.isLinux) {
+        if (on) {
+          _desktopEntry.parent.createSync(recursive: true);
+          _desktopEntry.writeAsStringSync('[Desktop Entry]\nType=Application\nName=Electron Messenger\nExec="${Platform.resolvedExecutable}" --hidden\nTerminal=false\n');
+        } else if (_desktopEntry.existsSync()) {
+          _desktopEntry.deleteSync();
+        }
+        return null;
+      }
+      final error = await shellCall<String>('setAutostart', {'on': on});
+      if (error != null) log('ОШИБКА: автозапуск не изменён ($error)');
+      return error == null ? null : 'Не удалось изменить автозапуск';
+    } on FileSystemException catch (e) {
+      log('ОШИБКА: автозапуск не изменён ($e)');
+      return 'Не удалось изменить автозапуск';
+    }
+  }
+}

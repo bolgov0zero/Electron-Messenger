@@ -18,6 +18,7 @@ import 'secret_store.dart';
 import 'server_address.dart';
 import 'socket.dart';
 import 'uploads.dart';
+import 'format.dart';
 import 'gif.dart';
 
 enum Phase { loading, signedOut, passwordChange, signedIn }
@@ -48,6 +49,9 @@ class AccountSession extends ChangeNotifier {
   final Duration awayDelay;
   /// Вышли по кнопке (до показа окна входа): при нескольких записях эта убирается.
   void Function()? onLeft;
+  /// Уведомление системы (заголовок, текст, чат) и звук нового сообщения: показывает оболочка приложения.
+  void Function(String title, String body, int? chatId)? onAlert;
+  void Function()? onBeep;
   final void Function(String message)? log;
 
   Phase phase = Phase.loading;
@@ -112,6 +116,9 @@ class AccountSession extends ChangeNotifier {
     people: () => people,
     myId: () => session?.userId ?? 0,
     soundOn: () => soundEnabled,
+    alert: (title, body, chatId) {
+      if (!_viewing) onAlert?.call(title, body, chatId);
+    },
   )..addListener(_notify);
   /// Собеседник ввёл код и ждёт подтверждения: окно показывает тот, кто слушает.
   Stream<SecretRedeemed> get secretRequests => _secretRequests.stream;
@@ -216,6 +223,7 @@ class AccountSession extends ChangeNotifier {
     if (token is! String || user is! Map<String, dynamic>) return r.error ?? 'Неверный логин или пароль';
     lastUsername = username;
     await _storeKey(server.value, r.map);
+    log?.call('выполнен вход на сервере ${server.value}');
     _enter(Session(server: server.value, token: token, user: user));
     await _saveSession();
     return null;
@@ -312,6 +320,7 @@ class AccountSession extends ChangeNotifier {
       if (current != null && current.server == server) {
         session = current.copyWith(token: token, user: user);
       } else {
+        log?.call('вход по ключу устройства');
         _enter(Session(server: server, token: token, user: user));
       }
       await _saveSession();
@@ -365,6 +374,7 @@ class AccountSession extends ChangeNotifier {
     final epoch = _epoch;
     final r = await api.send(_server, method, path, body: body, token: s.token);
     if (epoch != _epoch) return const ApiResult(401);
+    if (r.unreachable) _logUnreachable('$method ${path.split('?').first}');
     if (r.status == 401) {
       if (const ['revoked', 'banned', 'user_not_found'].contains(r.code)) {
         await logout();
@@ -374,6 +384,16 @@ class AccountSession extends ChangeNotifier {
       }
     }
     return r;
+  }
+
+  // Одинаковую ошибку в журнал не чаще раза в полминуты, чтобы он не забивался повторами
+  final _logged = <String, DateTime>{};
+
+  void _logUnreachable(String request) {
+    final now = DateTime.now(), last = _logged[request];
+    if (last != null && now.difference(last) < const Duration(seconds: 30)) return;
+    _logged[request] = now;
+    log?.call('ОШИБКА: сервер не ответил на запрос $request');
   }
 
   // ── Соединение ──
@@ -388,6 +408,12 @@ class AccountSession extends ChangeNotifier {
         unawaited(logout());
       },
       onState: (state) {
+        if (state == LinkState.online && link != LinkState.online) {
+          log?.call('соединение с сервером ${session?.server} установлено');
+        } else if (link == LinkState.online && state != LinkState.online) {
+          final code = _socket?.lastCode;
+          log?.call('ОШИБКА: соединение с сервером разорвано${code == null ? '' : ' (код $code)'}, буду подключаться заново');
+        }
         link = state;
         _notify();
       },
@@ -481,7 +507,12 @@ class AccountSession extends ChangeNotifier {
 
   void _sendStatus() {
     _shownAway = !_viewing;
-    _socket?.send({'type': 'set_status', 'status': _viewing ? 'online' : 'away'});
+    final name = _viewing ? 'Онлайн' : 'Отошёл';
+    if (_socket?.send({'type': 'set_status', 'status': _viewing ? 'online' : 'away'}) ?? false) {
+      log?.call('статус «$name» отправлен на сервер');
+    } else if (session != null) {
+      log?.call('ОШИБКА: статус «$name» не отправлен — соединение с сервером не открыто');
+    }
     _notify();
   }
 
@@ -532,6 +563,30 @@ class AccountSession extends ChangeNotifier {
     topics[roomId] = [for (final t in data.cast<Map<String, dynamic>>()) Chat(t)];
     _notify();
   }
+
+  /// Нажали на уведомление (openFromNotification в app.js): открыть чат. Чата ещё нет в списке — откроется после загрузки.
+  void openFromAlert(int chatId) {
+    final chat = findChat(chatId);
+    if (chat == null) {
+      _pendingOpen = chatId;
+      return;
+    }
+    _pendingOpen = null;
+    if (chat.parentId case final room?) {
+      openRoom(room);
+    } else if (chat.hasTopics) {
+      return openRoom(chatId);
+    } else if (activeRoom != null) {
+      leaveRoom();
+    }
+    openChat(chatId);
+    _opened.add(chatId);
+  }
+
+  int? _pendingOpen;
+  /// Открыт чат по уведомлению: окно переходит на вкладку чатов.
+  Stream<int> get opened => _opened.stream;
+  final _opened = StreamController<int>.broadcast();
 
   void openChat(int chatId) {
     if (conversation?.chatId == chatId) return;
@@ -1243,9 +1298,52 @@ class AccountSession extends ChangeNotifier {
     'perms',
   };
 
+  // ── Уведомления (обработчики message, reaction_notify и объявлений в app.js) ──
+
+  void _beep() {
+    if (soundEnabled && !quietNow()) onBeep?.call();
+  }
+
+  /// Уведомление о сообщении: в тихие часы его нет, без показа текста — только «Новое сообщение».
+  void _notifyMessage(String title, String body, int? chatId) {
+    if (!quietNow()) onAlert?.call(title, pushPrefs['show_text'] == false ? 'Новое сообщение' : body, chatId);
+  }
+
+  void _alert(String type, Map<String, dynamic> event) {
+    if (type == 'message') {
+      final message = event['message'];
+      if (message is! Map<String, dynamic> || (message['sender_id'] as num?)?.toInt() == userId) return;
+      final chatId = (message['chat_id'] as num).toInt(), parent = (message['parent_id'] as num?)?.toInt();
+      // Открытый перед глазами чат не шумит; другой чат — уведомляет, даже когда окно в фокусе
+      if (_viewing && conversation?.chatId == chatId) return;
+      final own = findChat(chatId), root = parent == null ? own : findChat(parent);
+      if ((own?.muted ?? false) || (parent != null && (root?.muted ?? false))) return;
+      final from = message['sender_name'] as String?;
+      final chat = own ?? root;
+      final title = (parent != null ? own?.json['name'] as String? : null) ?? chat?.title(userId) ?? from ?? 'Electron';
+      _notifyMessage(title, (chat?.secret ?? false) ? 'Новое сообщение' : '$from: ${alertText(message)}', chatId);
+      _beep();
+    } else if (type == 'reaction_notify') {
+      if (_viewing) return;
+      if (!quietNow()) onAlert?.call('${event['reactorName']}', '${event['reaction']} на ваше сообщение', (event['chatId'] as num?)?.toInt());
+      _beep();
+    } else if (type == 'announcement' || type == 'banner') {
+      // Окно свёрнуто или не в фокусе — объявление на экране человек не увидит
+      if (_viewing) return;
+      final text = type == 'announcement' ? event['text'] : (event['announcement'] as Map?)?['text'];
+      final body = (text as String? ?? '').replaceAll(RegExp(r'\s+'), ' ');
+      onAlert?.call('Системное объявление', body.length > 120 ? body.substring(0, 120) : body, null);
+      _beep();
+    }
+  }
+
+  @visibleForTesting
+  void onServerEvent(Map<String, dynamic> event) => _onEvent(event);
+
   void _onEvent(Map<String, dynamic> event) {
-    if (announcements.onEvent(event)) return;
     final type = event['type'] as String? ?? '';
+    _alert(type, event);
+    if (announcements.onEvent(event)) return;
     if (type == 'connected') {
       final limit = (event['edit_time_limit'] as num?)?.toInt() ?? 0;
       editLimit = limit > 0 ? limit : 120;
@@ -1365,7 +1463,14 @@ class AccountSession extends ChangeNotifier {
     // Комнаты, которой больше нет, не остаётся и на экране
     if (activeRoom != null && !chats.any((c) => c.id == activeRoom)) leaveRoom();
     topics.removeWhere((id, _) => !chats.any((c) => c.id == id && c.hasTopics));
+    _openPending();
     await Future.wait([for (final c in chats) if (c.hasTopics) loadTopics(c.id)]);
+    _openPending();
+  }
+
+  void _openPending() {
+    final pending = _pendingOpen;
+    if (pending != null && findChat(pending) != null) openFromAlert(pending);
   }
 
   void _saveCache() {
@@ -1440,6 +1545,7 @@ class AccountSession extends ChangeNotifier {
     _events.close();
     _notices.close();
     _secretRequests.close();
+    _opened.close();
     secrets.dispose();
     calls.dispose();
     cache.flush();

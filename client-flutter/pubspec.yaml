@@ -78,6 +78,7 @@ flutter:
   assets:
     - assets/emoji.json
     - assets/patterns/
+    - assets/tray/
   fonts:
     - family: Medeo0
       fonts:
