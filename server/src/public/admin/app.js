@@ -2291,7 +2291,7 @@ function rmRender() {
   uxKeepFocus(() => {
     uxSet(page, `<div class="ub" id="rm-page">
       <div class="ub-tiles">
-        <div class="ub-tile static"><div class="ub-lbl">Комнат</div><div class="ub-big">${n.all}<small>${n.topics ? `${n.topics} с темами` : 'без тем'}</small></div><div class="ub-sub">${n.plain} без тем · ${n.quiet} тихих</div></div>
+        <div class="ub-tile static"><div class="ub-lbl">Комнат</div><div class="ub-big">${n.all}<small>${n.topics ? `${n.topics} с темами` : 'без тем'}</small></div><div class="ub-sub">${n.plain} без тем · ${n.quiet} ${uxPlural(n.quiet, 'тихая', 'тихие', 'тихих')}</div></div>
         <div class="ub-tile static"><div class="ub-lbl">Сейчас в сети</div><div class="ub-big">${online}<small>из ${people.size}</small></div><div class="ub-sub">участников комнат</div></div>
         <div class="ub-tile static"><div class="ub-lbl">Тем</div><div class="ub-big">${topicsTotal}<small>в ${n.topics} ${uxPlural(n.topics, 'комнате', 'комнатах', 'комнатах')}</small></div><div class="ub-sub">${topicsTotal ? 'разговоры внутри комнат' : 'тем пока нет'}</div></div>
         <div class="ub-tile static"><div class="ub-lbl">Сообщений за неделю</div><div class="ub-big">${rmFmt(wsum)}<small>в комнатах</small></div>
@@ -2906,7 +2906,7 @@ function uaRender() {
   uxKeepFocus(() => {
     uxSet(document.getElementById('page-body'), `<div class="ub">
       <div class="ub-tiles">
-        ${tile('all', 'Всего', n.all, 'человек', 'var(--dv-c2)')}${tile('online', 'В сети', n.online, 'сейчас', 'var(--c-green)')}
+        ${tile('all', 'Всего', n.all, uxPlural(n.all, 'человек', 'человека', 'человек'), 'var(--dv-c2)')}${tile('online', 'В сети', n.online, 'сейчас', 'var(--c-green)')}
         ${tile('away', 'Отошли', n.away, 'из них', 'var(--c-orange)')}${tile('admins', isMgr() ? 'Менеджеры' : 'Админы и менеджеры', n.admins, 'чел.', 'var(--c-primary)')}
       </div>
       ${WS.list.length > 1 ? uxChips([['all', 'Все пространства', allUsers.length], ...WS.list.map(w => ['w' + w.id, esc(w.name), allUsers.filter(u => uaInWs(u, w.id)).length])], UA.ws == null ? 'all' : 'w' + UA.ws, 'uaWsFilter', 'Пространство') : ''}
@@ -3570,7 +3570,7 @@ function chRender() {
   uxKeepFocus(() => {
     uxSet(page, `<div class="ub" id="ch-page">
       <div class="ub-tiles">
-        <div class="ub-tile static"><div class="ub-lbl">Личных чатов</div><div class="ub-big">${allChats.length - groups}<small>переписок двоих</small></div><div class="ub-sub">${allChats.filter(c => c.type !== 'group' && !c.message_count).length} пустых</div></div>
+        <div class="ub-tile static"><div class="ub-lbl">Личных чатов</div><div class="ub-big">${allChats.length - groups}<small>${uxPlural(allChats.length - groups, 'переписка', 'переписки', 'переписок')} двоих</small></div><div class="ub-sub">${allChats.filter(c => c.type !== 'group' && !c.message_count).length} пустых</div></div>
         <div class="ub-tile static"><div class="ub-lbl">Групп</div><div class="ub-big">${groups}<small>${groups ? 'с участниками' : ''}</small></div><div class="ub-sub">${groups ? `${seats} ${uxPlural(seats, 'место', 'места', 'мест')} в группах` : 'групп пока нет'}</div></div>
         ${top ? `<button type="button" class="ub-tile" data-on-click="chPerson" data-a-click="${esc(JSON.stringify([top[0]]))}" title="Показать его чаты"><div class="ub-lbl">Больше всех переписок</div><div class="ub-big" style="font-size:18px;line-height:1.3;margin-top:8px;font-family:var(--f-mono)">${esc(top[0])}</div><div class="ub-sub">${top[1]} ${uxPlural(top[1], 'чат', 'чата', 'чатов')} · нажмите, чтобы показать</div></button>`
           : '<div class="ub-tile static"><div class="ub-lbl">Больше всех переписок</div><div class="ub-sub" style="margin-top:8px">пока нет</div></div>'}
@@ -6364,9 +6364,9 @@ function cdvRender() {
   const lc = (d.liveCalls || [])[0];
   const live = lc ? `<div class="dc-live dc-on"><span class="dc-av">${avHtml((lc.people[0] || '?'), 26, 8, null, false, true)}</span><div class="dc-lt">${lc.group ? `<b>${esc(lc.group)}</b> <span>·</span> ` : ''}${lc.people.map(n => `<b>${esc(n)}</b>`).join(' <span>и</span> ')}${d.liveCalls.length > 1 ? ` <span>и ещё ${d.liveCalls.length - 1}</span>` : ''}</div><em class="dc-lk">${lc.video ? 'видео' : 'аудио'}</em><time data-since="${lc.since}">${dcClock(Date.now() - lc.since)}</time></div>` : '';
   const miss = t.miss, tot = t.all;
-  const cmp = `<div class="dc-cs"><b>${t.all}</b><span>звонков</span>${dcDelta(t.all, prev.all, per)}</div>
-    <div class="dc-cs"><b>${t.ok}</b><span>принято<i class="dc-rt"> ${rate}%</i></span></div>
-    <div class="dc-cs"><b>${t.minutes.toLocaleString('ru')}</b><span>минут</span></div>
+  const cmp = `<div class="dc-cs"><b>${t.all}</b><span>${uxPlural(t.all, 'звонок', 'звонка', 'звонков')}</span>${dcDelta(t.all, prev.all, per)}</div>
+    <div class="dc-cs"><b>${t.ok}</b><span>${uxPlural(t.ok, 'принят', 'принято', 'принято')}<i class="dc-rt"> ${rate}%</i></span></div>
+    <div class="dc-cs"><b>${t.minutes.toLocaleString('ru')}</b><span>${uxPlural(t.minutes, 'минута', 'минуты', 'минут')}</span></div>
     <div class="dc-cs"><b>${t.video}</b><span>с видео</span></div>
     <div class="dc-mini" title="Принято ${t.ok}, отклонено ${t.declined}, без ответа ${t.noanswer}"><div class="dc-res-b"><i style="flex:${t.ok};background:var(--dv-ok)"></i><i style="flex:${t.declined};background:var(--dv-warn)"></i><i style="flex:${t.noanswer};background:var(--dv-c4)"></i></div>${miss ? `<span>не дошли <b>${miss}</b></span>` : ''}</div>`;
   const top = d.top.slice(0, 5), maxC = Math.max(1, ...top.map(u => u.calls));
@@ -6930,7 +6930,7 @@ function mdRender() {
         <div class="mdl-stats"><div><b>${mdNum(st.users)} из ${mdNum(st.total)}</b><span>пользователей включили у себя</span></div>
           <div><b>${mdNum(bc.electron)} · ${mdNum(bc.web)} · ${mdNum(bc.mobile)}</b><span>Electron · веб · мобильный</span></div>
           ${m.needsDownload ? `<div><b>${mdNum(m.version)}</b><span>версия набора, устройств на старой: ${mdNum(st.outdated)}</span></div>
-          <div><b>${mdNum(st.errors30d)}</b><span>ошибок загрузки за 30 дней</span></div>` : ''}</div></div>`; }).join('')}
+          <div><b>${mdNum(st.errors30d)}</b><span>${uxPlural(st.errors30d, 'ошибка', 'ошибки', 'ошибок')} загрузки за 30 дней</span></div>` : ''}</div></div>`; }).join('')}
     <div class="card"><div class="mdl-empty">${MOD.list.length ? 'Других модулей пока нет' : 'Модулей пока нет'}</div></div></div>`;
 }
 // ── Ключ API сервиса (модуль «GIF» от Klipy) ──
@@ -7134,7 +7134,7 @@ function caRender() {
         <div class="ub-tile static"><div class="ub-lbl">Звонков</div><div class="ub-big">${CALOG.total}</div><div class="ub-sub">за выбранный период</div></div>
         <div class="ub-tile static"><div class="ub-lbl">Состоялось</div><div class="ub-big">${sm.ok + sm.group}</div><div class="ub-sub">личных принято ${sm.ok}, групповых ${sm.group}</div></div>
         <div class="ub-tile static"><div class="ub-lbl">Минут разговоров</div><div class="ub-big">${sm.minutes}</div><div class="ub-sub">видеозвонков: ${sm.video}</div></div>
-        <div class="ub-tile static"><div class="ub-lbl">С записью</div><div class="ub-big">${sm.recorded}</div><div class="ub-sub">${sm.recorded ? 'звонков записывали' : 'звонки не записывались'}</div></div>
+        <div class="ub-tile static"><div class="ub-lbl">С записью</div><div class="ub-big">${sm.recorded}</div><div class="ub-sub">${sm.recorded ? `${uxPlural(sm.recorded, 'звонок', 'звонка', 'звонков')} записывали` : 'звонки не записывались'}</div></div>
       </div>
       <div class="ub-head"><h3>Сейчас идут <span id="ca-active-n">${(CALOG.active || []).length}</span></h3></div>
       <div class="ub-rows" id="ca-active" style="flex:none;display:flex;flex-direction:column;gap:6px;margin-bottom:18px;overflow:visible">${caActiveHtml()}</div>

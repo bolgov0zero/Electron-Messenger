@@ -108,7 +108,7 @@ B.ui.groups = (function () {
   function members(cid) {
     var chat = B.find(cid); if (!chat || chat.invite) return;
     var list = [{ id: B.S.user.id, display_name: B.S.user.display_name, me: 1 }].concat((chat.members || []).filter(function (m) { return m.id !== B.S.user.id; }));
-    var S = B.sheet.open({ title: B.esc(B.chatName(chat)), sub: list.length + ' участников', body: '<div class="grp glass">' + list.map(function (m) {
+    var S = B.sheet.open({ title: B.esc(B.chatName(chat)), sub: B.count(list.length, 'участник', 'участника', 'участников'), body: '<div class="grp glass">' + list.map(function (m) {
       return '<button class="mini" data-m="' + m.id + '">' + B.avatar.user(m.id, m.display_name, 0, false, m.federated) + '<span class="rt"><b>' + B.esc(m.display_name) + (m.me ? ' (вы)' : '') + '</b><small>' + (m.me ? 'в сети' : B.esc(B.presence.statusText(m.id))) + '</small></span></button>';
     }).join('') + '</div>' });
     B.avatar.apply(S.el);
@@ -138,7 +138,7 @@ B.ui.groups = (function () {
     var pg = B.nav.stack.map(function (s) { return s.el; }).find(function (e) { return e.dataset.room; }); if (!pg) return;
     var subs = B.chats.topicsOf(+pg.dataset.room), box = $('#tlist', pg);
     box.innerHTML = subs.length ? '<div class="gh">Темы</div><div class="grp glass">' + subs.map(topicRow).join('') + '</div>' : '<div class="empty"><b>Тем пока нет</b></div>';
-    var p = $('.hero p', pg), room = B.find(+pg.dataset.room); if (p && room) p.textContent = 'Комната · ' + subs.length + ' тем';
+    var p = $('.hero p', pg), room = B.find(+pg.dataset.room); if (p && room) p.textContent = 'Комната · ' + B.count(subs.length, 'тема', 'темы', 'тем');
     B.avatar.apply(pg);
   }
   async function openRoom(roomId) {

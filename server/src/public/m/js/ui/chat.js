@@ -269,7 +269,7 @@ B.ui.chat = (function () {
     if (ty.length) return { t: B.typing.label(ty, true, chat.id), live: 1 };
     if (chat.invite) return { t: 'Приглашение в ' + B.msgs.fedKind(chat) };
     if (B.msgs.fedOffline(chat)) return { t: 'Федеративная группа · нет связи' };
-    var o = (B.S.chatOnline || {})[chat.id], cnt = o ? 'в сети ' + o.online + ' из ' + o.total : (chat.members ? chat.members.length : 0) + ' участников';
+    var o = (B.S.chatOnline || {})[chat.id], cnt = o ? 'в сети ' + o.online + ' из ' + o.total : B.count(chat.members ? chat.members.length : 0, 'участник', 'участника', 'участников');
     return { t: chat.parent_id ? '# тема · ' + cnt : chat.type === 'room' ? 'Комната' + (o ? ' · ' + cnt : '') : cnt, live: false };
   }
   // Заглушки-пузыри вместо пустой страницы, пока сообщения чата ещё не загружены
