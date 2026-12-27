@@ -8,6 +8,7 @@ import '../core/account_session.dart';
 import '../core/format.dart';
 import '../platform/spell.dart';
 import 'contacts.dart';
+import 'design/motion.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
@@ -252,23 +253,29 @@ class _AnnounceState extends State<_Announce> {
         height: 34,
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(color: track, borderRadius: BorderRadius.circular(14)),
-        child: Row(mainAxisSize: stretch ? MainAxisSize.max : MainAxisSize.min, children: [
+        child: SlideSelection(
+          selected: value,
+          decoration: BoxDecoration(color: thumb, borderRadius: BorderRadius.circular(11)),
+          child: Row(mainAxisSize: stretch ? MainAxisSize.max : MainAxisSize.min, children: [
           for (final (i, (v, label)) in options.indexed) ...[
             if (i > 0) const SizedBox(width: 2),
             _wrapIf(
               stretch,
               Hover(
                 onTap: () => onTap(v),
-                builder: (context, hovered) => Container(
-                  height: 28,
-                  padding: const EdgeInsets.symmetric(horizontal: 11),
-                  decoration: BoxDecoration(color: v == value ? thumb : null, borderRadius: BorderRadius.circular(11)),
-                  child: Center(widthFactor: stretch ? null : 1, child: Text(label, style: uiText(12.5, 600, v == value || hovered ? t.text : t.text2, line: 16), textScaler: TextScaler.noScaling)),
+                builder: (context, hovered) => SlideTarget(
+                  id: v as Object,
+                  child: Container(
+                    height: 28,
+                    padding: const EdgeInsets.symmetric(horizontal: 11),
+                    child: Center(widthFactor: stretch ? null : 1, child: Text(label, style: uiText(12.5, 600, v == value || hovered ? t.text : t.text2, line: 16), textScaler: TextScaler.noScaling)),
+                  ),
                 ),
               ),
             ),
           ],
         ]),
+        ),
       );
 
   static Widget _wrapIf(bool expand, Widget child) => expand ? Expanded(child: child) : child;

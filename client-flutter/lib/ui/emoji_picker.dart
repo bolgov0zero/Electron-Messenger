@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/gif.dart';
+import 'design/motion.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
@@ -242,12 +243,15 @@ class _EmojiPickerState extends State<EmojiPicker> {
       for (final (i, s) in sections.indexed)
         Hover(
           onTap: () => _toSection(i),
-          builder: (context, hovered) => Container(
-            height: widget.rail ? 38 : 32,
-            width: widget.rail ? 38 : null,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(color: _search.text.isEmpty && _active == i ? t.accentSoft : (hovered ? t.hover : null), borderRadius: BorderRadius.circular(10)),
-            child: Ic(_tabIcons[s.key] ?? AppIcon.smile, size: 17, color: _search.text.isEmpty && _active == i ? t.accentInk : (hovered ? t.text : t.muted)),
+          builder: (context, hovered) => SlideTarget(
+            id: i,
+            child: Container(
+              height: widget.rail ? 38 : 32,
+              width: widget.rail ? 38 : null,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: hovered && !(_search.text.isEmpty && _active == i) ? t.hover : null, borderRadius: BorderRadius.circular(10)),
+              child: Ic(_tabIcons[s.key] ?? AppIcon.smile, size: 17, color: _search.text.isEmpty && _active == i ? t.accentInk : (hovered ? t.text : t.muted)),
+            ),
           ),
         )
     ];
@@ -327,12 +331,15 @@ class _EmojiPickerState extends State<EmojiPicker> {
         Container(
           padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
           decoration: BoxDecoration(border: Border(bottom: BorderSide(color: line))),
-          child: Row(children: [
-            for (final (i, tab) in tabs.indexed) ...[
-              if (i > 0) const SizedBox(width: 2),
-              Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 36), child: SizedBox(width: 36, child: tab))),
-            ],
-          ]),
+          child: _slidingTabs(
+            t,
+            Row(children: [
+              for (final (i, tab) in tabs.indexed) ...[
+                if (i > 0) const SizedBox(width: 2),
+                Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 36), child: SizedBox(width: 36, child: tab))),
+              ],
+            ]),
+          ),
         ),
       Expanded(child: _grid(t, sections)),
     ]);
@@ -352,9 +359,12 @@ class _EmojiPickerState extends State<EmojiPicker> {
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
                   decoration: BoxDecoration(border: Border(right: BorderSide(color: line))),
                   child: SingleChildScrollView(
-                    child: Column(children: [
-                      for (final (i, tab) in tabs.indexed) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 2), child: tab),
-                    ]),
+                    child: _slidingTabs(
+                      t,
+                      Column(children: [
+                        for (final (i, tab) in tabs.indexed) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 2), child: tab),
+                      ]),
+                    ),
                   ),
                 ),
                 Expanded(child: main),
@@ -460,6 +470,13 @@ class _EmojiPickerState extends State<EmojiPicker> {
           ),
         );
       });
+
+  /// Подсветка группы смайлов переезжает между значками; при поиске её нет.
+  Widget _slidingTabs(Tokens t, Widget child) => SlideSelection(
+        selected: _search.text.isEmpty ? _active : null,
+        decoration: BoxDecoration(color: t.accentSoft, borderRadius: BorderRadius.circular(10)),
+        child: child,
+      );
 
   Widget _mode(Tokens t, String name, bool gifs) {
     final on = (_gifs && widget.gif != null) == gifs;
