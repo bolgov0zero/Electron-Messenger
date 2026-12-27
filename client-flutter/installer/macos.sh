@@ -38,4 +38,6 @@ ln -s /Applications "$stage/Applications"
 out=build/installer/Electron-$version.dmg
 rm -f "$out"
 hdiutil create -quiet -volname "Electron $version" -srcfolder "$stage" -fs HFS+ -format UDZO "$out"
+# Приложение из образа на этой машине не оставляется: запущенное отсюда, оно забрало бы вход у прежнего клиента
+rm -rf "$stage" build/macos/Build/Products/Release/electron_messenger.app
 echo "образ: $PWD/$out"
