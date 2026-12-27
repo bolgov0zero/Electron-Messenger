@@ -1,11 +1,9 @@
 name: Build Client
 run-name: "Сборка и публикация ${{ github.ref_name }}"
 
+# Клиент на Flutter собирается и выпускается вручную (client-flutter/tool/package.sh). По тегам прежний клиент
+# на Electron больше не собирается: иначе он попал бы в релиз c… рядом с новым. При нужде — только вручную.
 on:
-  push:
-    tags:
-      - 'c*'
-      - 'v*'
   workflow_dispatch:
 
 jobs:
