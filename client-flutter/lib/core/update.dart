@@ -341,12 +341,11 @@ class Updater extends ChangeNotifier {
       final expected = release.sha256;
       if (expected == null) return 'У релиза нет контрольной суммы, установка остановлена';
 
-      // Windows, установка «для всех»: ставит служба, без запроса прав. Не вышло до начала установки — обычный путь.
-      // Служба знает только стабильные релизы, поэтому бету ставит сам установщик
-      if (Platform.isWindows && !dryRun && !release.beta && WindowsUpdater.available()) {
+      // Windows, установка «для всех»: ставит служба, без запроса прав. Не вышло до начала установки — обычный путь
+      if (Platform.isWindows && !dryRun && WindowsUpdater.available()) {
         try {
           log('Обновление: передаю службе обновления');
-          await WindowsUpdater.update(onProgress: onProgress, onInstalling: () {
+          await WindowsUpdater.update(beta: release.beta, onProgress: onProgress, onInstalling: () {
             log('Обновление: служба начала установку, приложение перезапустится');
             onRestarting();
           });
@@ -533,10 +532,11 @@ class WindowsUpdater {
     }
   }
 
-  static Future<void> update({required void Function(int percent) onProgress, required void Function() onInstalling}) async {
+  /// [beta] — ставить бета-релиз: служба из клиента 3.99.0 этого не умеет, тогда он ставится установщиком.
+  static Future<void> update({bool beta = false, required void Function(int percent) onProgress, required void Function() onInstalling}) async {
     final previous = _status()?['run'];
     final sc = '${Platform.environment['SystemRoot'] ?? r'C:\Windows'}\\System32\\sc.exe';
-    final started = await Process.run(sc, ['start', _service]);
+    final started = await Process.run(sc, ['start', _service, if (beta) 'beta']);
     final running = started.exitCode == 1056; // уже работает
     if (started.exitCode != 0 && !running) throw UpdaterException('служба обновления не запустилась (код ${started.exitCode})');
     var installing = false;

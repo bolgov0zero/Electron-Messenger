@@ -14,6 +14,7 @@ use windows_service::service::{
 };
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::{define_windows_service, service_dispatcher};
+use crate::release::{self, parse_version, Release};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -41,8 +42,10 @@ pub fn run() {
     let _ = service_dispatcher::start(SERVICE_NAME, ffi_service_main);
 }
 
-// Аргументы запуска намеренно не читаются: их может задать любой, кому разрешено запускать службу
-fn service_main(_args: Vec<OsString>) {
+// Аргументы запуска может задать любой, кому разрешено запускать службу, поэтому из них читается только
+// признак канала: адрес, версию и файл так не передать
+fn service_main(args: Vec<OsString>) {
+    let beta = args.iter().any(|a| a == "beta");
     let handler = |control| match control {
         ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
         _ => ServiceControlHandlerResult::NotImplemented,
@@ -63,7 +66,7 @@ fn service_main(_args: Vec<OsString>) {
     if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
         let status = Status::new(&dir);
         status.write("checking", 0, "", "");
-        if let Err(e) = update(&dir, &status) {
+        if let Err(e) = update(&dir, &status, beta) {
             log(&dir, &format!("ошибка: {e}"));
             status.write("error", 0, "", &e);
         }
@@ -126,13 +129,6 @@ fn read_text(file: &Path) -> Result<String> {
     Ok(text.trim().trim_end_matches('\0').to_string())
 }
 
-fn parse_version(v: &str) -> Vec<u64> {
-    v.trim_start_matches(|c: char| c.is_ascii_alphabetic())
-        .split('.')
-        .map(|p| p.parse().unwrap_or(0))
-        .collect()
-}
-
 /// Клиент, установленный вне Program Files, обычный пользователь мог бы подменить
 fn in_program_files(dir: &str) -> bool {
     let dir = dir.to_lowercase();
@@ -158,15 +154,11 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-struct Release {
-    version: String,
-    url: String,
-    sha256: String,
-}
-
-fn latest_release(agent: &ureq::Agent) -> Result<Release> {
+/// Последний стабильный релиз; на канале беты — самый новый из стабильных и бет
+fn find_release(agent: &ureq::Agent, beta: bool) -> Result<Release> {
+    let query = if beta { "?per_page=30" } else { "/latest" };
     let body = agent
-        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .get(format!("https://api.github.com/repos/{REPO}/releases{query}"))
         .header("User-Agent", USER_AGENT)
         .call()
         .map_err(|e| format!("GitHub не отвечает: {e}"))?
@@ -174,23 +166,7 @@ fn latest_release(agent: &ureq::Agent) -> Result<Release> {
         .read_to_string()
         .map_err(|e| format!("ответ GitHub не прочитан: {e}"))?;
     let data: serde_json::Value = serde_json::from_str(&body).map_err(|e| format!("непонятный ответ GitHub: {e}"))?;
-    let version = data["tag_name"].as_str().ok_or("в релизе нет версии")?;
-    let version = version.trim_start_matches(|c: char| c.is_ascii_alphabetic()).to_string();
-    let asset = data["assets"]
-        .as_array()
-        .and_then(|a| a.iter().find(|a| a["name"].as_str().is_some_and(|n| n.to_lowercase().ends_with(".exe"))))
-        .ok_or("в релизе нет установщика для Windows")?;
-    let url = asset["browser_download_url"].as_str().unwrap_or_default().to_string();
-    if !url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) {
-        return Err("недоверенный адрес установщика".into());
-    }
-    let sha256 = asset["digest"]
-        .as_str()
-        .and_then(|d| d.strip_prefix("sha256:"))
-        .filter(|d| d.len() == 64)
-        .ok_or("у релиза нет контрольной суммы")?
-        .to_lowercase();
-    Ok(Release { version, url, sha256 })
+    if beta { release::newest(&data, REPO) } else { release::parse(&data, REPO) }
 }
 
 fn download(agent: &ureq::Agent, release: &Release, dest: &Path, status: &Status) -> Result<()> {
@@ -235,14 +211,14 @@ fn download(agent: &ureq::Agent, release: &Release, dest: &Path, status: &Status
     Ok(())
 }
 
-fn update(dir: &Path, status: &Status) -> Result<()> {
+fn update(dir: &Path, status: &Status, beta: bool) -> Result<()> {
     let installed = read_text(&dir.join("version.txt"))?;
     let app_dir = read_text(&dir.join("app-dir.txt"))?;
     if !in_program_files(&app_dir) {
         return Err("клиент установлен не в Program Files".into());
     }
     let agent = agent();
-    let release = latest_release(&agent)?;
+    let release = find_release(&agent, beta)?;
     if parse_version(&release.version) <= parse_version(&installed) {
         status.write("uptodate", 0, &installed, "");
         return Ok(());
