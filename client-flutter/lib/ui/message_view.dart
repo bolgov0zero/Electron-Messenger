@@ -632,7 +632,7 @@ class _Bubble extends StatelessWidget {
               opacity: .3025,
               child: ExactLines(
                 line: 20.59,
-                child: Text('Сообщение удалено', style: style.copyWith(color: t.text, fontStyle: FontStyle.italic), textScaler: TextScaler.noScaling),
+                child: Text('Сообщение удалено', style: style.copyWith(fontStyle: FontStyle.italic), textScaler: TextScaler.noScaling),
               ),
             ),
           ),
@@ -727,13 +727,16 @@ class _Bubble extends StatelessWidget {
       return tail ? Transform.translate(offset: Offset(mine ? 8 : -8, 0), child: picture) : picture;
     }
 
+    // Пузырь оканчивается кодом: низ и хвостик его цвета
+    final codeEnd = endsCode && reactions.isEmpty;
+    final fill = mine ? t.accentFill : t.bubbleBg;
     return _Highlight(
       serial: highlight,
       radius: _radius,
       child: CustomPaint(
-      painter: tail ? _Tail(mine: mine, color: mine ? t.accentFill : t.bubbleBg) : null,
+      painter: tail ? _Tail(mine: mine, color: codeEnd ? _codeBg : fill) : null,
       child: Container(
-        decoration: BoxDecoration(color: mine ? t.accentFill : t.bubbleBg, borderRadius: _radius, boxShadow: mine ? null : t.bubbleShadow),
+        decoration: _bubbleFill(fill, codeEnd: codeEnd, radius: _radius, shadow: mine ? null : t.bubbleShadow),
         foregroundDecoration: pending?.state == SendState.failed
             ? BoxDecoration(borderRadius: _radius, border: Border.all(color: _failRed, width: 1.5, strokeAlign: -1 / 3))
             : null,
@@ -1210,6 +1213,35 @@ class _Reply extends StatelessWidget {
   }
 }
 
+const _codeBg = Color(0xFF0B0E13);
+
+/// Фон пузыря. Под кодом в конце он того же цвета, что и код: иначе на сглаженном нижнем крае из-под блока
+/// проступает полоска цвета пузыря. Заливка одна, цвет меняется внутри последнего блока, где его не видно.
+BoxDecoration _bubbleFill(Color color, {required bool codeEnd, required BorderRadius radius, List<BoxShadow>? shadow}) => BoxDecoration(
+      color: codeEnd ? null : color,
+      gradient: codeEnd
+          ? LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [color, color, _codeBg, _codeBg],
+              stops: const [0, .5, .5, 1],
+              transform: const _FromBottom(20),
+            )
+          : null,
+      borderRadius: radius,
+      boxShadow: shadow,
+    );
+
+/// Сдвигает середину вертикальной заливки на [height] точек выше нижнего края.
+class _FromBottom extends GradientTransform {
+  const _FromBottom(this.height);
+
+  final double height;
+
+  @override
+  Matrix4 transform(Rect bounds, {TextDirection? textDirection}) => Matrix4.translationValues(0, bounds.height / 2 - height, 0);
+}
+
 /// Блок кода: шапка с «Копировать» и сам код (.cblk). Цвета одни в обеих темах.
 class _CodeBlock extends StatefulWidget {
   const _CodeBlock({required this.code, required this.footer, required this.claim});
@@ -1247,7 +1279,7 @@ class _CodeBlockState extends State<_CodeBlock> {
     const muted = Color(0xFF8B9AAA), ink = Color(0xFFD6E2EE);
     final label = _done ? const Color(0xFF4ADE80) : muted;
     return ColoredBox(
-      color: const Color(0xFF0B0E13),
+      color: _codeBg,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         Container(
           height: 22,
@@ -1519,7 +1551,7 @@ class PreviewBubble extends StatelessWidget {
         width: linkPreview != null ? 300 : null,
         constraints: const BoxConstraints(minWidth: 260),
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(color: t.bubbleBg, borderRadius: BorderRadius.circular(16)),
+        decoration: _bubbleFill(t.bubbleBg, codeEnd: blocks.lastOrNull?.code != null, radius: BorderRadius.circular(16)),
         child: linkPreview != null ? body : IntrinsicWidth(child: body),
       ),
     );

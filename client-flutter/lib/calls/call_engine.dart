@@ -389,9 +389,35 @@ class CallEngine extends ChangeNotifier {
       final list = await rtc.desktopCapturer.getSources(types: [rtc.SourceType.Screen, if (!wayland) rtc.SourceType.Window], thumbnailSize: rtc.ThumbnailSize(300, 190));
       sources = [for (final s in list) ScreenSource(s.id, s.name, s.type == rtc.SourceType.Screen, s.thumbnail)];
       notifyListeners();
+      // На macOS библиотека отдаёт список без картинок
+      if (Platform.isMacOS) unawaited(loadThumbs(sources!, _thumbnail));
     } catch (e) {
       _log('список экранов: $e');
       _setNote('Не удалось показать экран');
+    }
+  }
+
+  static Future<Uint8List?> _thumbnail(String sourceId) async {
+    final data = await rtc.WebRTC.invokeMethod<Object, void>('getDesktopSourceThumbnail', {
+      'sourceId': sourceId,
+      'thumbnailSize': {'width': 300, 'height': 190},
+    });
+    return data is Uint8List ? data : null;
+  }
+
+  /// Картинки окон по одной: список уже на экране, они появляются по мере готовности.
+  @visibleForTesting
+  Future<void> loadThumbs(List<ScreenSource> list, Future<Uint8List?> Function(String sourceId) capture) async {
+    for (var i = 0; i < list.length; i++) {
+      if (!identical(sources, list)) return; // уже выбрали или закрыли
+      try {
+        final data = await capture(list[i].id);
+        if (data == null || !identical(sources, list)) continue;
+        list[i] = ScreenSource(list[i].id, list[i].name, list[i].screen, data);
+        notifyListeners();
+      } catch (e) {
+        _log('картинка окна: $e');
+      }
     }
   }
 
