@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:livekit_client/livekit_client.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
+import 'package:livekit_client/livekit_client.dart' hide ConnectionState;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/flag.dart';
@@ -204,7 +205,9 @@ class CallView extends StatelessWidget {
         color: const Color(0xFF0D1217),
         child: Stack(fit: StackFit.expand, children: [
           if (track != null)
-            VideoTrackRenderer(track, key: ValueKey(track.sid), fit: engine.remoteScreen ? VideoViewFit.contain : VideoViewFit.cover, autoCenter: false)
+            engine.remoteScreen
+                ? VideoTrackRenderer(track, key: ValueKey(track.sid), fit: VideoViewFit.contain, autoCenter: false)
+                : _CameraView(track, key: ValueKey(track.sid))
           else
             _Placeholder(hue: hueOf(engine.peerId), child: _bigAvatar(engine.peerName, hueOf(engine.peerId), min(min(box.maxWidth, box.maxHeight) * .34, 200), min(min(box.maxWidth, box.maxHeight) * .11, 64))),
           Positioned(
@@ -370,7 +373,7 @@ class CallView extends StatelessWidget {
         final font = small ? 15.0 : min(min(box.maxWidth, box.maxHeight) * .2, 32.0);
         return Stack(fit: StackFit.expand, children: [
           if (track != null)
-            VideoTrackRenderer(track, key: ValueKey(track.sid), fit: VideoViewFit.cover, mirrorMode: self ? VideoViewMirrorMode.mirror : VideoViewMirrorMode.off, autoCenter: false)
+            _CameraView(track, key: ValueKey(track.sid), mirror: self)
           else
             _Placeholder(hue: hueOf(uid), child: _bigAvatar(name, hueOf(uid), size, font)),
           Positioned(
@@ -872,4 +875,50 @@ class _PeoplePickerState extends State<_PeoplePicker> {
       ]),
     );
   }
+}
+
+/// Как вписать камеру: вертикальная (телефон) в широком окне — целиком, с полями по бокам, иначе она теряла бы
+/// верх и низ. В остальном — на всё место, как в клиенте. [aspect] — ширина к высоте, до первого кадра 1.
+VideoViewFit cameraFit(double aspect, Size box) => aspect < 1 && box.width > box.height ? VideoViewFit.contain : VideoViewFit.cover;
+
+/// Камера участника звонка. Проигрыватель свой: по нему видно, какой формы приходит кадр.
+class _CameraView extends StatefulWidget {
+  const _CameraView(this.track, {super.key, this.mirror = false});
+
+  final VideoTrack track;
+  final bool mirror;
+
+  @override
+  State<_CameraView> createState() => _CameraViewState();
+}
+
+class _CameraViewState extends State<_CameraView> {
+  final _renderer = rtc.RTCVideoRenderer();
+  late final Future<void> _ready = _renderer.initialize();
+
+  @override
+  void dispose() {
+    unawaited(_ready.then((_) => _renderer.dispose()));
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+        future: _ready,
+        builder: (context, ready) => ready.connectionState != ConnectionState.done
+            ? const SizedBox.expand()
+            : LayoutBuilder(
+                builder: (context, box) => ValueListenableBuilder(
+                  valueListenable: _renderer,
+                  builder: (context, value, _) => VideoTrackRenderer(
+                    widget.track,
+                    cachedRenderer: _renderer,
+                    autoDisposeRenderer: false,
+                    fit: cameraFit(value.aspectRatio, box.biggest),
+                    mirrorMode: widget.mirror ? VideoViewMirrorMode.mirror : VideoViewMirrorMode.off,
+                    autoCenter: false,
+                  ),
+                ),
+              ),
+      );
 }
