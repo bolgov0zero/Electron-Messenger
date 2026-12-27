@@ -307,34 +307,68 @@ step_system() {
   live "обновление пакетов"
   case "$PKG" in
     apt)    apt-get update -q; pm_install curl ca-certificates build-essential python3 ;;
-    yum)    pm_install curl ca-certificates gcc gcc-c++ make python3 ;;
+    # curl отдельно и только если его нет: на RHEL 9 стоит curl-minimal, и установка полного curl поверх него не проходит
+    yum)    pm_install ca-certificates gcc gcc-c++ make python3; command -v curl >/dev/null 2>&1 || pm_install curl ;;
     pacman) pacman -Sy --noconfirm; pm_install curl base-devel python ;;
   esac
 }
-step_node() {
-  live "проверка версии"
-  if command -v node >/dev/null 2>&1 && node -e "process.exit(parseInt(process.version.slice(1)) < 18 ? 1 : 0)" 2>/dev/null; then
-    :
-  else
-    live "установка 20.x"
-    case "$PKG" in
-      apt)    curl -fsSL https://deb.nodesource.com/setup_20.x | bash - && pm_install nodejs ;;
-      yum)    curl -fsSL https://rpm.nodesource.com/setup_20.x | bash - && pm_install nodejs ;;
-      pacman) pm_install nodejs npm ;;
-    esac
-  fi
-  node --version | tr -d '\n' > "$STATE_DIR/note.$CUR_K"
+# ── Node.js ──
+# Нужна поддерживаемая версия: у 20-й поддержка закончилась в апреле 2026, у 22-й кончается в апреле 2027.
+# 26-я пока не подходит: модуль базы (better-sqlite3 11) под неё не собирается
+node_major() { node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0; }
+# Под Node 24 модулю базы нужен компилятор с C++20 (g++ 10 и новее). На старых системах (Ubuntu 20.04) ставим 22-ю
+node_target() {
+  local gxx; gxx="$(g++ -dumpversion 2>/dev/null | cut -d. -f1)"
+  if [ -n "$gxx" ] && [ "$gxx" -lt 10 ]; then echo 22; else echo 24; fi
 }
+step_node() {
+  local want have
+  live "проверка версии"
+  want="$(node_target)"; have="$(node_major)"
+  # На Arch в пакете nodejs всегда самая новая версия, поэтому там меняем и слишком новую
+  if [ "$have" -lt "$want" ] || { [ "$PKG" = pacman ] && [ "$have" != "$want" ]; }; then
+    live "установка ${want}.x"
+    case "$PKG" in
+      apt)    { curl -fsSL "https://deb.nodesource.com/setup_$want.x" | bash - && pm_install nodejs; } || true ;;
+      # yum install уже стоящий пакет не обновляет, нужен отдельный upgrade
+      yum)    { curl -fsSL "https://rpm.nodesource.com/setup_$want.x" | bash - && pm_install nodejs && yum upgrade -y nodejs; } || true ;;
+      # --ask 4: согласие заменить пакет nodejs на LTS-сборку
+      pacman) pacman -S --noconfirm --needed --ask 4 nodejs-lts-krypton npm || true ;;
+    esac
+    hash -r
+    have="$(node_major)"
+  fi
+  if [ "$have" = 0 ]; then echo "Node.js $want установить не удалось"; return 1; fi
+  node --version | tr -d '\n' > "$STATE_DIR/note.$CUR_K"
+  if [ "$have" -lt "$want" ]; then
+    # Новую поставить не вышло. С 20-й и новее сервер работает: предупреждаем, а не прерываем
+    [ "$have" -ge 20 ] || { echo "Node.js $want установить не удалось"; return 1; }
+    echo "Node.js $want установить не удалось, остаётся $(node -v)" > "$STATE_DIR/warn.$CUR_K"; return 10
+  fi
+  if [ "$want" = 22 ] && [ "$have" = 22 ]; then
+    echo "Система старая: сервер на Node.js 22 (поддержка до апреля 2027), стоит обновить ОС" > "$STATE_DIR/warn.$CUR_K"; return 10
+  fi
+}
+# Модуль базы грузится только при открытии базы: одного require для проверки мало
+db_module_ok() { node -e "new (require('better-sqlite3'))(':memory:')"; }
 step_deps() {
   cd "$APP_DIR"
   # Устойчивые таймауты для медленных или нестабильных сетей
   npm config set fetch-timeout 300000
   npm config set fetch-retries 5
+  # Работающий сервер держит старый модуль в памяти: перезапись под ним роняет процесс (см. update.sh)
+  if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then systemctl stop "$SERVICE_NAME"; fi
   live "npm install"
   # Нативный модуль собираем локально: у части хостингов GitHub Releases заблокирован или медленный
-  npm install --omit=dev --build-from-source
-  live "сборка модулей"
-  npm rebuild better-sqlite3 --build-from-source
+  # Переменной, а не флагом: npm 12 (Arch) флаг --build-from-source уже не принимает
+  if npm_config_build_from_source=true npm install --omit=dev && { live "сборка модулей"; npm_config_build_from_source=true npm rebuild better-sqlite3; } && db_module_ok; then
+    return 0
+  fi
+  # Компилятор старой системы не справляется — берём готовые сборки модулей
+  live "готовые модули"
+  rm -rf node_modules
+  npm install --omit=dev
+  db_module_ok
 }
 # Установка PostgreSQL скриптом pg-setup.sh (тем же, что вызывает админка). Его прогресс показываем процентами у названия шага
 run_pg_setup() {
@@ -365,7 +399,12 @@ step_db() {
   mkdir -p "$DB_DIR"
   [ -f "$DB_PATH" ] && chmod go-rwx "$DB_PATH"* 2>/dev/null
   for d in backups files avatar linkprev; do [ -d "$DB_DIR/$d" ] && chmod go-rwx "$DB_DIR/$d"; done
-  node -e "console.log(require('crypto').randomBytes(48).toString('hex'))" > "$STATE_DIR/jwt"
+  # Секрет подписи входов при повторном запуске остаётся прежним: иначе всех пользователей выкинуло бы из клиентов.
+  # У старых установок он записан прямо в файле службы
+  local old
+  old="$(sed -n 's/^\(Environment=\)\{0,1\}JWT_SECRET=//p' "$CONF_DIR/jwt.env" "$SERVICE_FILE" 2>/dev/null | head -1)"
+  if [ -n "$old" ]; then printf '%s\n' "$old" > "$STATE_DIR/jwt"
+  else node -e "console.log(require('crypto').randomBytes(48).toString('hex'))" > "$STATE_DIR/jwt"; fi
 }
 step_service() {
   local old
@@ -720,7 +759,7 @@ main() {
   if [ -f /etc/debian_version ]; then PKG="apt"
   elif [ -f /etc/redhat-release ] || [ -f /etc/centos-release ]; then PKG="yum"
   elif [ -f /etc/arch-release ]; then PKG="pacman"
-  else echo "✗ Неизвестный дистрибутив. Установите Node.js 20+ вручную."; exit 1; fi
+  else echo "✗ Неизвестный дистрибутив. Установите Node.js 24 вручную."; exit 1; fi
 
   server_installed || FRESH=1
   [ "$FRESH" = 1 ] && ADMIN_PASS="$(gen_pass)"

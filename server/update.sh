@@ -88,10 +88,14 @@ else
   log "зависимости не менялись — обновляю только файлы, без остановки"
 fi
 
+# Модуль базы собираем на месте; где компилятор не справляется (старые системы) — берём готовую сборку
+# Переменной, а не флагом: npm 12 флаг --build-from-source уже не принимает
+install_deps() { npm_config_build_from_source=true npm install --omit=dev || npm install --omit=dev; }
+
 rollback() {
   fail "откатываюсь на ${PREV_COMMIT:0:7}"
   git reset --hard "$PREV_COMMIT" >/dev/null 2>&1
-  [ "$DEPS_CHANGED" = "1" ] && (cd "$SERVER_DIR" && npm install --omit=dev --build-from-source >/dev/null 2>&1)
+  [ "$DEPS_CHANGED" = "1" ] && (cd "$SERVER_DIR" && install_deps >/dev/null 2>&1)
 }
 
 # ── 3. Останавливаем службу только там, где это действительно нужно
@@ -120,7 +124,7 @@ if [ "$DEPS_CHANGED" = "1" ]; then
   fi
   status deps active
   log "устанавливаю зависимости"
-  if ! (cd "$SERVER_DIR" && npm install --omit=dev --build-from-source); then
+  if ! (cd "$SERVER_DIR" && install_deps); then
     fail "npm install не отработал"
     status deps failed "npm install не отработал — возвращаю прежнюю версию"
     status result failed
@@ -131,10 +135,11 @@ if [ "$DEPS_CHANGED" = "1" ]; then
   status deps done
   # Пересобираем нативный модуль только если он не грузится:
   # обычно npm ставит готовую сборку и пересборка не нужна
-  if ! (cd "$SERVER_DIR" && node -e "require('better-sqlite3')" >/dev/null 2>&1); then
+  # require один не грузит саму библиотеку — открываем базу в памяти (после смены версии Node модуль надо пересобрать)
+  if ! (cd "$SERVER_DIR" && node -e "new (require('better-sqlite3'))(':memory:')" >/dev/null 2>&1); then
     status build active
     log "better-sqlite3 не загружается — пересобираю"
-    if ! (cd "$SERVER_DIR" && npm rebuild better-sqlite3 --build-from-source); then
+    if ! (cd "$SERVER_DIR" && npm_config_build_from_source=true npm rebuild better-sqlite3); then
       fail "пересборка better-sqlite3 не удалась"
       status build failed "пересборка better-sqlite3 не удалась — возвращаю прежнюю версию"
       status result failed
