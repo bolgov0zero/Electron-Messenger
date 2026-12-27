@@ -228,7 +228,7 @@ class _HaDialogState extends State<_HaDialog> {
         Padding(
           padding: const EdgeInsets.only(right: 4),
           child: Row(children: [
-            if (current != null) SettingsButton('Отключить', icon: _disable, kind: ButtonKind.danger, onTap: () => _save(null)),
+            if (current != null) SettingsButton('Отключить', icon: _disable, kind: ButtonKind.dangerFill, onTap: () => _save(null)),
             const Spacer(),
             SettingsButton('Отмена', onTap: () => Navigator.of(context).pop()),
             const SizedBox(width: 8),

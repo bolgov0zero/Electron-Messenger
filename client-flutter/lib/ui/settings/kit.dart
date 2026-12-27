@@ -88,7 +88,8 @@ class SettingsRow extends StatelessWidget {
       );
 }
 
-enum ButtonKind { secondary, solid, soft, danger }
+/// dangerFill — сплошная красная (.ha-btn-danger).
+enum ButtonKind { secondary, solid, soft, danger, dangerFill }
 
 /// Кнопка настроек (.cs-btn).
 class SettingsButton extends StatelessWidget {
@@ -111,6 +112,7 @@ class SettingsButton extends StatelessWidget {
         final (background, color) = switch (kind) {
           ButtonKind.solid => (hovered && active ? Color.lerp(t.accentFill, Colors.white, .1)! : t.accentFill, Colors.white),
           ButtonKind.soft => (t.accentSoft, t.accentInk),
+          ButtonKind.dangerFill => (t.danger, Colors.white),
           ButtonKind.danger => (Color.lerp(t.sideBg, t.danger, hovered ? .2 : .11)!, t.danger),
           ButtonKind.secondary => (hovered && active ? Color.lerp(t.sideBg, t.text, .14)! : secondaryColor(t), t.text),
         };

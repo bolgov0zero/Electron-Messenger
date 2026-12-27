@@ -64,7 +64,7 @@ void runSmoke(Accounts accounts, GlobalKey shot, {bool relaunched = false}) {
   var last = '';
   var tried = false;
   var opened = false;
-  account.addListener(() {
+  void watch() {
     final wanted = env['CHAT_SMOKE_OPEN'];
     if (wanted != null && !opened && account.phase == Phase.signedIn && account.link.name == 'online' && account.chats.isNotEmpty) {
       final chat = account.chats.where((c) => c.title(account.userId) == wanted || '${c.id}' == wanted).firstOrNull;
@@ -103,7 +103,11 @@ void runSmoke(Accounts accounts, GlobalKey shot, {bool relaunched = false}) {
       tried = true;
       stdout.writeln('SMOKE вход восстановлен без пароля: ${account.session!.username}');
     }
-  });
+  }
+
+  account.addListener(watch);
+  // Окно входа могло появиться раньше подписки
+  watch();
   // Выдача доступа к секретному чату: код — в вывод, подтверждение — через CHAT_SMOKE_APPROVE секунд после запроса
   var shownCode = false;
   account.secrets.addListener(() {
