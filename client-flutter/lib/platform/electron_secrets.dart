@@ -7,12 +7,14 @@ import 'package:flutter/services.dart';
 import '../core/electron_import.dart';
 import 'key_vault.dart';
 
+// Имя прежнего клиента для системы — «electron» (name из client/package.json: productName там только у сборщика).
+// От него зависят папка данных и запись в связке ключей; регистр важен на Linux и в связке ключей.
 Directory electronDataDir() {
   final env = Platform.environment;
   if (Platform.isWindows) return Directory('${env['APPDATA']}\\Electron');
-  if (Platform.isMacOS) return Directory('${env['HOME']}/Library/Application Support/Electron');
+  if (Platform.isMacOS) return Directory('${env['HOME']}/Library/Application Support/electron');
   final config = env['XDG_CONFIG_HOME'];
-  return Directory('${config == null || config.isEmpty ? '${env['HOME']}/.config' : config}/Electron');
+  return Directory('${config == null || config.isEmpty ? '${env['HOME']}/.config' : config}/electron');
 }
 
 SafeDecrypt electronDecrypt(Directory from, {void Function(String)? log}) {
@@ -39,7 +41,7 @@ SafeDecrypt electronDecrypt(Directory from, {void Function(String)? log}) {
   Future<String?> ask() async {
     try {
       if (Platform.isMacOS) return await const MethodChannel('app/keychain').invokeMethod<String>('electron');
-      return await secretServicePassword({'application': 'Electron'});
+      return await secretServicePassword({'application': 'electron'});
     } catch (e) {
       log?.call('перенос из Electron: связка ключей: $e');
       return null;

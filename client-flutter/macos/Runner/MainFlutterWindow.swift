@@ -113,7 +113,7 @@ class MainFlutterWindow: NSWindow {
         // Пароль клиента на Electron — для переноса входа; система сама спросит разрешение
         let query: [String: Any] = [
           kSecClass as String: kSecClassGenericPassword,
-          kSecAttrService as String: "Electron Safe Storage",
+          kSecAttrService as String: "electron Safe Storage",
           kSecReturnData as String: true,
         ]
         var found: CFTypeRef?
