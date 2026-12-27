@@ -9,6 +9,7 @@
 #include <winrt/Windows.Storage.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <string>
 
 using winrt::Windows::Foundation::AsyncStatus;
@@ -19,11 +20,20 @@ using winrt::Windows::Storage::CreationCollisionOption;
 using winrt::Windows::Storage::StorageFile;
 using winrt::Windows::Storage::StorageFolder;
 
+namespace {
+// Хранилище WinRT понимает только полный путь с обратными чертами
+std::wstring FullPath(const wchar_t* path) {
+  wchar_t full[32768];
+  const DWORD length = ::GetFullPathNameW(path, 32768, full, nullptr);
+  return length && length < 32768 ? std::wstring(full, length) : std::wstring(path);
+}
+}  // namespace
+
 bool TranscodeVideo(const wchar_t* input, const wchar_t* output, bool any, void (*progress)(void* context, int percent), void* context,
                     const std::atomic<bool>* cancel) {
   try {
     winrt::init_apartment();
-    const auto source = StorageFile::GetFileFromPathAsync(input).get();
+    const auto source = StorageFile::GetFileFromPathAsync(FullPath(input)).get();
     const auto current = MediaEncodingProfile::CreateFromFileAsync(source).get();
     const auto video = current.Video();
     if (!video) return false;
@@ -49,7 +59,7 @@ bool TranscodeVideo(const wchar_t* input, const wchar_t* output, bool any, void 
     profile.Video().PixelAspectRatio().Denominator(1);
     if (!current.Audio() || !current.Audio().ChannelCount()) profile.Audio(nullptr);
 
-    const std::wstring target = output;
+    const std::wstring target = FullPath(output);
     const auto slash = target.find_last_of(L"\\/");
     if (slash == std::wstring::npos) return false;
     const auto folder = StorageFolder::GetFolderFromPathAsync(target.substr(0, slash)).get();
@@ -57,7 +67,10 @@ bool TranscodeVideo(const wchar_t* input, const wchar_t* output, bool any, void 
 
     MediaTranscoder transcoder;
     const auto prepared = transcoder.PrepareFileTranscodeAsync(source, destination, profile).get();
-    if (!prepared.CanTranscode()) return false;
+    if (!prepared.CanTranscode()) {
+      std::fprintf(stderr, "video: cannot transcode, reason %d\n", static_cast<int>(prepared.FailureReason()));
+      return false;
+    }
     const auto operation = prepared.TranscodeAsync();
     std::atomic<int> percent{0};
     operation.Progress([&percent](auto const&, double value) { percent = static_cast<int>(value); });
@@ -71,6 +84,9 @@ bool TranscodeVideo(const wchar_t* input, const wchar_t* output, bool any, void 
       ::Sleep(100);
     }
     return operation.Status() == AsyncStatus::Completed;
+  } catch (const winrt::hresult_error& error) {
+    std::fprintf(stderr, "video: error %08x\n", static_cast<unsigned>(error.code().value));
+    return false;
   } catch (...) {
     return false;
   }
