@@ -739,6 +739,13 @@ class _GroupState extends State<_Group> {
     if (error != null && mounted) showActionToast(context, error);
   }
 
+  Future<void> _rename(Chat chat) async {
+    if (!_renaming) return;
+    final name = _name.text.trim();
+    setState(() => _renaming = false);
+    if (name.isNotEmpty && name != chat.title(account.userId)) _error(await account.renameGroup(chat.id, name));
+  }
+
   Future<void> _photo() async {
     final file = await openFile(acceptedTypeGroups: const [
       XTypeGroup(label: 'Изображения', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'], uniformTypeIdentifiers: ['public.image']),
@@ -845,15 +852,15 @@ class _GroupState extends State<_Group> {
       ),
       const SizedBox(height: 16),
       if (_renaming)
-        Row(children: [
-          Expanded(child: SettingsField(controller: _name, autofocus: true, maxLength: 60)),
-          const SizedBox(width: 8),
-          SettingsButton('Сохранить', kind: ButtonKind.solid, onTap: () async {
-            final name = _name.text.trim();
-            if (name.isNotEmpty && name != chat.title(me)) _error(await account.renameGroup(chat.id, name));
-            if (mounted) setState(() => _renaming = false);
-          }),
-        ])
+        // Enter или уход из поля — сохранить, Escape — отменить
+        SettingsField(
+          controller: _name,
+          autofocus: true,
+          maxLength: 60,
+          onSubmitted: () => unawaited(_rename(chat)),
+          onBlur: () => unawaited(_rename(chat)),
+          onCancel: () => setState(() => _renaming = false),
+        )
       else
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
           Flexible(child: Line(chat.title(me), uiText(20, 700, t.text, line: 26))),

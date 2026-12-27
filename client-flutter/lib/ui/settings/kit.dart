@@ -1,4 +1,5 @@
 // Элементы настроек (.cs-… в flat.css): подписи разделов, карточки со строками, кнопки, тумблеры, переключатели.
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../design/motion.dart';
@@ -224,7 +225,7 @@ Widget Function(Color) segmentLabel(String text, [AppIcon? icon]) => (color) => 
 
 /// Поле ввода настроек (.cs-inp): фон surf2, высота 40, при фокусе — кольцо акцента.
 class SettingsField extends StatefulWidget {
-  const SettingsField({super.key, required this.controller, this.placeholder = '', this.secret = false, this.trailing, this.onChanged, this.onSubmitted, this.bad = false, this.maxLength, this.autofocus = false, this.leading});
+  const SettingsField({super.key, required this.controller, this.placeholder = '', this.secret = false, this.trailing, this.onChanged, this.onSubmitted, this.bad = false, this.maxLength, this.autofocus = false, this.leading, this.onCancel, this.onBlur});
 
   final TextEditingController controller;
   final String placeholder;
@@ -232,6 +233,9 @@ class SettingsField extends StatefulWidget {
   final Widget? trailing, leading;
   final ValueChanged<String>? onChanged;
   final VoidCallback? onSubmitted;
+  /// Escape в поле; без него Escape уходит выше и закрывает окно.
+  final VoidCallback? onCancel;
+  final VoidCallback? onBlur;
   final int? maxLength;
 
   @override
@@ -244,7 +248,15 @@ class _SettingsFieldState extends State<SettingsField> {
   @override
   void initState() {
     super.initState();
-    _focus.addListener(() => setState(() {}));
+    _focus.addListener(() {
+      if (!_focus.hasFocus) widget.onBlur?.call();
+      if (mounted) setState(() {});
+    });
+    _focus.onKeyEvent = (node, event) {
+      if (widget.onCancel == null || event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
+      widget.onCancel!();
+      return KeyEventResult.handled;
+    };
     if (widget.autofocus) _focus.requestFocus();
   }
 

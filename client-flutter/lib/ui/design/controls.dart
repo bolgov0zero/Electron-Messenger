@@ -17,15 +17,48 @@ class Hover extends StatefulWidget {
 }
 
 class _HoverState extends State<Hover> {
-  var _hovered = false;
+  var _hovered = false, _ring = false;
+
+  // Всё, что нажимается мышью, доступно и с клавиатуры: Tab, затем Enter или пробел (a11y.js).
+  // Щелчок фокус не забирает — курсор остаётся в поле ввода.
+  @override
+  Widget build(BuildContext context) => FocusableActionDetector(
+        enabled: widget.onTap != null,
+        onShowFocusHighlight: (value) => setState(() => _ring = value),
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
+            widget.onTap?.call();
+            return null;
+          }),
+        },
+        child: CustomPaint(
+          foregroundPainter: _ring ? _FocusRing(Tokens.of(context).accent) : null,
+          child: MouseRegion(
+            cursor: widget.onTap == null ? MouseCursor.defer : widget.cursor,
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: widget.builder(context, _hovered)),
+          ),
+        ),
+      );
+}
+
+/// Кольцо фокуса клавиатуры: 2px акцента с отступом 2px.
+class _FocusRing extends CustomPainter {
+  _FocusRing(this.color);
+
+  final Color color;
 
   @override
-  Widget build(BuildContext context) => MouseRegion(
-        cursor: widget.onTap == null ? MouseCursor.defer : widget.cursor,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: widget.builder(context, _hovered)),
-      );
+  void paint(Canvas canvas, Size size) => canvas.drawRRect(
+      RRect.fromRectAndRadius((Offset.zero & size).inflate(3), const Radius.circular(12)),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = color);
+
+  @override
+  bool shouldRepaint(_FocusRing old) => old.color != color;
 }
 
 /// Кнопка без фона 36×36 с радиусом 12.
