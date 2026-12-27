@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/appearance.dart';
+import '../core/attachment.dart';
+import '../core/audio.dart';
 import '../core/conversation.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
@@ -27,6 +29,7 @@ import 'message_view.dart';
 import 'people_dialogs.dart';
 import 'pin_bar.dart';
 import 'search_bar.dart';
+import 'viewer.dart';
 
 class ChatView extends StatefulWidget {
   const ChatView({super.key, required this.account, required this.chat, required this.conversation, this.drawer});
@@ -228,6 +231,16 @@ class _ChatViewState extends State<ChatView> {
         unawaited(_forward(message));
       case 'delete':
         unawaited(_delete(message));
+      case 'play':
+        // Проверка проигрывателя: положение пишется в вывод
+        final voice = Att.of(message.attachment);
+        final url = voice == null ? null : widget.account.fileUrl(voice.url);
+        if (url == null) return;
+        unawaited(voicePlayer.toggle('$url', id: '${message.id}'));
+        Timer(const Duration(seconds: 2), () => debugPrint('SMOKE голосовое: играет=${voicePlayer.playing} позиция=${voicePlayer.position.inMilliseconds} мс'));
+      case 'viewer':
+        final att = Att.of(message.attachment);
+        if (att != null) unawaited(_openViewer(message, att));
     }
   }
 
@@ -294,6 +307,52 @@ class _ChatViewState extends State<ChatView> {
   }
 
   // ── Ссылки ──
+
+  /// Просмотр всех фото и видео открытого чата, начиная с нажатого.
+  Future<void> _openViewer(Message message, Att att) async {
+    final account = widget.account;
+    final conversation = account.conversation;
+    if (conversation == null) return;
+    final items = <ViewerItem>[];
+    var index = 0;
+    for (final m in conversation.messages) {
+      final own = Att.of(m.attachment ?? m.forward?['attachment']);
+      if (m.deleted || own == null || own.encrypted) continue;
+      final media = own.all.where((a) => a.isMedia).toList();
+      for (final a in media) {
+        final url = account.fileUrl(a.url);
+        if (url == null) continue;
+        if (m.id == message.id && a.url == att.url) index = items.length;
+        items.add(ViewerItem(
+          url: url,
+          thumb: a.thumb.isEmpty ? (a.isVideo ? null : account.fileUrl(a.previewPath)) : account.fileUrl(a.thumb),
+          name: a.name.isEmpty ? (a.isVideo ? 'video' : 'image') : a.name,
+          video: a.isVideo,
+          sender: m.senderName,
+          sentAt: m.sentAt,
+          caption: m.text.length > 300 ? m.text.substring(0, 300) : m.text,
+          messageId: m.id,
+          mine: m.senderId == account.userId,
+          total: media.length,
+        ));
+      }
+    }
+    if (items.isEmpty) return;
+    // Голосовое не должно звучать поверх ролика
+    if (voicePlayer.playing) await voicePlayer.stop();
+    if (!mounted) return;
+    final result = await showViewer(context, items, index);
+    if (result == null || !mounted) return;
+    final target = conversation.messages.where((m) => m.id == result.item.messageId).firstOrNull;
+    if (target == null) return;
+    if (result.action == ViewerAction.forward) {
+      await _forward(target);
+    } else {
+      final total = result.item.total;
+      await _delete(target,
+          question: total > 1 ? 'Удалить сообщение со всеми вложениями ($total)? Оно исчезнет у всех участников.' : null);
+    }
+  }
 
   Future<void> _openLink(String url) async {
     if (webUrl(url) == null) return;
@@ -514,8 +573,8 @@ class _ChatViewState extends State<ChatView> {
     return body.isNotEmpty ? body : '${message.forward?['text'] ?? messageSnippet(message)}';
   }
 
-  Future<void> _delete(Message message) async {
-    if (!await confirmDialog(context, 'Удалить сообщение? Оно исчезнет у всех участников.')) return;
+  Future<void> _delete(Message message, {String? question}) async {
+    if (!await confirmDialog(context, question ?? 'Удалить сообщение? Оно исчезнет у всех участников.')) return;
     if (!mounted) return;
     if (!account.deleteMessage(message.id)) showActionToast(context, 'Нет связи с сервером');
   }
@@ -734,6 +793,7 @@ class _ChatViewState extends State<ChatView> {
       link: (url) => unawaited(_openLink(url)),
       mention: (name) => _composer.currentState?.mention(name),
       device: (device, block) => unawaited(_decideDevice(device, block)),
+      open: (message, att) => unawaited(_openViewer(message, att)),
     );
     final mentions = _mentionColors();
     final terms = _searching ? searchTerms(_searchText.text) : const <String>[];

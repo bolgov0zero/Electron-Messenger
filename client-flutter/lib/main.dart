@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
 
 import 'core/account_session.dart';
 import 'core/accounts.dart';
 import 'core/appearance.dart';
+import 'core/audio.dart';
+import 'core/downloads.dart';
 import 'core/chat_cache.dart';
 import 'core/secret_store.dart';
 import 'platform/diag.dart';
@@ -45,6 +48,10 @@ Future<void> main() async {
     log: diag.call,
   );
   await loadEmoji();
+  MediaKit.ensureInitialized();
+  final sep = Platform.pathSeparator;
+  downloads = Downloads(File('${dir.path}${sep}downloads.json'));
+  voicePlayer = VoicePlayer(File('${dir.path}${sep}voice.json'));
   final shot = GlobalKey();
   await accounts.load();
   final app = ChatApp(accounts: accounts, themeMode: smokeEnabled ? smokeTheme : ThemeMode.system);

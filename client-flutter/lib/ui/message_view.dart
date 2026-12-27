@@ -10,10 +10,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/appearance.dart';
+import '../core/attachment.dart';
 import '../core/conversation.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
 import '../core/outbox.dart';
+import 'attachments.dart';
 import 'chat_row.dart' show Ticks;
 import 'design/avatar.dart';
 import 'design/controls.dart';
@@ -97,7 +99,10 @@ class SystemNote extends StatelessWidget {
 
 /// Что можно сделать с сообщением мышью.
 class MessageActions {
-  const MessageActions({required this.menu, required this.reply, required this.react, required this.jump, required this.link, required this.mention, required this.device});
+  const MessageActions({required this.menu, required this.reply, required this.react, required this.jump, required this.link, required this.mention, required this.device, required this.open});
+
+  /// Нажатие на фото или видео.
+  final void Function(Message message, Att att) open;
 
   /// Нажатие на ссылку или карточку ссылки.
   final void Function(String url) link;
@@ -325,10 +330,10 @@ class _Bubble extends StatelessWidget {
   // У неотправленного — одна галочка «отправлено», как в клиенте
   Map<String, dynamic>? get _status => pending != null ? const {'delivered': 0, 'read': 0, 'total': 1} : message.status;
 
-  Widget _meta(BuildContext context, Color color) {
+  Widget _meta(BuildContext context, Color color, {bool onPhoto = false}) {
     final status = _status;
     final forwards = message.forwardCount;
-    final markColor = mine ? color : Tokens.of(context).muted;
+    final markColor = mine || onPhoto ? color : Tokens.of(context).muted;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       // «Переслали N раз» — перед временем (.fwd-mark)
       if (forwards > 0) ...[
@@ -340,7 +345,7 @@ class _Bubble extends StatelessWidget {
       if (message.edited) ...[Text('изм.', style: uiText(11.5, 400, color, line: 16.33), textScaler: TextScaler.noScaling), const SizedBox(width: 4)],
       Text(_metaTime, style: tabular(uiText(11.5, 400, color, line: 16.33)), textScaler: TextScaler.noScaling),
       const SizedBox(width: 4),
-      if (mine && status != null) Ticks(status: status, color: const Color(0xD9FFFFFF)),
+      if (mine && status != null) Ticks(status: status, color: onPhoto ? Colors.white : const Color(0xD9FFFFFF)),
     ]);
   }
 
@@ -362,13 +367,14 @@ class _Bubble extends StatelessWidget {
     final forward = message.forward;
     final emojiOnly = !deleted && message.attachment == null && message.replyTo == null && forward == null && isEmojiOnly(message.text);
     final reactions = message.reactions;
-    Widget chips({bool card = false}) => Wrap(spacing: 4, runSpacing: 4, children: [
+    Widget chips({bool card = false, bool overlay = false}) => Wrap(spacing: 4, runSpacing: 4, children: [
           for (final r in reactions)
             _ReactionChip(
               reaction: r,
               mine: r.users.contains(account.userId),
               ownBubble: mine,
               card: card,
+              overlay: overlay,
               onTap: actions == null
                   ? null
                   : () => actions!.react(message.id, r.emoji),
@@ -413,7 +419,18 @@ class _Bubble extends StatelessWidget {
     final showName = group && !mine && first && !deleted;
     final bot = message.json['sender_is_bot'] == true;
     final blocks = deleted ? const <Block>[] : (bot ? parseBot(cleanText(message.text)) : parseMessage(cleanText(message.text)));
-    final attachment = deleted ? null : message.attachment;
+    // Пересланное вложение показывается так же, как своё
+    final att = deleted ? null : Att.of(message.attachment ?? forward?['attachment']);
+    final secretFile = att != null && att.encrypted && !att.expired ? att : null;
+    final shown = secretFile == null ? att : null;
+    final voice = shown != null && shown.isVoice ? shown : null;
+    final gif = shown?.gif;
+    final missing = shown == null || gif != null ? null : missingNote(shown);
+    final items = shown == null || voice != null || gif != null || missing != null ? const <Att>[] : shown.all;
+    final media = items.where((a) => a.isMedia).toList();
+    final files = items.where((a) => !a.isMedia && (a.url.isNotEmpty || a.unavailable != null)).toList();
+    // Пузырь, в котором нет ничего, кроме кадра: тот занимает его целиком, время ложится поверх
+    final bare = !deleted && message.text.isEmpty && message.replyTo == null && forward == null && (gif != null || (media.isNotEmpty && files.isEmpty));
     final preview = message.linkPreview;
     // Код и карточка ссылки идут краями пузыря: такой пузырь собирается из полос (.bubble-comp)
     final compound = !deleted && (preview != null || blocks.any((b) => b.code != null));
@@ -442,12 +459,31 @@ class _Bubble extends StatelessWidget {
           claim: claim,
           onTap: actions == null ? null : () => actions!.jump(message.replyTo!),
         ),
-      if (forward != null) _Forward(data: forward, mine: mine),
+      if (forward != null) _Forward(data: forward, mine: mine, attached: att != null && secretFile == null),
     ];
-    // Вложения показываются целиком на этапе 5 — пока их названием, чтобы ничего не пропадало из виду
-    final file = attachment == null
-        ? null
-        : Line((attachment['mime'] as String? ?? '').startsWith('image/') ? '🖼 ${attachment['name'] ?? 'Изображение'}' : '📎 ${attachment['name'] ?? 'Файл'}', style);
+    // Файлы секретных чатов расшифровываются на этапе секретных чатов — пока названием
+    final file = secretFile == null ? null : Line('🔒 ${secretFile.name.isEmpty ? 'Файл' : secretFile.name}', style);
+    Widget cards() => SizedBox(
+          width: 300,
+          // Карточки находят друг на друга на пиксель (margin -1)
+          height: 57.0 * files.length,
+          child: Stack(clipBehavior: Clip.none, children: [
+            for (final (i, a) in files.indexed)
+              Positioned(
+                left: 0,
+                top: 57.0 * i,
+                child: a.unavailable != null
+                    ? Line('Вложение не удалось получить', style.copyWith(color: color.withValues(alpha: .55), fontStyle: FontStyle.italic))
+                    : FileCard(account: account, att: a, mine: mine, claim: claim),
+              ),
+          ]),
+        );
+    Widget frames(double width, BorderRadius radius) => ClipRRect(
+          borderRadius: radius,
+          child: gif != null
+              ? GifBlock(gif: gif, width: width, height: width * gifSize(gif).height / gifSize(gif).width)
+              : MediaBlock(account: account, items: media, width: width, claim: claim, onOpen: (a) => actions?.open(message, a)),
+        );
     Widget text(Block block, bool last) => _RichText(
           runs: block.runs,
           style: style,
@@ -530,6 +566,8 @@ class _Bubble extends StatelessWidget {
             onTap: actions == null ? null : () => actions!.link(preview['url'] as String? ?? ''),
           ),
         if (file != null) Padding(padding: const EdgeInsets.fromLTRB(12, 4, 12, 4), child: file),
+        if (media.isNotEmpty || gif != null) frames(300, BorderRadius.zero),
+        if (files.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4), child: cards()),
         for (final (i, block) in blocks.indexed)
           if (block.code != null)
             _CodeBlock(code: block.code!, footer: i == blocks.length - 1, claim: claim)
@@ -542,6 +580,26 @@ class _Bubble extends StatelessWidget {
         if (showName) Padding(padding: const EdgeInsets.only(bottom: 2), child: name()),
         ...quoted,
         if (file != null) Padding(padding: const EdgeInsets.only(bottom: 2.54), child: file),
+        if (voice != null)
+          VoiceMessage(account: account, att: voice, mine: mine, messageId: message.id, meta: _meta(context, metaColor), claim: claim),
+        if (missing != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 2.54),
+            child: Opacity(
+              opacity: .55,
+              child: ExactLines(
+                line: 20.59,
+                child: Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: missing),
+                    if (reactions.isEmpty && blocks.isEmpty) WidgetSpan(child: SizedBox(width: _reserve, height: 1)),
+                  ]),
+                  style: style.copyWith(fontStyle: FontStyle.italic),
+                  textScaler: TextScaler.noScaling,
+                ),
+              ),
+            ),
+          ),
         if (deleted)
           Padding(
             padding: const EdgeInsets.only(bottom: 2.54),
@@ -564,6 +622,86 @@ class _Bubble extends StatelessWidget {
       ]);
     }
 
+    final attached = !compound && !bare && voice == null && (media.isNotEmpty || files.isNotEmpty || gif != null);
+    Widget? sized;
+    if (attached) {
+      // Пузырь с кадром или файлами: они идут краями пузыря, остальное — с обычными отступами
+      final framed = media.isNotEmpty || gif != null;
+      final width = !framed
+          ? null
+          : files.isNotEmpty
+              ? 314.0
+              : gif != null
+                  ? max(180.0, gifSize(gif).width)
+                  : mediaWidth(media, bare: false);
+      final head = showName || quoted.isNotEmpty;
+      const side = EdgeInsets.symmetric(horizontal: 12);
+      final column = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        if (showName) Padding(padding: const EdgeInsets.fromLTRB(12, 7, 12, 0), child: name()),
+        if (quoted.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.fromLTRB(12, showName ? 2 : 7, 12, 0),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: quoted),
+          ),
+        if (framed) ...[
+          if (showName && quoted.isEmpty) const SizedBox(height: 6),
+          if (forward != null) const SizedBox(height: 3),
+          frames(width!, head ? BorderRadius.zero : BorderRadius.only(topLeft: _radius.topLeft, topRight: _radius.topRight)),
+          if (files.isNotEmpty) const SizedBox(height: 5) else if (blocks.isNotEmpty) const SizedBox(height: 6),
+        ] else
+          SizedBox(height: !head ? 6 : (quoted.isEmpty ? 1 : 0)),
+        if (files.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 7), child: cards()),
+        for (final (i, block) in blocks.indexed)
+          Padding(
+            padding: side.copyWith(bottom: reactions.isNotEmpty && i == blocks.length - 1 ? 0 : (i == blocks.length - 1 ? 6.04 : 2.54)),
+            child: rich(block, i == blocks.length - 1),
+          ),
+        if (reactions.isNotEmpty) Padding(padding: EdgeInsets.fromLTRB(12, blocks.isEmpty ? 6 : 1, 12 + _reserve, 6), child: chips()),
+        if (reactions.isEmpty && blocks.isEmpty) SizedBox(height: framed && files.isEmpty ? 32 : 26),
+      ]);
+      sized = width == null ? IntrinsicWidth(child: column) : SizedBox(width: width, child: column);
+    }
+
+    if (bare) {
+      final single = gif != null || media.length == 1;
+      final inner = gif != null ? gifSize(gif).width : mediaWidth(media, bare: true);
+      // Кадр с хвостиком шире на 8 точек самого хвостика
+      final width = inner + (tail && single ? 8 : 0);
+      final radius = tail
+          ? BorderRadius.zero
+          : showName
+              ? BorderRadius.only(bottomLeft: _radius.bottomLeft, bottomRight: _radius.bottomRight)
+              : _radius;
+      Widget box = Container(
+        width: width,
+        decoration: BoxDecoration(
+            color: mine ? t.accentFill : t.bubbleBg, borderRadius: tail ? null : _radius, boxShadow: mine || tail ? null : t.bubbleShadow),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          if (showName) Padding(padding: const EdgeInsets.fromLTRB(12, 7, 12, 5), child: Align(alignment: Alignment.centerLeft, child: name())),
+          frames(width, radius),
+        ]),
+      );
+      if (tail) box = ClipPath(clipper: _PhotoTail(mine: mine, radius: _radius), child: box);
+      final picture = _Highlight(
+        serial: highlight,
+        radius: _radius,
+        child: Stack(children: [
+          box,
+          Positioned(
+            right: mine && tail ? 17 : 9,
+            bottom: 9,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(color: const Color(0x80000000), borderRadius: BorderRadius.circular(9)),
+              child: _meta(context, Colors.white, onPhoto: true),
+            ),
+          ),
+          if (reactions.isNotEmpty) Positioned(left: !mine && tail ? 16 : 8, right: 90, bottom: 8, child: chips(overlay: true)),
+        ]),
+      );
+      return tail ? Transform.translate(offset: Offset(mine ? 8 : -8, 0), child: picture) : picture;
+    }
+
     return _Highlight(
       serial: highlight,
       radius: _radius,
@@ -576,7 +714,9 @@ class _Bubble extends StatelessWidget {
             : null,
         clipBehavior: compound ? Clip.antiAlias : Clip.none,
         child: Stack(children: [
-          if (compound)
+          if (sized != null)
+            sized
+          else if (compound)
             // Карточка ссылки задаёт ширину пузыря, код — не уже 260
             preview != null
                 ? SizedBox(width: 300, child: body)
@@ -584,11 +724,12 @@ class _Bubble extends StatelessWidget {
           else
             Padding(
               // Без своего текста (только пересланное или вложение) время получает отдельное место снизу
-              padding: EdgeInsets.fromLTRB(12, 7, 12, !deleted && blocks.isEmpty ? 26 : 3.5),
+              padding: EdgeInsets.fromLTRB(12, 7, 12, !deleted && blocks.isEmpty && missing == null ? 26 : 3.5),
               child: IntrinsicWidth(child: body),
             ),
           // Рядом с реакциями время стоит выше — на середине их строки
-          if (!deleted)
+          // У голосового время стоит в строке под волной
+          if (!deleted && voice == null)
             Positioned(
               right: 12,
               bottom: endsCode ? 4 : (reactions.isEmpty || compound ? 4.3 : 10),
@@ -604,7 +745,10 @@ class _Bubble extends StatelessWidget {
 /// Реакция под текстом: эмодзи и сколько человек.
 class _ReactionChip extends StatefulWidget {
   const _ReactionChip(
-      {required this.reaction, required this.mine, required this.ownBubble, required this.card, required this.onTap, required this.claim, this.who});
+      {required this.reaction, required this.mine, required this.ownBubble, required this.card, required this.onTap, required this.claim, this.who, this.overlay = false});
+
+  /// Поверх кадра — на тёмной подложке.
+  final bool overlay;
 
   /// Откуда взять имена для подсказки.
   final ({AccountSession account, int messageId})? who;
@@ -710,7 +854,9 @@ class _ReactionChipState extends State<_ReactionChip> {
     final t = Tokens.of(context);
     final reaction = widget.reaction, mine = widget.mine, ownBubble = widget.ownBubble, card = widget.card;
     final onTap = widget.onTap, claim = widget.claim;
-    final (Color background, Color color) = card
+    final (Color background, Color color) = widget.overlay
+        ? (mine ? (Colors.white, t.accentFill) : (const Color(0x80000000), Colors.white))
+        : card
         ? (mine ? (t.accentFill, Colors.white) : (t.bubbleBg, t.text))
         : ownBubble
             ? (mine ? (Colors.white, t.accentFill) : (const Color(0x2E000000), Colors.white))
@@ -760,7 +906,10 @@ class _ReactionChipState extends State<_ReactionChip> {
 
 /// Шапка пересланного: «Переслано от …» и исходный текст.
 class _Forward extends StatelessWidget {
-  const _Forward({required this.data, required this.mine});
+  const _Forward({required this.data, required this.mine, this.attached = false});
+
+  /// Само вложение нарисовано следом — названием его подменять не нужно.
+  final bool attached;
 
   final Map<String, dynamic> data;
   final bool mine;
@@ -770,7 +919,7 @@ class _Forward extends StatelessWidget {
     final t = Tokens.of(context);
     final attachment = data['attachment'] as Map?;
     var text = data['text'] as String? ?? '';
-    if (text.isEmpty && attachment != null) text = '📎 ${attachment['name'] ?? 'Файл'}';
+    if (text.isEmpty && attachment != null && !attached) text = '📎 ${attachment['name'] ?? 'Файл'}';
     final color = mine ? Colors.white : t.accentInk;
     final name = uiText(13, 600, color, line: 18.46);
     return Padding(
@@ -1288,4 +1437,40 @@ class _Grain extends CustomPainter {
 
   @override
   bool shouldRepaint(_Grain old) => old.color != color;
+}
+
+/// Контур кадра с хвостиком: картинка обрезается по нему целиком (clip-path в flat-base.css).
+class _PhotoTail extends CustomClipper<Path> {
+  _PhotoTail({required this.mine, required this.radius});
+
+  final bool mine;
+  final BorderRadius radius;
+
+  @override
+  Path getClip(Size size) {
+    final w = size.width, h = size.height;
+    // Строится для своего сообщения (хвостик справа); чужое — зеркально
+    final tl = (mine ? radius.topLeft : radius.topRight).x;
+    final tr = (mine ? radius.topRight : radius.topLeft).x;
+    final bl = (mine ? radius.bottomLeft : radius.bottomRight).x;
+    Radius r(double v) => Radius.circular(v);
+    final path = Path()
+      ..moveTo(0, tl)
+      ..arcToPoint(Offset(tl, 0), radius: r(tl))
+      ..lineTo(w - tr - 8, 0)
+      ..arcToPoint(Offset(w - 8, tr), radius: r(tr))
+      ..lineTo(w - 7.55, h - 8.24)
+      ..lineTo(w - 6.34, h - 4.68)
+      ..lineTo(w - 4.54, h - 2.2)
+      ..lineTo(w - 2.37, h - .68)
+      ..lineTo(w, h)
+      ..lineTo(bl, h)
+      ..arcToPoint(Offset(0, h - bl), radius: r(bl))
+      ..close();
+    if (mine) return path;
+    return path.transform(Float64List.fromList([-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, w, 0, 0, 1]));
+  }
+
+  @override
+  bool shouldReclip(_PhotoTail old) => old.mine != mine || old.radius != radius;
 }
