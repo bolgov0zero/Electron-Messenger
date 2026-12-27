@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import '../core/format.dart';
+
 /// Что клиент сообщает серверу о компьютере: при входе (ключ устройства) и в client_info.
 /// Названия систем — как у Node (win32, darwin), их ждёт сервер.
 class SystemInfo {
@@ -17,6 +19,16 @@ class SystemInfo {
     final env = Platform.environment;
     final system = [env['ProgramFiles'] ?? r'C:\Program Files', env['ProgramFiles(x86)'] ?? r'C:\Program Files (x86)'];
     return system.any((dir) => exe.startsWith(dir.toLowerCase())) ? 'system' : 'profile';
+  }
+
+  /// Адрес сервера, заданный именем установщика (server.cfg рядом с приложением, только Windows).
+  String? get presetServer {
+    if (!Platform.isWindows) return null;
+    try {
+      return presetServerAddress(File('${File(Platform.resolvedExecutable).parent.path}\\server.cfg').readAsStringSync());
+    } on FileSystemException {
+      return null;
+    }
   }
 
   /// Часовой пояс для тихих часов на сервере (IANA); на Windows неизвестен — пустая строка.

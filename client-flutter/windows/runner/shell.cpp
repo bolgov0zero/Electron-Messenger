@@ -281,6 +281,13 @@ void Handle(const flutter::MethodCall<EncodableValue>& call, std::unique_ptr<flu
       ::SetWindowPos(window, nullptr, 0, 0, width, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
     result->Success();
+  } else if (method == "takeAutostart") {
+    // Автозапуск клиента на Electron (имя записи — его AppUserModelId) переходит к этому приложению
+    if (::RegGetValueW(HKEY_CURRENT_USER, kRunKey, L"Electron", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS &&
+        SetAutostart(true)) {
+      ::RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, L"Electron");
+    }
+    result->Success();
   } else if (method == "registerLinks") {
     RegisterLinks();
     result->Success();

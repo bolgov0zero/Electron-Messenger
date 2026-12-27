@@ -109,6 +109,22 @@ class MainFlutterWindow: NSWindow {
         entry[kSecValueData as String] = bytes.data
         let status = SecItemAdd(entry as CFDictionary, nil)
         result(status == errSecSuccess ? nil : FlutterError(code: "keychain", message: "запись: \(status)", details: nil))
+      case "electron":
+        // Пароль клиента на Electron — для переноса входа; система сама спросит разрешение
+        let query: [String: Any] = [
+          kSecClass as String: kSecClassGenericPassword,
+          kSecAttrService as String: "Electron Safe Storage",
+          kSecReturnData as String: true,
+        ]
+        var found: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &found)
+        if status == errSecSuccess, let data = found as? Data {
+          result(String(data: data, encoding: .utf8))
+        } else if status == errSecItemNotFound {
+          result(nil)
+        } else {
+          result(FlutterError(code: "keychain", message: "чтение: \(status)", details: nil))
+        }
       default:
         result(FlutterMethodNotImplemented)
       }

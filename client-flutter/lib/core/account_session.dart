@@ -23,7 +23,8 @@ import 'gif.dart';
 
 enum Phase { loading, signedOut, passwordChange, signedIn }
 
-const clientVersion = '4.0.0-dev';
+/// Установочные сборки задают версию сами (tool/package_*).
+const clientVersion = String.fromEnvironment('VERSION', defaultValue: '4.0.0-dev');
 
 /// Всё, что относится к одной учётной записи: вход, ключ устройства, соединение, список чатов.
 /// Правила входа и продления — как в client/src/app.js (keyRotate, refreshToken, logout, connectWS).
@@ -169,7 +170,7 @@ class AccountSession extends ChangeNotifier {
   /// Сохранённый вход показывается сразу (и без связи — из кэша), затем вход по ключу устройства, иначе окно входа.
   Future<void> start() async {
     final last = _decode(await store.read('last'));
-    lastServer = last['server'] as String? ?? '';
+    lastServer = last['server'] as String? ?? system.presetServer ?? '';
     lastUsername = last['username'] as String? ?? '';
     final saved = Session.fromJson(_decode(await store.read('session')));
     if (saved != null) {

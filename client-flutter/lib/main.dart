@@ -19,9 +19,11 @@ import 'core/downloads.dart';
 import 'platform/app_shell.dart';
 import 'platform/single_instance.dart';
 import 'core/chat_cache.dart';
+import 'core/electron_import.dart';
 import 'core/secret_store.dart';
 import 'core/update.dart';
 import 'platform/diag.dart';
+import 'platform/electron_secrets.dart';
 import 'platform/key_vault.dart';
 import 'platform/system_info.dart';
 import 'smoke.dart';
@@ -71,6 +73,25 @@ Future<void> main(List<String> args) async {
       ? PlainFileVault(File('${dir.path}${Platform.pathSeparator}vault.key'))
       : platformKeyVault(dir, log: diag.call));
   final system = SystemInfo.current();
+  // Переход с Electron: только в установочной сборке, которая заменяет прежний клиент, и только пока своих данных нет
+  const replaces = bool.fromEnvironment('REPLACES_ELECTRON');
+  final forced = smokeEnabled ? Platform.environment['CHAT_IMPORT_ELECTRON'] : null;
+  if (replaces || forced != null) {
+    final from = forced != null ? Directory(forced) : electronDataDir();
+    try {
+      final imported = await importElectron(
+        from: from,
+        to: dir,
+        decrypt: electronDecrypt(from, log: diag.call),
+        store: (folder) => FileSecretStore(folder, vault, log: diag.call),
+        log: diag.call,
+      );
+      if (imported && Platform.isWindows) await shellCall('takeAutostart');
+    } catch (e) {
+      diag.call('перенос из Electron не удался: $e');
+    }
+    appearance = Appearance(File('${dir.path}${Platform.pathSeparator}appearance.json'));
+  }
   final shell = AppShell(dir, log: diag.call, quiet: smokeEnabled && Platform.environment['CHAT_SMOKE_NOTIFY'] != '1');
   final env = Platform.environment;
   final updater = Updater.current = Updater(

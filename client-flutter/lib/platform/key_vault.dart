@@ -1,4 +1,5 @@
 // Где система хранит ключ к файлам клиента: Windows — DPAPI, macOS — связка ключей, Linux — Secret Service.
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
@@ -103,6 +104,28 @@ class KeychainVault implements KeyVault {
 }
 
 // ── Linux ──
+
+/// Пароль, которым другое приложение шифрует свои файлы (для переноса из клиента на Electron). null — записи нет.
+Future<String?> secretServicePassword(Map<String, String> attributes) async {
+  final bus = DBusClient.session();
+  try {
+    final service = DBusRemoteObject(bus, name: _secrets, path: DBusObjectPath('/org/freedesktop/secrets'));
+    final query = DBusDict(DBusSignature('s'), DBusSignature('s'), {for (final e in attributes.entries) DBusString(e.key): DBusString(e.value)});
+    final found = await service.callMethod('org.freedesktop.Secret.Service', 'SearchItems', [query], replySignature: DBusSignature('aoao'));
+    final unlocked = found.returnValues[0].asObjectPathArray().toList();
+    if (unlocked.isEmpty) return null;
+    final session = (await service.callMethod('org.freedesktop.Secret.Service', 'OpenSession',
+            [const DBusString('plain'), const DBusVariant(DBusString(''))], replySignature: DBusSignature('vo')))
+        .returnValues[1];
+    final item = DBusRemoteObject(bus, name: _secrets, path: unlocked.first);
+    final secret = await item.callMethod('org.freedesktop.Secret.Item', 'GetSecret', [session], replySignature: DBusSignature('(oayays)'));
+    return utf8.decode(secret.returnValues[0].asStruct()[2].asByteArray().toList());
+  } on DBusServiceUnknownException {
+    return null;
+  } finally {
+    await bus.close();
+  }
+}
 
 const _secrets = 'org.freedesktop.secrets';
 const _attributes = {'xdg:schema': 'com.corpchat.messenger.key', 'application': 'electron-messenger'};

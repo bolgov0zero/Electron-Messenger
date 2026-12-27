@@ -112,3 +112,11 @@ String? deepLinkTarget(String link) {
   final target = uri.queryParameters['u'];
   return target == null || target.isEmpty ? null : target;
 }
+
+/// Содержимое server.cfg: порт в имени файла отделяется дефисом, потому что двоеточие там недопустимо.
+String? presetServerAddress(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty) return null;
+  final m = RegExp(r'^(.+)-(\d{2,5})$').firstMatch(text);
+  return m == null ? text : '${m[1]}:${m[2]}';
+}
