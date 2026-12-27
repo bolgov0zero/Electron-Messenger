@@ -105,6 +105,14 @@ void main() {
     expect(find.text('9'), findsNothing);
   });
 
+  testWidgets('короткий список прижат к верху', (tester) async {
+    await show(tester);
+    await tester.pumpAndSettle();
+    final list = find.byType(SingleChildScrollView);
+    expect(tester.getSize(list).height, greaterThan(500));
+    expect(tester.getTopLeft(words('Бухгалтерия')).dy - tester.getTopLeft(list).dy, lessThan(80));
+  });
+
   testWidgets('комната открывает темы, тема — переписку, «назад» возвращает список', (tester) async {
     await show(tester);
     await tester.tap(find.text('Проект'));
