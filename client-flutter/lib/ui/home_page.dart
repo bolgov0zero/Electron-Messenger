@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/update.dart';
 import '../core/account_session.dart';
 import '../core/accounts.dart';
 import '../core/appearance.dart';
@@ -32,6 +33,7 @@ import 'announce.dart';
 import 'call_links.dart';
 import 'settings/panes.dart';
 import 'sidebar.dart';
+import 'update_dialog.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.account, this.accounts});
@@ -47,6 +49,16 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final _drawer = EmojiDrawer();
   final _nav = Nav();
+  StreamSubscription<UpdateWindow>? _updates;
+  final _shownWindows = <UpdateWindow>{};
+
+  // Окно обновления — одно каждого вида, сколько бы раз ни попросили
+  Future<void> _updateWindow(UpdateWindow window) async {
+    final updater = Updater.current;
+    if (updater == null || !mounted || !_shownWindows.add(window)) return;
+    await (window == UpdateWindow.forced ? forcedUpdateDialog(context, updater) : updateDialog(context, updater));
+    _shownWindows.remove(window);
+  }
   /// Над окном тащат файлы.
   var _dragging = false;
 
@@ -67,6 +79,7 @@ class _HomePageState extends State<HomePage> {
       if (mounted) showActionToast(context, text);
     });
     _opened = account.opened.listen((_) => _nav.open(SideTab.chats));
+    _updates = Updater.current?.windows.listen(_updateWindow);
     _secretRequests = account.secretRequests.listen((request) {
       if (mounted) unawaited(showSecretRequest(context, account, request));
     });
@@ -98,6 +111,14 @@ class _HomePageState extends State<HomePage> {
       _peek(true);
     } else if (parts.first == 'quit') {
       unawaited(AppShell.current?.quit());
+    } else if (parts.first == 'update') {
+      unawaited(Updater.current?.check());
+    } else if (parts.first == 'updateinstall') {
+      unawaited(Updater.current?.install());
+    } else if (parts.first == 'force') {
+      account.onForceUpdate?.call(smokeCommand.value!.substring(6));
+    } else if (parts.first == 'restart') {
+      account.onForceRestart?.call();
     } else if (parts.first == 'diag') {
       unawaited(diagDialog(context));
     } else if (parts.first == 'autostart') {
@@ -135,6 +156,7 @@ class _HomePageState extends State<HomePage> {
     _notices?.cancel();
     _secretRequests?.cancel();
     _opened?.cancel();
+    _updates?.cancel();
     _peekTimer?.cancel();
     _drawer.dispose();
     _nav.dispose();

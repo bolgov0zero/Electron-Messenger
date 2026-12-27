@@ -39,8 +39,9 @@ ThemeMode get smokeTheme => switch (Platform.environment['CHAT_SMOKE_THEME']) {
       _ => ThemeMode.system,
     };
 
-void runSmoke(Accounts accounts, GlobalKey shot) {
-  final env = Platform.environment;
+void runSmoke(Accounts accounts, GlobalKey shot, {bool relaunched = false}) {
+  // Перезапущенная копия унаследовала переменные: команды повторять не должна, иначе перезапускалась бы без конца
+  final env = relaunched ? (Map.of(Platform.environment)..remove('CHAT_SMOKE_DO')) : Platform.environment;
   final account = accounts.current.session;
   voiceMicrophone = _SmokeMicrophone.new;
   if (env['CHAT_SMOKE_GIF'] != null) gifApi = env['CHAT_SMOKE_GIF']!;

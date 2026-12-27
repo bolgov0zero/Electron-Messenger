@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/update.dart';
 import '../core/account_session.dart';
 import '../core/format.dart';
 import '../core/models.dart';
@@ -566,6 +567,16 @@ class _TabBar extends StatelessWidget {
   final SideTab tab;
   final ValueChanged<SideTab> onTab;
 
+  // Красная точка: вышло обновление (#update-badge)
+  Widget _badged(Widget icon) => ListenableBuilder(
+        listenable: Updater.current ?? const AlwaysStoppedAnimation(0),
+        builder: (context, _) => Stack(clipBehavior: Clip.none, children: [
+          icon,
+          if (Updater.current?.badge == true)
+            const Positioned(left: 17, top: -1.5, child: SizedBox(width: 7, height: 7, child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFFEF4444), shape: BoxShape.circle)))),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
@@ -579,7 +590,7 @@ class _TabBar extends StatelessWidget {
                 height: 52,
                 child: Column(children: [
                   const SizedBox(height: 8),
-                  Ic(icon, size: 21, color: color),
+                  if (value == SideTab.settings) _badged(Ic(icon, size: 21, color: color)) else Ic(icon, size: 21, color: color),
                   const SizedBox(height: 3),
                   Text(label, style: uiText(11, 500, color, line: 12), textScaler: TextScaler.noScaling),
                 ]),

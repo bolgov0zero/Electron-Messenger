@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/account_session.dart';
+import '../../core/update.dart';
 import '../../core/appearance.dart';
 import '../../core/format.dart';
 import '../../platform/app_shell.dart';
@@ -580,32 +581,62 @@ class ModulesPane extends StatelessWidget {
 class UpdatePane extends StatelessWidget {
   const UpdatePane({super.key});
 
+  static const _months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
   @override
   Widget build(BuildContext context) {
+    final updater = Updater.current;
+    return ListenableBuilder(listenable: updater ?? const AlwaysStoppedAnimation(0), builder: (context, _) => _pane(context, updater));
+  }
+
+  Widget _pane(BuildContext context, Updater? updater) {
     final t = Tokens.of(context);
-    return Blocks([
-      SettingsCard(children: [
-        Padding(
-          padding: const EdgeInsets.all(18),
-          child: Row(children: [
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(color: t.accentFill, borderRadius: BorderRadius.circular(16)),
-              child: const Center(child: Ic(AppIcon.bolt, size: 24, color: Colors.white)),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Установлена версия', style: uiText(12, 400, t.text2, line: 16), textScaler: TextScaler.noScaling),
-                Text(clientVersion, style: uiText(22, 700, t.text, line: 28), textScaler: TextScaler.noScaling),
-                Text('Приложение для компьютера', style: uiText(12, 400, t.text2, line: 16), textScaler: TextScaler.noScaling),
-              ]),
-            ),
+    final release = updater?.available;
+    final date = release?.published?.toLocal();
+    Text text(String value, TextStyle style) => Text(value, style: style, textScaler: TextScaler.noScaling);
+    final head = Padding(
+      padding: const EdgeInsets.all(18),
+      child: Row(children: [
+        Container(
+          width: 52,
+          height: 52,
+          decoration: BoxDecoration(color: t.accentFill, borderRadius: BorderRadius.circular(16)),
+          child: const Center(child: Ic(AppIcon.bolt, size: 24, color: Colors.white)),
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            text(release == null ? 'Установлена версия' : 'Доступна новая версия${date == null ? '' : ' · ${date.day} ${_months[date.month - 1]}'}', uiText(12, 400, t.text2, line: 16)),
+            text(release?.version ?? clientVersion, uiText(22, 700, t.text, line: 28)),
+            text(release == null ? 'Приложение для компьютера' : 'Сейчас стоит $clientVersion', uiText(12, 400, t.text2, line: 16)),
           ]),
         ),
+        const SizedBox(width: 16),
+        if (release != null)
+          SettingsButton('Установить', icon: AppIcon.download, kind: ButtonKind.solid, onTap: updater!.offer)
+        else ...[
+          text(updater?.status ?? '', uiText(12, 400, t.muted, line: 16)),
+          const SizedBox(width: 12),
+          SettingsButton(updater?.checking == true ? 'Проверяю…' : 'Проверить', onTap: updater == null || updater.checking ? null : updater.check),
+        ],
       ]),
-      const SettingsHint('Новый клиент пока не обновляется сам: это часть перехода с нынешнего клиента.'),
+    );
+    return Blocks([
+      SettingsCard(children: [
+        head,
+        if (release != null && release.notes.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            child: Text.rich(
+              TextSpan(style: uiText(12.5, 400, t.text2, line: 21), children: [
+                TextSpan(text: 'Что нового. ', style: uiText(12.5, 700, t.text, line: 21)),
+                TextSpan(text: release.notes),
+              ]),
+              textScaler: TextScaler.noScaling,
+            ),
+          ),
+      ]),
+      SettingsHint(release != null ? 'Загрузка и установка идут в отдельном окне с прогрессом.' : 'Приложение само проверяет обновления после запуска и дальше каждые два часа.'),
     ]);
   }
 }

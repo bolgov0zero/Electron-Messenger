@@ -20,6 +20,7 @@ import 'platform/app_shell.dart';
 import 'platform/single_instance.dart';
 import 'core/chat_cache.dart';
 import 'core/secret_store.dart';
+import 'core/update.dart';
 import 'platform/diag.dart';
 import 'platform/key_vault.dart';
 import 'platform/system_info.dart';
@@ -47,12 +48,21 @@ Future<void> main(List<String> args) async {
   // Одна копия на папку данных: две по очереди меняли бы ключ устройства, и сервер отозвал бы его как украденный.
   // Повторный запуск показывает уже открытое окно
   final lock = File('${dir.path}${Platform.pathSeparator}lock').openSync(mode: FileMode.append);
-  try {
-    lock.lockSync();
-  } on FileSystemException {
-    stdout.writeln('клиент уже запущен');
-    await wakeInstance(dir, args);
-    exit(0);
+  // Перезапуск после обновления и по команде: прежняя копия ещё закрывается, ждём, пока отпустит замок
+  final relaunched = args.contains('--after-update') || args.contains('--restart');
+  for (var attempt = 0;; attempt++) {
+    try {
+      lock.lockSync();
+      break;
+    } on FileSystemException {
+      if (relaunched && attempt < 75) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        continue;
+      }
+      stdout.writeln('клиент уже запущен');
+      await wakeInstance(dir, args);
+      exit(0);
+    }
   }
   _held.add(lock);
   final diag = Diag(dir);
@@ -62,6 +72,15 @@ Future<void> main(List<String> args) async {
       : platformKeyVault(dir, log: diag.call));
   final system = SystemInfo.current();
   final shell = AppShell(dir, log: diag.call, quiet: smokeEnabled && Platform.environment['CHAT_SMOKE_NOTIFY'] != '1');
+  final env = Platform.environment;
+  final updater = Updater.current = Updater(
+    dir: dir,
+    version: clientVersion,
+    log: diag.call,
+    quit: shell.quit,
+    releasesUrl: smokeEnabled ? env['CHAT_SMOKE_RELEASES'] : null,
+    dryRun: smokeEnabled && env['CHAT_SMOKE_INSTALL'] == 'dry',
+  );
   final accounts = Accounts(
     dir: dir,
     create: (folder) {
@@ -77,6 +96,8 @@ Future<void> main(List<String> args) async {
 
       session = AccountSession(store: FileSecretStore(folder, vault, log: diag.call), cache: ChatCache(folder), system: system, log: log);
       shell.attach(session);
+      session.onForceUpdate = (url) => unawaited(updater.force(url, report: session.reportUpdate, notice: session.notice));
+      session.onForceRestart = () => unawaited(updater.relaunch('--restart'));
       return session;
     },
     log: diag.call,
@@ -112,5 +133,7 @@ Future<void> main(List<String> args) async {
   runApp(RepaintBoundary(key: shot, child: capturing ? AbsorbPointer(child: app) : app));
   await shell.start(accounts);
   await serveInstance(dir, (_) => unawaited(shellCall('show')));
-  if (smokeEnabled) runSmoke(accounts, shot);
+  // Проверка без человека к GitHub не обращается
+  if (!smokeEnabled || updater.releasesUrl != null) updater.schedule();
+  if (smokeEnabled) runSmoke(accounts, shot, relaunched: relaunched);
 }

@@ -10,6 +10,15 @@ class SystemInfo {
   final String osUser;
   final String osRelease;
 
+  /// Куда поставлено приложение на Windows («для всех» или в профиль) — для админки.
+  String? get installScope {
+    if (!Platform.isWindows) return null;
+    final exe = Platform.resolvedExecutable.toLowerCase();
+    final env = Platform.environment;
+    final system = [env['ProgramFiles'] ?? r'C:\Program Files', env['ProgramFiles(x86)'] ?? r'C:\Program Files (x86)'];
+    return system.any((dir) => exe.startsWith(dir.toLowerCase())) ? 'system' : 'profile';
+  }
+
   /// Часовой пояс для тихих часов на сервере (IANA); на Windows неизвестен — пустая строка.
   String get timeZone {
     if (Platform.isWindows) return '';

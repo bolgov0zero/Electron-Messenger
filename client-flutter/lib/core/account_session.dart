@@ -52,6 +52,14 @@ class AccountSession extends ChangeNotifier {
   /// Уведомление системы (заголовок, текст, чат) и звук нового сообщения: показывает оболочка приложения.
   void Function(String title, String body, int? chatId)? onAlert;
   void Function()? onBeep;
+  /// Команды из админки: обновиться (адрес файла прислал сервер) и перезапуститься.
+  void Function(String? url)? onForceUpdate;
+  void Function()? onForceRestart;
+
+  /// Ход дистанционного обновления — в админку.
+  void reportUpdate(int percent, String status, String? error) => _socket?.send({'type': 'update_progress', 'pct': percent, 'status': status, 'error': error});
+
+  void notice(String text) => _notices.add(text);
   final void Function(String message)? log;
 
   Phase phase = Phase.loading;
@@ -501,7 +509,7 @@ class AccountSession extends ChangeNotifier {
       'hostname': system.name,
       'osPlatform': system.os,
       'osRelease': system.osRelease,
-      'installScope': null,
+      'installScope': system.installScope,
     });
   }
 
@@ -1424,6 +1432,10 @@ class AccountSession extends ChangeNotifier {
       unawaited(loadPeople());
       unawaited(loadSpaces());
       _reloadSoon();
+    } else if (type == 'force_update') {
+      onForceUpdate?.call(event['downloadUrl'] as String?);
+    } else if (type == 'force_restart') {
+      onForceRestart?.call();
     } else if (type == 'folders_changed') {
       _foldersChanged();
     } else if (type == 'blocks_changed') {

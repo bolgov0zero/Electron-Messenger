@@ -1,6 +1,7 @@
 // Разделы настроек в боковой панели (.cs-nav): значок в квадрате, название и текущее значение под ним.
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/update.dart';
 import '../../core/account_session.dart';
 import '../../core/appearance.dart';
 import '../design/controls.dart';
@@ -51,12 +52,15 @@ class SettingsList extends StatelessWidget {
       case SettingsSection.folders:
         return account.folders.isEmpty ? 'папки чатов' : '${account.folders.length} ${_plural(account.folders.length, 'папка', 'папки', 'папок')}';
       case SettingsSection.update:
-        return 'версия $clientVersion';
+        final release = Updater.current?.available;
+        return release != null ? 'есть версия ${release.version}' : 'версия $clientVersion';
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Updater.current ?? const AlwaysStoppedAnimation(0), builder: (context, _) => _list(context));
+
+  Widget _list(BuildContext context) {
     final t = Tokens.of(context);
     Widget item(SettingsSection s) {
       final active = nav.section == s;
@@ -87,6 +91,8 @@ class SettingsList extends StatelessWidget {
                   Line(_meta(s), uiText(11.5, 400, active ? t.text : t.text2, line: 15)),
                 ]),
               ),
+              if (s == SettingsSection.update && Updater.current?.available != null)
+                Container(width: 8, height: 8, margin: const EdgeInsets.only(left: 8), decoration: BoxDecoration(color: t.accent, shape: BoxShape.circle)),
             ]),
           ),
         ),
