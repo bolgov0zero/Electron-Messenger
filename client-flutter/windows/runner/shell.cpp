@@ -192,6 +192,19 @@ bool SetAutostart(bool on) {
                            static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
 }
 
+// electron-messenger://call?u=… открывает это приложение (как setAsDefaultProtocolClient у Electron)
+bool RegisterLinks() {
+  wchar_t exe[MAX_PATH] = {};
+  ::GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  const std::wstring root = L"Software\\Classes\\electron-messenger";
+  const std::wstring command = L"\"" + std::wstring(exe) + L"\" \"%1\"";
+  const auto set = [](const std::wstring& key, const wchar_t* name, const std::wstring& value) {
+    return ::RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), name, REG_SZ, value.c_str(),
+                             static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+  };
+  return set(root, nullptr, L"URL:Electron Messenger") && set(root, L"URL Protocol", L"") && set(root + L"\\shell\\open\\command", nullptr, command);
+}
+
 void Handle(const flutter::MethodCall<EncodableValue>& call, std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
   const auto* args = call.arguments() ? std::get_if<EncodableMap>(call.arguments()) : nullptr;
   const std::string& method = call.method_name();
@@ -267,6 +280,9 @@ void Handle(const flutter::MethodCall<EncodableValue>& call, std::unique_ptr<flu
       const int width = std::max(static_cast<int>(r.right - r.left + Number(args, "delta", 0) * scale), static_cast<int>(400 * scale));
       ::SetWindowPos(window, nullptr, 0, 0, width, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
+    result->Success();
+  } else if (method == "registerLinks") {
+    RegisterLinks();
     result->Success();
   } else if (method == "autostart") {
     result->Success(EncodableValue(Autostart()));

@@ -18,7 +18,6 @@ import '../core/uploads.dart';
 import '../platform/open_url.dart';
 import '../smoke.dart';
 import 'attachments.dart' show attImage;
-import 'call_links.dart';
 import 'call_ui.dart';
 import 'chat_row.dart' show ChatAvatar;
 import 'chat_menu.dart';

@@ -132,7 +132,16 @@ Future<void> main(List<String> args) async {
   final capturing = smokeEnabled && Platform.environment.containsKey('CHAT_SMOKE_SHOT') && !Platform.environment.containsKey('CHAT_SMOKE_MOUSE');
   runApp(RepaintBoundary(key: shot, child: capturing ? AbsorbPointer(child: app) : app));
   await shell.start(accounts);
-  await serveInstance(dir, (_) => unawaited(shellCall('show')));
+  // Повторный запуск показывает окно; со ссылкой electron-messenger:// — ещё и открывает звонок
+  String? linkIn(List<String> args) => args.where((a) => a.startsWith('electron-messenger://')).firstOrNull;
+  await serveInstance(dir, (args) {
+    final link = linkIn(args);
+    unawaited(link != null ? shell.openLink(link) : shellCall('show'));
+  });
+  final link = linkIn(args);
+  if (link != null) unawaited(shell.openLink(link));
+  // Сборка для разработки не забирает ссылки у установленного клиента
+  if (!clientVersion.contains('-dev') || (smokeEnabled && env['CHAT_SMOKE_PROTOCOL'] == '1')) unawaited(shell.registerLinks());
   // Проверка без человека к GitHub не обращается
   if (!smokeEnabled || updater.releasesUrl != null) updater.schedule();
   if (smokeEnabled) runSmoke(accounts, shot, relaunched: relaunched);

@@ -14,6 +14,11 @@ class AppDelegate: FlutterAppDelegate {
     return .terminateNow
   }
 
+  // electron-messenger://… из браузера; схему объявляет установочная сборка (tool/package_mac.sh)
+  override func application(_ application: NSApplication, open urls: [URL]) {
+    if let url = urls.first { (mainFlutterWindow as? MainFlutterWindow)?.shell?.open(link: url.absoluteString) }
+  }
+
   override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     (mainFlutterWindow as? MainFlutterWindow)?.shell?.show()
     return false

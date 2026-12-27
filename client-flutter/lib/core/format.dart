@@ -97,3 +97,18 @@ String previewText(Map<String, dynamic>? message) {
   text = text.replaceAll(RegExp(r'\s*\n\s*'), ' ');
   return text.length > 40 ? '${text.substring(0, 40)}…' : text;
 }
+
+/// Токен из ссылки на звонок этого сервера (/k/…): такая ссылка открывается звонком, а не браузером.
+String? callLinkToken(String url, String siteUrl) {
+  final uri = Uri.tryParse(url), site = Uri.tryParse(siteUrl);
+  if (uri == null || site == null || !uri.hasScheme || uri.scheme != site.scheme || uri.host != site.host || uri.port != site.port) return null;
+  return RegExp(r'^/k/([\w-]{16,100})/?$').firstMatch(uri.path)?.group(1);
+}
+
+/// Адрес из «Открыть в приложении» на странице звонка: electron-messenger://call?u=<адрес страницы>.
+String? deepLinkTarget(String link) {
+  final uri = Uri.tryParse(link);
+  if (uri == null || uri.scheme != 'electron-messenger' || uri.host != 'call') return null;
+  final target = uri.queryParameters['u'];
+  return target == null || target.isEmpty ? null : target;
+}

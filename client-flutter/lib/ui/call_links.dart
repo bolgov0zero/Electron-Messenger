@@ -20,13 +20,6 @@ const _warnings = {
 const _warn = Color(0xFFC98A12);
 const _trashIcon = AppIcon('<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>');
 
-/// Токен из ссылки на звонок этого сервера (/k/…): такая ссылка открывается звонком, а не браузером.
-String? callLinkToken(String url, String siteUrl) {
-  final uri = Uri.tryParse(url), site = Uri.tryParse(siteUrl);
-  if (uri == null || site == null || !uri.hasScheme || uri.scheme != site.scheme || uri.host != site.host || uri.port != site.port) return null;
-  return RegExp(r'^/k/([\w-]{16,100})/?$').firstMatch(uri.path)?.group(1);
-}
-
 Future<void> callLinksDialog(BuildContext context, AccountSession account) => showWindow<void>(context, (_) => _CallLinks(account: account));
 
 class _CallLinks extends StatefulWidget {

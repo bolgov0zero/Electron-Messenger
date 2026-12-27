@@ -10,6 +10,8 @@ import 'package:flutter/widgets.dart';
 import '../core/account_session.dart';
 import '../core/accounts.dart';
 import '../core/appearance.dart';
+import '../core/format.dart';
+import '../core/socket.dart';
 import 'sound.dart';
 
 const _channel = MethodChannel('app/shell');
@@ -67,6 +69,8 @@ class AppShell with WidgetsBindingObserver {
     }
     final state = await shellCall<Map>('start', {'bounds': bounds is Map ? bounds : null, 'minWidth': appearance.hideSidebar ? 400 : 1000, 'minHeight': 700});
     _taskbarDark = state?['taskbarDark'] != false;
+    final link = state?['link'];
+    if (link is String) unawaited(openLink(link));
     WidgetsBinding.instance.addObserver(this);
     accounts.addListener(_update);
     await _tray();
@@ -80,6 +84,9 @@ class AppShell with WidgetsBindingObserver {
         await shellCall('show');
       case 'quit':
         await quit();
+      case 'link':
+        final link = args['url'];
+        if (link is String) unawaited(openLink(link));
       case 'notification':
         final target = _alerts.remove((args['id'] as num?)?.toInt());
         await shellCall('show');
@@ -103,6 +110,29 @@ class AppShell with WidgetsBindingObserver {
         await _icon();
     }
     return null;
+  }
+
+  /// Ссылка electron-messenger:// — вход в звонок на сервере открытой учётной записи.
+  Future<void> openLink(String link) async {
+    final target = deepLinkTarget(link);
+    if (target == null) return;
+    await shellCall('show');
+    // Приложение может ещё входить в учётную запись: ждём до двадцати секунд
+    for (var i = 0; i < 40; i++) {
+      final session = _accounts?.current.session;
+      if (session != null && session.phase == Phase.signedIn && session.link == LinkState.online && session.calls.enabled) break;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    final session = _accounts?.current.session;
+    if (session == null || session.phase != Phase.signedIn) return;
+    final token = callLinkToken(target, session.siteUrl);
+    if (token == null) return session.notice('Эта ссылка с другого сервера. Войдите на нужный сервер и откройте её снова');
+    await session.calls.joinLink(token);
+  }
+
+  /// Windows: записать в реестр, что такие ссылки открывает это приложение.
+  Future<void> registerLinks() async {
+    if (Platform.isWindows) await shellCall('registerLinks');
   }
 
   Future<void> quit() async {

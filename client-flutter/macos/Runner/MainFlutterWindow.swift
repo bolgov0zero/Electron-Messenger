@@ -425,6 +425,13 @@ final class ShellChannel: NSObject, NSWindowDelegate, UNUserNotificationCenterDe
     window.minSize = NSSize(width: min(args["minWidth"] as? Double ?? 1000, area.width), height: min(args["minHeight"] as? Double ?? 700, area.height))
   }
 
+  private var pendingLink: String?
+  private var started = false
+
+  func open(link: String) {
+    if started { channel.invokeMethod("link", arguments: ["url": link]) } else { pendingLink = link }
+  }
+
   @objc private func openFromTray() { channel.invokeMethod("activate", arguments: nil) }
   @objc private func quitFromTray() { channel.invokeMethod("quit", arguments: nil) }
 
@@ -502,7 +509,12 @@ final class ShellChannel: NSObject, NSWindowDelegate, UNUserNotificationCenterDe
         // Монитор могли отключить: вне экранов окно не ставим
         if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) { window?.setFrame(frame, display: true) }
       }
-      result([:] as [String: Any])
+      var state: [String: Any] = [:]
+      // Ссылка, по которой приложение запустили, приходит раньше, чем Dart готов её принять
+      if let link = pendingLink { state["link"] = link }
+      pendingLink = nil
+      started = true
+      result(state)
     case "tray":
       tray(args)
       result(nil)
