@@ -29,6 +29,9 @@ pb "Add :CFBundleURLTypes:0:CFBundleURLName string Electron"
 pb "Add :CFBundleURLTypes:0:CFBundleURLSchemes array"
 pb "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string electron-messenger"
 
+# Список своих файлов: всё остальное, оставшееся в пакете от прежнего клиента, приложение удалит при запуске
+(cd "$app/Contents" && find . \( -type f -o -type l \) | sed 's|^\./||' >Resources/bundle.lst && echo Resources/bundle.lst >>Resources/bundle.lst)
+
 # Сначала вложенные библиотеки, потом само приложение с его правами
 codesign --force --deep --sign - "$app"
 codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$app"

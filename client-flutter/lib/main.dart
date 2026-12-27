@@ -19,6 +19,7 @@ import 'core/downloads.dart';
 import 'platform/app_shell.dart';
 import 'platform/single_instance.dart';
 import 'core/chat_cache.dart';
+import 'core/electron_cleanup.dart';
 import 'core/electron_import.dart';
 import 'core/ha.dart';
 import 'core/secret_store.dart';
@@ -89,8 +90,20 @@ Future<void> main(List<String> args) async {
         log: diag.call,
       );
       if (imported && Platform.isWindows) await shellCall('takeAutostart');
+      // Метка переживает неудачную уборку: занятые файлы удалятся при следующем запуске
+      final pending = File('${dir.path}${Platform.pathSeparator}electron-cleanup');
+      if (imported) await pending.writeAsString('');
+      if (await pending.exists()) {
+        unawaited(cleanElectronData(from, log: diag.call).then((clean) async {
+          if (clean) await pending.delete();
+        }));
+      }
     } catch (e) {
       diag.call('перенос из Electron не удался: $e');
+    }
+    if (replaces && Platform.isMacOS) {
+      final program = File(Platform.resolvedExecutable);
+      unawaited(cleanBundle(program.parent.parent, executable: 'MacOS/${program.uri.pathSegments.last}', log: diag.call));
     }
     appearance = Appearance(File('${dir.path}${Platform.pathSeparator}appearance.json'));
   }
