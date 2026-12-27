@@ -232,6 +232,8 @@ router.post('/secret', authMiddleware, async (req, res) => {
     WHERE c.type = 'direct' AND c.is_secret = 1 LIMIT 1
   `, req.user.id, targetId);
   if (existing) {
+    // Открыл заново — прежняя отметка «удалил» больше не действует
+    await dal.run('UPDATE chat_members SET hidden_at = NULL WHERE chat_id = ? AND user_id = ?', existing.id, req.user.id);
     const existingChat = await dal.get('SELECT * FROM chats WHERE id = ?', existing.id);
     return res.json({ ...await enrichChat(existingChat, req.user.id), created: false });
   }
@@ -504,21 +506,24 @@ router.delete('/:id', authMiddleware, async (req, res) => {
   if (!(await dal.get('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?', id, req.user.id)))
     return res.status(403).json({ error: 'Not a member' });
   if (chat.is_secret) {
-    // «Удалить» в секретном чате по смыслу — отключение ИМЕННО ЭТОГО устройства
-    // (не аккаунта целиком, см. device_id): другие устройства того же пользователя
-    // ключ не теряют. hidden_at здесь не используется вовсе — секретный чат виден
-    // в списке всегда, клиент сам решает, показывать пиксели или расшифрованное.
-    // Учитываются только ОДОБРЕННЫЕ устройства — неодобренное (видевшее только
-    // пиксели) ни на что не влияет и просто пропадёт вместе с чатом.
+    // «Удалить» в секретном чате отключает это устройство: другие устройства того же человека ключ не теряют.
+    // Но чат, который удалили оба участника, стирается целиком, даже если в списке остались устройства с ключом:
+    // переустановленное приложение или очищенный браузер сами оттуда не пропадают, и чат жил бы вечно, а новый
+    // секретный чат с тем же человеком открывал бы его, где подтвердить вход уже некому.
+    // hidden_at — отметка «этот участник удалил чат»: в списке секретный чат виден и с ней. Снимается новым
+    // сообщением и возвращением человека в чат (открыл заново, выдал или ввёл код)
     const deviceId = req.query.device_id;
     if (!deviceId) return res.status(400).json({ error: 'Missing device_id' });
     await dal.run('DELETE FROM secret_chat_devices WHERE chat_id = ? AND user_id = ? AND device_id = ?', id, req.user.id, deviceId);
-    const remaining = (await dal.get('SELECT COUNT(*) as c FROM secret_chat_devices WHERE chat_id = ?', id)).c;
-    if (remaining === 0) {
+    await dal.run('UPDATE chat_members SET hidden_at = unixepoch() WHERE chat_id = ? AND user_id = ?', id, req.user.id);
+    const devices = (await dal.get('SELECT COUNT(*) as c FROM secret_chat_devices WHERE chat_id = ?', id)).c;
+    const keeping = (await dal.get('SELECT COUNT(*) as c FROM chat_members WHERE chat_id = ? AND hidden_at IS NULL', id)).c;
+    if (devices === 0 || keeping === 0) {
       const allMembers = await dal.all('SELECT user_id FROM chat_members WHERE chat_id = ?', id);
+      await deleteChatFiles(id);
       await dal.run('DELETE FROM chats WHERE id = ?', id);
       allMembers.forEach(({ user_id }) => sendTo(user_id, { type: 'chat_deleted', chat_id: id }));
-      logAudit(req, 'security', 'Секретный чат удалён безвозвратно', `оба участника отключили все устройства, чат #${id}`);
+      logAudit(req, 'security', 'Секретный чат удалён безвозвратно', `${keeping === 0 ? 'удалили оба участника' : 'не осталось устройств с ключом'}, чат #${id}`);
     } else {
       sendTo(req.user.id, { type: 'reload_chats' });
     }

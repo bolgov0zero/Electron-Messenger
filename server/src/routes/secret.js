@@ -49,6 +49,8 @@ async function requireSecretMember(req, res, next) {
   req.secretChat = chat;
   next();
 }
+// Выдаёт или вводит код — значит, чатом снова пользуется: отметка «удалил» снимается (см. DELETE /chats/:id)
+const stays = (chatId, userId) => dal.run('UPDATE chat_members SET hidden_at = NULL WHERE chat_id = ? AND user_id = ?', chatId, userId);
 
 // Расшифрованное устройство создаёт код доступа для собеседника
 router.post('/:chatId/grants', authMiddleware, requireSecretMember, async (req, res) => {
@@ -63,6 +65,7 @@ router.post('/:chatId/grants', authMiddleware, requireSecretMember, async (req, 
   const own = LOOKUP_RE.test(String(req.body.code_lookup || ''));
   const code = own ? null : genCode();
   const expiresAt = Math.floor(Date.now() / 1000) + CODE_TTL_SEC;
+  await stays(chatId, req.user.id);
   const result = await dal.run(`INSERT INTO secret_grants (chat_id, granter_user_id, granter_device_id, code_hash, expires_at)
     VALUES (?, ?, ?, ?, ?)`, chatId, req.user.id, device_id, own ? 'v2:' + req.body.code_lookup : hashCode(code), expiresAt);
   res.json({ grant_id: result.lastInsertRowid, ...(own ? { v: 2 } : { code }), expires_in: CODE_TTL_SEC });
@@ -81,6 +84,7 @@ router.post('/:chatId/grants/redeem', authMiddleware, requireSecretMember, async
   if (!grant) return res.status(404).json({ error: 'Код не найден или истёк' });
   if (grant.granter_user_id === req.user.id) return res.status(403).json({ error: 'Нельзя ввести собственный код' });
   const ip = req.ip || null;   // его видит подтверждающий: подделать заголовком нельзя
+  await stays(chatId, req.user.id);
   const requestId = await dal.tx(() => (async () => {
     const r = await dal.run(`INSERT INTO secret_key_requests
       (chat_id, requester_user_id, requester_device_id, requester_device_label, requester_platform, ephemeral_pubkey, code_hash, expires_at, requester_ip)
@@ -142,6 +146,7 @@ router.post('/:chatId/requests/:requestId/complete', authMiddleware, requireSecr
     VALUES (?, ?, ?, ?, ?)
   `, chatId, req.user.id, reqRow.requester_device_id, reqRow.requester_device_label, reqRow.requester_platform);
   await dal.run('DELETE FROM secret_key_requests WHERE id = ?', reqRow.id);
+  await stays(chatId, req.user.id);
   sendTo(req.user.id, { type: 'reload_chats' });
   res.json({ ok: true });
 });
