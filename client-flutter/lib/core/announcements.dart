@@ -14,6 +14,8 @@ class Announcements extends ChangeNotifier {
   Map<String, dynamic> rights = const {};
   bool _flag(String key) => rights[key] != null && rights[key] != false && rights[key] != 0;
   bool get allowed => _flag('is_admin') || _flag('is_manager') || _flag('can_announce');
+  /// Ссылки на видеозвонок: администратору всегда, остальным включает администратор.
+  bool get callLinksAllowed => _flag('is_admin') || _flag('can_call_links');
 
   /// Текст всплывающего объявления, которое ещё не закрыли.
   String? popup;

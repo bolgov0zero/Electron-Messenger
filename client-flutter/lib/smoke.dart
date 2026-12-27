@@ -117,6 +117,19 @@ void runSmoke(Accounts accounts, GlobalKey shot) {
     if (after == null) return;
     Timer(Duration(seconds: after), () async => stdout.writeln('SMOKE подтверждение: ${await account.secrets.approve(request) ?? 'готово'}'));
   });
+  var callState = '';
+  account.addListener(() {
+    final c = account.calls.call, inc = account.calls.incoming;
+    final state = c != null ? '${c.phase} mic=${c.mic} cam=${c.cam} ${c.peerName}' : inc != null ? 'входящий ${inc['call_id']}' : '';
+    if (state == callState) return;
+    callState = state;
+    stdout.writeln('SMOKE звонок: ${state.isEmpty ? 'нет' : state}');
+    // «answer:…» из CHAT_SMOKE_ANSWER — ответить на первый входящий
+    if (inc != null && c == null && env['CHAT_SMOKE_ANSWER'] != null) {
+      Timer(const Duration(seconds: 3), () => smokeCommand.value = 'answer:${env['CHAT_SMOKE_ANSWER']}');
+    }
+  });
+  account.notices.listen((text) => stdout.writeln('SMOKE уведомление: $text'));
   account.events.listen((e) {
     if (e['type'] != 'message') return;
     final m = e['message'] as Map<String, dynamic>;
@@ -171,4 +184,29 @@ class _SmokeMicrophone implements Microphone {
 
   @override
   Future<void> dispose() async {}
+}
+
+/// Проверка без человека для окон звонка: снимок окна раз в две секунды в файл из переменной [shot] и
+/// команды из переменной [play] (через «;», первая через три секунды).
+Widget smokeWindow(Widget app, {required String shot, required String play, required void Function(String command) run, bool Function()? when}) {
+  if (!smokeEnabled) return app;
+  final env = Platform.environment;
+  final key = GlobalKey();
+  final path = env[shot];
+  if (path != null) {
+    Timer.periodic(const Duration(seconds: 2), (_) async {
+      final boundary = key.currentContext?.findRenderObject();
+      if (boundary is! RenderRepaintBoundary || when?.call() == false) return;
+      try {
+        final png = await (await boundary.toImage(pixelRatio: 2)).toByteData(format: ui.ImageByteFormat.png);
+        File(path).writeAsBytesSync(png!.buffer.asUint8List());
+      } catch (_) {
+        // окно ещё ничего не нарисовало
+      }
+    });
+  }
+  for (final (i, command) in (env[play] ?? '').split(';').where((c) => c.isNotEmpty).indexed) {
+    Timer(Duration(seconds: 5 + i * 3), () => run(command));
+  }
+  return RepaintBoundary(key: key, child: app);
 }

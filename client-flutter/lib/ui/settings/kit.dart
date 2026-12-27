@@ -335,3 +335,77 @@ class SettingsHint extends StatelessWidget {
         child: Text(text, style: uiText(12, 400, Tokens.of(context).muted, line: 17), textScaler: TextScaler.noScaling),
       );
 }
+
+/// Выпадающий список настроек (.cl-sel): высота 32, радиус 12.
+class SettingsSelect<T> extends StatefulWidget {
+  const SettingsSelect({super.key, required this.width, required this.options, required this.value, required this.onChanged, this.height = 32, this.fit = false});
+
+  /// Ширина по самому длинному варианту, как у select в браузере.
+  final bool fit;
+
+  /// Наибольшая ширина, если [fit]; иначе ширина поля.
+  final double width, height;
+  final List<(String, T)> options;
+  final T value;
+  final ValueChanged<T> onChanged;
+
+  @override
+  State<SettingsSelect<T>> createState() => _SettingsSelectState<T>();
+}
+
+class _SettingsSelectState<T> extends State<SettingsSelect<T>> {
+  final _menu = MenuController();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final current = widget.options.where((o) => o.$2 == widget.value).firstOrNull ?? widget.options.first;
+    var width = widget.width;
+    if (widget.fit) {
+      var longest = 0.0;
+      for (final (label, _) in widget.options) {
+        final painter = TextPainter(text: TextSpan(text: label, style: uiText(13, 400, t.text)), textDirection: TextDirection.ltr)..layout();
+        longest = painter.width > longest ? painter.width : longest;
+        painter.dispose();
+      }
+      // поля по 10, рамка и стрелка
+      width = (longest.ceilToDouble() + 20 + 30).clamp(0, widget.width);
+    }
+    return MenuAnchor(
+      controller: _menu,
+      alignmentOffset: const Offset(0, 4),
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(t.sideBg),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(4)),
+      ),
+      menuChildren: [
+        for (final (label, value) in widget.options)
+          MenuItemButton(
+            onPressed: () => widget.onChanged(value),
+            style: ButtonStyle(
+              minimumSize: WidgetStatePropertyAll(Size(width - 8, 32)),
+              padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10)),
+              shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
+            ),
+            trailingIcon: value == widget.value ? Ic(AppIcon.check, size: 14, color: t.accentInk) : null,
+            child: Text(label, style: uiText(13, 500, t.text, line: 17), textScaler: TextScaler.noScaling),
+          ),
+      ],
+      builder: (context, controller, _) => Hover(
+        onTap: () => controller.isOpen ? controller.close() : controller.open(),
+        builder: (context, hovered) => Container(
+          width: width,
+          height: widget.height,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+          child: Row(children: [
+            Expanded(child: Text(current.$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: uiText(13, 400, t.text, line: 17), textScaler: TextScaler.noScaling)),
+            Ic(AppIcon.chevron, size: 14, color: t.muted),
+          ]),
+        ),
+      ),
+    );
+  }
+}

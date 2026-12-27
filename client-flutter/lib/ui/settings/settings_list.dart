@@ -43,7 +43,11 @@ class SettingsList extends StatelessWidget {
         final on = list.where((m) => account.preference('module-${m['key']}') == true).length;
         return on > 0 ? 'включено: $on' : 'доступно: ${list.length}';
       case SettingsSection.calls:
-        return 'аудио и видео';
+        final p = account.calls.prefs;
+        bool on(String key) => p[key] == true || p[key] == 1;
+        if (!on('enabled')) return 'выключены';
+        final kinds = [if (on('audio')) 'аудио', if (on('video')) 'видео', if (on('fed')) 'другие серверы'].join(' · ');
+        return kinds.isEmpty ? 'выключены' : kinds;
       case SettingsSection.folders:
         return account.folders.isEmpty ? 'папки чатов' : '${account.folders.length} ${_plural(account.folders.length, 'папка', 'папки', 'папок')}';
       case SettingsSection.update:
@@ -91,7 +95,10 @@ class SettingsList extends StatelessWidget {
 
     // Подпись стоит у нижнего края панели, разделы прокручиваются над ней
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), children: [for (final s in SettingsSection.values) item(s)])),
+      Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), children: [
+        // Звонки: раздел виден, только когда на сервере они включены
+        for (final s in SettingsSection.values) if (s != SettingsSection.calls || account.calls.enabled) item(s),
+      ])),
       Padding(
         padding: const EdgeInsets.only(top: 14, bottom: 9),
         child: Text.rich(

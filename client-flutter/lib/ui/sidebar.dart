@@ -7,6 +7,8 @@ import '../core/account_session.dart';
 import '../core/format.dart';
 import '../core/models.dart';
 import '../smoke.dart';
+import 'call_links.dart';
+import 'call_ui.dart';
 import 'chat_menu.dart';
 import 'chat_row.dart';
 import 'design/avatar.dart';
@@ -267,7 +269,8 @@ class _SidebarState extends State<Sidebar> {
     final tab = widget.nav?.tab ?? SideTab.chats;
     return Padding(
       padding: const EdgeInsets.only(right: 2),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      child: Stack(fit: StackFit.expand, children: [
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _header(t),
         if (tab == SideTab.settings) ...[
           Expanded(child: SettingsList(account: account, nav: widget.nav!)),
@@ -295,6 +298,9 @@ class _SidebarState extends State<Sidebar> {
           ),
         ],
         _TabBar(tab: tab, onTab: _tab),
+        ]),
+        // Идущий звонок — над нижней панелью вкладок
+        if (account.calls.call != null) Positioned(left: 10, right: 10, bottom: 76, child: CallDock(account: account)),
       ]),
     );
   }
@@ -319,6 +325,7 @@ class _SidebarState extends State<Sidebar> {
       HeadItem(AppIcon.sidebarHide, 'Скрыть панель', () => showActionToast(context, 'Скрытие панели появится вместе с треем')),
       HeadItem(Tokens.of(context).dark ? AppIcon.sun : AppIcon.moonFill, 'Сменить тему', () => appearance.change(theme: Tokens.of(context).dark ? ThemeChoice.light : ThemeChoice.navy)),
       if (account.announcements.allowed) HeadItem(AppIcon.megaphone, 'Отправить объявление', () => announceDialog(context, account)),
+      if (account.announcements.callLinksAllowed) HeadItem(AppIcon.video, 'Ссылка на видеозвонок', () => callLinksDialog(context, account)),
     ]);
   }
 

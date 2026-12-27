@@ -2,6 +2,7 @@
 
 #include <flutter_linux/flutter_linux.h>
 
+#include "call_window.h"
 #include "flutter/generated_plugin_registrant.h"
 
 struct _MyApplication {
@@ -13,6 +14,8 @@ G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
+  // Окно звонка показывает себя само (lib/calls)
+  if (g_getenv("CHAT_CALL_WINDOW")) return;
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
@@ -55,7 +58,8 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
-
+  // Окно звонка — отдельный процесс этого же приложения (lib/calls/bridge.dart)
+  register_call_window(view, g_getenv("CHAT_CALL_WINDOW") != nullptr);
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 

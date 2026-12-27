@@ -18,6 +18,8 @@ import '../core/uploads.dart';
 import '../platform/open_url.dart';
 import '../smoke.dart';
 import 'attachments.dart' show attImage;
+import 'call_links.dart';
+import 'call_ui.dart';
 import 'chat_row.dart' show ChatAvatar;
 import 'chat_menu.dart';
 import 'composer.dart';
@@ -398,6 +400,8 @@ class _ChatViewState extends State<ChatView> {
 
   Future<void> _openLink(String url) async {
     if (webUrl(url) == null) return;
+    // Ссылка на звонок этого сервера открывается как обычный звонок, без браузера
+    if (callLinkToken(url, account.siteUrl) case final token?) return account.calls.joinLink(token);
     if (!await linkDialog(context, url)) return;
     if (!await openInBrowser(url) && mounted) showActionToast(context, 'Не удалось открыть ссылку');
   }
@@ -1176,7 +1180,6 @@ class _Header extends StatelessWidget {
                       : lastSeenText(account.lastSeen[peerId]);
       subtitle = Text(text, style: sub, textScaler: TextScaler.noScaling);
     }
-    Widget action(AppIcon icon) => IconBtn(icon: (color) => Ic(icon, size: 18, color: color), onTap: () {});
     return DecoratedBox(
       decoration: BoxDecoration(color: t.sideBg, boxShadow: t.headerShadow),
       child: Padding(
@@ -1204,7 +1207,7 @@ class _Header extends StatelessWidget {
             ),
           ),
           // В секретном чате нет ни звонков, ни поиска: текст на сервере не индексируется
-          if (!chat.secret) ...[action(AppIcon.video), const SizedBox(width: 2)],
+          ...callHeaderButtons(context, account, chat),
           // Открытый поиск подсвечен
           if (onSearch != null) Hover(
             key: const ValueKey('search-button'),

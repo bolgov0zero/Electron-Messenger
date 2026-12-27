@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../platform/system_info.dart';
 import 'announcements.dart';
 import 'api.dart';
+import 'calls.dart';
 import 'chat_cache.dart';
 import 'conversation.dart';
 import 'models.dart';
@@ -103,6 +104,15 @@ class AccountSession extends ChangeNotifier {
     onGranted: (_) => unawaited(loadChats()),
     log: log,
   )..addListener(_notify);
+  /// Звонки этой учётной записи: настройки, сигналы, идущий и входящий звонок.
+  late final Calls calls = Calls(
+    request: request,
+    notice: (text) => _notices.add(text),
+    chatById: (id) => chats.where((c) => c.id == id).firstOrNull,
+    people: () => people,
+    myId: () => session?.userId ?? 0,
+    soundOn: () => soundEnabled,
+  )..addListener(_notify);
   /// Собеседник ввёл код и ждёт подтверждения: окно показывает тот, кто слушает.
   Stream<SecretRedeemed> get secretRequests => _secretRequests.stream;
   final _secretRequests = StreamController<SecretRedeemed>.broadcast();
@@ -136,6 +146,8 @@ class AccountSession extends ChangeNotifier {
 
   int get userId => session!.userId;
   ServerAddress get _server => ServerAddress.parse(session!.server);
+  /// Адрес сайта сервера: для ссылок, которые открывают в браузере.
+  String get siteUrl => '${_server.file('')}';
 
   // ── Запуск и вход ──
 
@@ -447,6 +459,7 @@ class AccountSession extends ChangeNotifier {
     unawaited(loadFolders());
     unawaited(loadSpaces());
     unawaited(announcements.sync());
+    unawaited(calls.load());
     unawaited(_loadPresence());
     unawaited(_loadAvatars());
     outbox.retryAll();
@@ -1268,6 +1281,7 @@ class AccountSession extends ChangeNotifier {
       final redeemed = secrets.onEvent(event);
       if (redeemed != null) _secretRequests.add(redeemed);
     }
+    if (type.startsWith('call_')) calls.onEvent(event);
     conversation?.apply(event);
     if (type == 'message') {
       final message = event['message'] as Map<String, dynamic>?;
@@ -1379,6 +1393,7 @@ class AccountSession extends ChangeNotifier {
     drafts.clear();
     uploads.forget();
     secrets.close();
+    calls.reset();
     places.clear();
     topics.clear();
     activeRoom = null;
@@ -1426,6 +1441,7 @@ class AccountSession extends ChangeNotifier {
     _notices.close();
     _secretRequests.close();
     secrets.dispose();
+    calls.dispose();
     cache.flush();
     super.dispose();
   }

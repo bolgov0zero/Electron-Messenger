@@ -17,6 +17,7 @@ import '../folders.dart';
 import '../dialogs.dart';
 import '../nav.dart';
 import 'appearance_pane.dart';
+import 'calls_pane.dart';
 import 'kit.dart';
 
 class SettingsPane extends StatelessWidget {
@@ -36,7 +37,7 @@ class SettingsPane extends StatelessWidget {
       SettingsSection.appearance => const AppearancePane(),
       SettingsSection.blocks => BlocksPane(account: account),
       SettingsSection.modules => ModulesPane(account: account),
-      SettingsSection.calls => const SettingsStub(icon: AppIcon.phone, title: 'Звонки', about: 'Настройки звонков появятся вместе со звонками.'),
+      SettingsSection.calls => CallsPane(account: account),
       SettingsSection.folders => FoldersPane(account: account),
       SettingsSection.update => const UpdatePane(),
     };

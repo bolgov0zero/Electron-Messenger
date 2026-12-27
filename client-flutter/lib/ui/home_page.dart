@@ -24,6 +24,7 @@ import 'secret_ui.dart';
 import 'folders.dart';
 import 'guest_links.dart';
 import 'announce.dart';
+import 'call_links.dart';
 import 'settings/panes.dart';
 import 'sidebar.dart';
 
@@ -73,6 +74,17 @@ class _HomePageState extends State<HomePage> {
       _nav.settings(SettingsSection.values.asNameMap()[parts.last] ?? SettingsSection.profile);
     } else if (parts.first == 'tab') {
       _nav.open(SideTab.values.asNameMap()[parts.last] ?? SideTab.chats);
+    } else if (parts.first == 'call') {
+      final chat = account.conversation?.chatId;
+      if (chat != null) unawaited(account.calls.start(chat, parts.last == 'video'));
+    } else if (parts.first == 'answer') {
+      parts.last == 'no' ? account.calls.decline() : unawaited(account.calls.accept(parts.last == 'video'));
+    } else if (parts.first == 'callend') {
+      account.calls.hangup();
+    } else if (parts.first == 'calltoggle') {
+      account.calls.toggle(parts.last);
+    } else if (parts.first == 'calllinks') {
+      unawaited(callLinksDialog(context, account));
     } else if (parts.first == 'drag') {
       setState(() => _dragging = true);
     } else if (parts.first == 'popup') {

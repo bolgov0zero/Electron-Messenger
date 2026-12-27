@@ -7,7 +7,14 @@ import 'package:media_kit/media_kit.dart';
 import 'core/account_session.dart';
 import 'core/accounts.dart';
 import 'core/appearance.dart';
+import 'calls/bridge.dart';
+import 'calls/call_window.dart';
+import 'calls/host.dart';
+import 'calls/incoming_window.dart';
+import 'calls/local.dart';
+import 'calls/tones.dart';
 import 'core/audio.dart';
+import 'core/calls.dart';
 import 'core/downloads.dart';
 import 'core/chat_cache.dart';
 import 'core/secret_store.dart';
@@ -24,6 +31,15 @@ RandomAccessFile? _lock;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Окна звонка запускают тот же main: у них свои связь и память, ни замка, ни учётных записей им не нужно
+  switch (await subWindowKind()) {
+    case callWindowKind:
+      await startCallWindow();
+      return;
+    case incomingWindowKind:
+      await startIncomingWindow();
+      return;
+  }
   final dir = appDataDir();
   await dir.create(recursive: true);
   // Одна копия на папку данных: две по очереди меняли бы ключ устройства, и сервер отозвал бы его как украденный.
@@ -52,6 +68,23 @@ Future<void> main() async {
   final sep = Platform.pathSeparator;
   downloads = Downloads(File('${dir.path}${sep}downloads.json'));
   voicePlayer = VoicePlayer(File('${dir.path}${sep}voice.json'));
+  Calls.surface = CallHost(log: diag.call);
+  Calls.tones = PlayerTones(dir);
+  Calls.local = FileCallLocal(File('${dir.path}${sep}calls.json'));
+  Calls.theme = () {
+    final forced = smokeEnabled ? smokeTheme : ThemeMode.system;
+    final dark = switch (forced) {
+      ThemeMode.light => false,
+      ThemeMode.dark => true,
+      _ => switch (appearance.theme) {
+          ThemeChoice.light => false,
+          ThemeChoice.navy => true,
+          ThemeChoice.system => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark,
+        },
+    };
+    final accent = accents[appearance.accent]!;
+    return {'dark': dark, 'accent': '#${((dark ? accent.dark : accent.light) & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}'};
+  };
   final shot = GlobalKey();
   await accounts.load();
   final app = ChatApp(accounts: accounts, themeMode: smokeEnabled ? smokeTheme : ThemeMode.system);

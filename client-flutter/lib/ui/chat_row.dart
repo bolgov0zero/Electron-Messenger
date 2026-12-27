@@ -72,6 +72,7 @@ class ChatRow extends StatelessWidget {
                   Expanded(child: Line(chat.title(myId), uiText(14.5, 600, t.text, line: 19))),
                   if (chat.pinned) ...[const SizedBox(width: 5), Ic(AppIcon.pin, size: 12, color: t.muted.withValues(alpha: t.muted.a * .7))],
                   if (chat.muted) ...[const SizedBox(width: 5), Ic(AppIcon.bellOff, size: 12, color: t.muted.withValues(alpha: t.muted.a * .7))],
+                  if (account.calls.groups.containsKey(chat.id)) ...const [SizedBox(width: 5), Tooltip(message: 'Идёт звонок', child: Ic(AppIcon.phone, size: 13, color: Color(0xFF1FA84C)))],
                   if (status is Map) ...[const SizedBox(width: 5), Ticks(status: status.cast<String, dynamic>())],
                   if (message != null) ...[
                     const SizedBox(width: 5),

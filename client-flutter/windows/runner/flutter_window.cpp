@@ -2,6 +2,7 @@
 
 #include <optional>
 
+#include "call_window.h"
 #include "flutter/generated_plugin_registrant.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -25,10 +26,13 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  // Окно звонка — отдельный процесс этого же приложения (lib/calls/bridge.dart): оно само решает, когда показаться
+  const bool call_window = ::GetEnvironmentVariableW(L"CHAT_CALL_WINDOW", nullptr, 0) > 0;
+  RegisterCallWindow(flutter_controller_.get(), call_window);
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+  flutter_controller_->engine()->SetNextFrameCallback([this, call_window]() {
+    if (!call_window) this->Show();
   });
 
   // Flutter can complete the first frame before the "show window" callback is
