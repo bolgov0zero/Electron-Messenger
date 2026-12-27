@@ -14,6 +14,7 @@ import '../platform/image_tools.dart';
 import '../smoke.dart' show smokeTab;
 import 'chat_row.dart' show ChatAvatar;
 import 'contacts.dart';
+import 'design/motion.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
@@ -510,7 +511,10 @@ class _Tabs extends StatelessWidget {
           height: 34,
           padding: const EdgeInsets.all(3),
           decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(14)),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
+          child: SlideSelection(
+            selected: value,
+            decoration: BoxDecoration(color: t.dark ? const Color(0xFF2D353F) : t.sideBg, borderRadius: BorderRadius.circular(11), boxShadow: t.segmentShadow),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
             for (final (i, (key, label, enabled)) in tabs.indexed) ...[
               if (i > 0) const SizedBox(width: 2),
               Flexible(
@@ -518,20 +522,20 @@ class _Tabs extends StatelessWidget {
                   opacity: enabled ? 1 : .4,
                   child: Hover(
                     onTap: enabled ? () => onChanged(key) : null,
-                    builder: (context, hovered) => Container(
-                      height: 28,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      decoration: BoxDecoration(
-                          color: key == value ? (t.dark ? const Color(0xFF2D353F) : t.sideBg) : null,
-                          borderRadius: BorderRadius.circular(11),
-                          boxShadow: key == value ? t.segmentShadow : null),
-                      child: Center(widthFactor: 1, child: Line(label, uiText(12.5, 600, key == value || hovered ? t.text : t.text2, line: 15))),
+                    builder: (context, hovered) => SlideTarget(
+                      id: key,
+                      child: Container(
+                        height: 28,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Center(widthFactor: 1, child: Line(label, uiText(12.5, 600, key == value || hovered ? t.text : t.text2, line: 15))),
+                      ),
                     ),
                   ),
                 ),
               ),
             ],
           ]),
+          ),
         ),
       ),
     );

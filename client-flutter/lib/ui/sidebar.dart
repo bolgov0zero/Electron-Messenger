@@ -12,6 +12,7 @@ import 'call_links.dart';
 import 'call_ui.dart';
 import 'chat_menu.dart';
 import 'chat_row.dart';
+import 'design/motion.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
@@ -180,6 +181,7 @@ class _SidebarState extends State<Sidebar> {
           onMenu: (at) => showChatMenu(context, account, c, at),
         );
     Widget note(String text) => Padding(
+          key: const ValueKey('note'),
           padding: const EdgeInsets.all(20),
           child: Text(text, textAlign: TextAlign.center, style: uiText(13, 400, t.muted, line: 17), textScaler: TextScaler.noScaling),
         );
@@ -190,13 +192,14 @@ class _SidebarState extends State<Sidebar> {
       else
         for (final (label, group) in [('Комнаты', rooms), ('Закреплённые', pinned), (!searching && folder != null ? '${folder['name']}' : 'Все чаты', other)])
           if (group.isNotEmpty) ...[
-            SectionLabel(label: label, count: group.length),
+            SectionLabel(key: ValueKey('section-$label'), label: label, count: group.length),
             for (final c in group) row(c),
           ],
       if (_found != null) ...[
-        SectionLabel(label: 'Сообщения', count: _found!.length),
+        SectionLabel(key: const ValueKey('section-found'), label: 'Сообщения', count: _found!.length),
         if (_found!.isEmpty)
           Padding(
+            key: const ValueKey('none'),
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             child: Text('Ничего не найдено', style: uiText(13, 400, t.muted, line: 17), textScaler: TextScaler.noScaling),
           )
@@ -222,6 +225,8 @@ class _SidebarState extends State<Sidebar> {
       spans.add(TextSpan(text: pieces.skip(1).join()));
     }
     return _Row(
+      key: ValueKey('found-${r['id']}'),
+      id: 'found-${r['id']}',
       onTap: () => _openFound(r),
       avatar: Avatar(size: 48, letters: initials(sender.isEmpty ? '?' : sender), color: avatarColorName(senderId, null)),
       title: chat?.title(me) ?? sender,
@@ -237,9 +242,9 @@ class _SidebarState extends State<Sidebar> {
     final me = account.userId;
     final preview = uiText(13, 400, t.text2, line: 17);
     return [
-      if (list.isNotEmpty) SectionLabel(label: 'Темы', count: list.length),
+      if (list.isNotEmpty) SectionLabel(key: const ValueKey('section-topics'), label: 'Темы', count: list.length),
       for (final topic in list)
-        Builder(builder: (context) {
+        Builder(key: ValueKey('topic-${topic.id}'), builder: (context) {
           final m = topic.lastMessage;
           var text = m == null ? 'Нет сообщений' : previewText({...m, 'forward_data': null});
           if (text.length > 38) text = '${text.substring(0, 38)}…';
@@ -250,6 +255,7 @@ class _SidebarState extends State<Sidebar> {
                   ? 'Вы'
                   : '${m['sender_name'] ?? ''}'.split(' ').first;
           return _Row(
+            id: topic.id,
             selected: account.conversation?.chatId == topic.id,
             onTap: () => account.openChat(topic.id),
             avatar: ChatAvatar(account: account, chat: topic, myId: me),
@@ -293,7 +299,18 @@ class _SidebarState extends State<Sidebar> {
               ),
               child: ScrollGutter(
                 key: ValueKey(room?.id),
-                builder: (context, gutter) => ListView(padding: EdgeInsets.only(left: 8, right: 8 + gutter), children: room != null ? _topics(t) : _list(t)),
+                builder: (context, gutter) => SingleChildScrollView(
+                  padding: EdgeInsets.only(left: 8, right: 8 + gutter),
+                  child: SlideSelection(
+                    selected: account.conversation?.chatId ?? account.activeRoom,
+                    decoration: rowPill(t),
+                    // Новый вид (фильтр, папка, поиск) подменяется целиком; внутри одного вида строки переезжают
+                    child: AnimatedRows(
+                      view: (account, room?.id, _filter, account.folder, account.space, _search.text.trim(), _found == null),
+                      rows: room != null ? _topics(t) : _list(t),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -447,7 +464,10 @@ class _SidebarState extends State<Sidebar> {
         height: 34,
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(14)),
-        child: Row(children: [
+        child: SlideSelection(
+          selected: _filter,
+          decoration: BoxDecoration(color: t.dark ? const Color(0xFF2D353F) : t.sideBg, borderRadius: BorderRadius.circular(11), boxShadow: t.segmentShadow),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           for (final (i, f) in ChatFilter.values.indexed) ...[
             if (i > 0) const SizedBox(width: 2),
             Expanded(
@@ -456,19 +476,17 @@ class _SidebarState extends State<Sidebar> {
                   setState(() => _filter = f);
                   account.listFilter = f.name;
                 },
-                builder: (context, hovered) => Container(
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: f == _filter ? (t.dark ? const Color(0xFF2D353F) : t.sideBg) : null,
-                    borderRadius: BorderRadius.circular(11),
-                    boxShadow: f == _filter ? t.segmentShadow : null,
+                builder: (context, hovered) => SlideTarget(
+                  id: f,
+                  child: Center(
+                    child: Text(f.label, style: uiText(12.5, 600, f == _filter || hovered ? t.text : t.text2, line: 15), textScaler: TextScaler.noScaling),
                   ),
-                  child: Text(f.label, style: uiText(12.5, 600, f == _filter || hovered ? t.text : t.text2, line: 15), textScaler: TextScaler.noScaling),
                 ),
               ),
             ),
           ],
         ]),
+        ),
       );
 }
 
@@ -479,7 +497,10 @@ String _clock(int seconds) {
 
 /// Строка темы и найденного сообщения: та же раскладка, что у строки чата.
 class _Row extends StatelessWidget {
-  const _Row({required this.onTap, required this.avatar, required this.title, required this.time, required this.preview, required this.unread, this.mentions = 0, this.selected = false});
+  const _Row(
+      {super.key, required this.id, required this.onTap, required this.avatar, required this.title, required this.time, required this.preview, required this.unread, this.mentions = 0, this.selected = false});
+
+  final Object id;
 
   final VoidCallback onTap;
   final Widget avatar, preview;
@@ -495,14 +516,7 @@ class _Row extends StatelessWidget {
       builder: (context, hovered) => SizedBox(
         height: 66,
         child: Stack(children: [
-          Positioned.fill(
-            top: 1,
-            bottom: 1,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                  color: selected ? t.sel : (hovered ? t.hover : null), borderRadius: BorderRadius.circular(16), boxShadow: selected ? t.selShadow : null),
-            ),
-          ),
+          Positioned.fill(top: 1, bottom: 1, child: rowBack(context, id: id, active: selected, hovered: hovered)),
           Positioned(left: 12, top: 9, child: avatar),
           Positioned(
             left: 72,
@@ -523,8 +537,8 @@ class _Row extends StatelessWidget {
                 height: unread > 0 ? 22 : 19,
                 child: Row(children: [
                   Expanded(child: Align(alignment: Alignment.centerLeft, child: Transform.translate(offset: const Offset(0, 1), child: preview))),
-                  if (mentions > 0) ...[const SizedBox(width: 6), const UnreadBadge(label: '@')],
-                  if (unread > 0) ...[const SizedBox(width: 6), UnreadBadge(label: unread > 99 ? '99+' : '$unread')],
+                  rowBadge(mentions > 0 ? '@' : null),
+                  rowBadge(unread > 0 ? (unread > 99 ? '99+' : '$unread') : null),
                 ]),
               ),
             ]),

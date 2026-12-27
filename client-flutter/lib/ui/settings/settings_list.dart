@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/update.dart';
 import '../../core/account_session.dart';
 import '../../core/appearance.dart';
+import '../design/motion.dart';
 import '../design/controls.dart';
 import '../design/emoji.dart';
 import '../design/icons.dart';
@@ -69,13 +70,14 @@ class SettingsList extends StatelessWidget {
         child: Hover(
           key: ValueKey('settings-${s.name}'),
           onTap: () => nav.settings(s),
-          builder: (context, hovered) => Container(
+          builder: (context, hovered) => SlideTarget(
+            id: s,
+            child: Container(
             height: 50,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
-              color: active ? t.sel : (hovered ? t.hover : null),
+              color: !active && hovered ? t.hover : null,
               borderRadius: BorderRadius.circular(16),
-              boxShadow: active ? t.selShadow : null,
             ),
             child: Row(children: [
               Container(
@@ -95,16 +97,26 @@ class SettingsList extends StatelessWidget {
                 Container(width: 8, height: 8, margin: const EdgeInsets.only(left: 8), decoration: BoxDecoration(color: t.accent, shape: BoxShape.circle)),
             ]),
           ),
+          ),
         ),
       );
     }
 
     // Подпись стоит у нижнего края панели, разделы прокручиваются над ней
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), children: [
-        // Звонки: раздел виден, только когда на сервере они включены
-        for (final s in SettingsSection.values) if (s != SettingsSection.calls || account.calls.enabled) item(s),
-      ])),
+      Expanded(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: SlideSelection(
+            selected: nav.section,
+            decoration: BoxDecoration(color: t.sel, borderRadius: BorderRadius.circular(16), boxShadow: t.selShadow),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              // Звонки: раздел виден, только когда на сервере они включены
+              for (final s in SettingsSection.values) if (s != SettingsSection.calls || account.calls.enabled) item(s),
+            ]),
+          ),
+        ),
+      ),
       Padding(
         padding: const EdgeInsets.only(top: 14, bottom: 9),
         child: Text.rich(

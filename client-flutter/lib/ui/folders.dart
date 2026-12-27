@@ -7,6 +7,7 @@ import '../core/account_session.dart';
 import '../core/accounts.dart';
 import '../core/appearance.dart';
 import '../platform/app_shell.dart';
+import 'design/motion.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
@@ -66,9 +67,10 @@ class SideRail extends StatelessWidget {
         final folder = account.folder, space = account.space;
         final me = account.userId;
         final user = account.session?.user ?? const {};
-        final buttons = <Widget>[
+        final spaces = <Widget>[
           if (account.spacesShown) ...[
             _RailButton(
+              id: 'all',
               tip: 'Общий вид',
               sub: 'Все пространства',
               active: space == null,
@@ -79,6 +81,7 @@ class SideRail extends StatelessWidget {
             ),
             for (final (i, s) in account.spaces.indexed)
               _RailButton(
+                id: (s['id'] as num).toInt(),
                 tip: '${s['name']}',
                 sub: _spaceAbout(s),
                 active: space == (s['id'] as num).toInt(),
@@ -88,9 +91,11 @@ class SideRail extends StatelessWidget {
                 child: Text(_spaceInitials('${s['name']}'), style: uiText(14, 700, Color(spaceColors[i % spaceColors.length]), line: 18), textScaler: TextScaler.noScaling),
               ),
           ],
+        ];
+        final folders = <Widget>[
           if (account.folders.isNotEmpty) ...[
-            if (account.spacesShown) Container(width: 28, height: 1, color: t.line.withValues(alpha: .1)),
             _RailButton(
+              id: 'all',
               tip: 'Все чаты',
               sub: chatsLabel(account.chats.length),
               active: folder == null,
@@ -101,6 +106,7 @@ class SideRail extends StatelessWidget {
             ),
             for (final f in account.folders)
               _RailButton(
+                id: (f['id'] as num).toInt(),
                 tip: '${f['name']}',
                 sub: chatsLabel(account.folderChats(f).length),
                 active: folder == (f['id'] as num).toInt(),
@@ -112,21 +118,39 @@ class SideRail extends StatelessWidget {
               ),
           ],
         ];
+        // Три блока — три своих выделения: в каждом выбран свой пункт
+        Widget group(Object selected, List<Widget> buttons) => SlideSelection(
+              selected: selected,
+              decoration: _RailPill(t),
+              child: Column(children: [
+                for (final (i, b) in buttons.indexed) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 10), child: Center(child: b)),
+              ]),
+            );
         return Padding(
           padding: const EdgeInsets.only(top: 56, bottom: 14),
           child: Column(children: [
             Expanded(
               child: ScrollConfiguration(
                 behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-                child: ListView(padding: EdgeInsets.zero, children: [
-                  for (final (i, b) in buttons.indexed) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 10), child: Center(child: b)),
-                ]),
+                child: SingleChildScrollView(
+                  child: Column(children: [
+                    if (spaces.isNotEmpty) group(space ?? 'all', spaces),
+                    if (spaces.isNotEmpty && folders.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Container(width: 28, height: 1, color: t.line.withValues(alpha: .1))),
+                    if (folders.isNotEmpty) group(folder ?? 'all', folders),
+                  ]),
+                ),
               ),
             ),
             const SizedBox(height: 10),
             if ((accounts?.listed.length ?? 0) > 1)
-              for (final (i, e) in accounts!.listed.indexed)
-                Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 10), child: _AccountButton(accounts: accounts!, entry: e, onProfile: onProfile))
+              SlideSelection(
+                selected: accounts!.current.id,
+                decoration: _RailPill(t, plate: false),
+                child: Column(children: [
+                  for (final (i, e) in accounts!.listed.indexed)
+                    Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 10), child: _AccountButton(accounts: accounts!, entry: e, onProfile: onProfile)),
+                ]),
+              )
             else
             Hover(
               onTap: onProfile,
@@ -187,8 +211,7 @@ class _AccountButton extends StatelessWidget {
           height: 46,
           child: Stack(clipBehavior: Clip.none, children: [
             // Отметка открытой записи у левого края полосы — та же, что у папки
-            if (active)
-              Positioned(left: -12, top: 14, child: Container(width: 2, height: 20, decoration: BoxDecoration(color: t.accent, borderRadius: const BorderRadius.horizontal(right: Radius.circular(2))))),
+            Positioned.fill(child: SlideTarget(id: entry.id, child: const SizedBox())),
             Positioned(
               left: 5,
               top: 5,
@@ -214,18 +237,20 @@ class _AccountButton extends StatelessWidget {
                   decoration: BoxDecoration(color: status == 'away' ? const Color(0xFFFF9F0A) : const Color(0xFF34C759), shape: BoxShape.circle, boxShadow: [BoxShadow(color: t.sideBg, spreadRadius: 2)]),
                 ),
               ),
-            if (unread > 0)
-              Positioned(
-                top: -2,
-                left: 16,
-                child: Container(
+            Positioned(
+              top: -2,
+              left: 16,
+              child: PopBadge(
+                label: unread > 0 ? (unread > 99 ? '99+' : '$unread') : null,
+                builder: (label) => Container(
                   constraints: const BoxConstraints(minWidth: 20),
                   height: 20,
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   decoration: BoxDecoration(color: t.accentFill, borderRadius: BorderRadius.circular(10), border: Border.all(color: t.sideBg, width: 2)),
-                  child: Center(widthFactor: 1, child: Text(unread > 99 ? '99+' : '$unread', style: uiText(11, 600, Colors.white, line: 11), textScaler: TextScaler.noScaling)),
+                  child: Center(widthFactor: 1, child: Text(label, style: uiText(11, 600, Colors.white, line: 11), textScaler: TextScaler.noScaling)),
                 ),
               ),
+            ),
           ]),
         ),
       ),
@@ -234,8 +259,9 @@ class _AccountButton extends StatelessWidget {
 }
 
 class _RailButton extends StatelessWidget {
-  const _RailButton({required this.tip, required this.sub, required this.active, required this.color, required this.badge, required this.onTap, required this.child, this.onMenu});
+  const _RailButton({required this.id, required this.tip, required this.sub, required this.active, required this.color, required this.badge, required this.onTap, required this.child, this.onMenu});
 
+  final Object id;
   final String tip, sub;
   final bool active;
   final Color color;
@@ -265,32 +291,30 @@ class _RailButton extends StatelessWidget {
             width: 49,
             height: 49,
             child: Stack(clipBehavior: Clip.none, children: [
-              // Отметка выбранного у левого края полосы
-              if (active)
-                Positioned(left: -12, top: 14, child: Container(width: 2, height: 20, decoration: BoxDecoration(color: t.accent, borderRadius: const BorderRadius.horizontal(right: Radius.circular(2))))),
               Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: active ? t.sideBg : (hovered ? t.sideBg.withValues(alpha: .6) : null),
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: active ? const [BoxShadow(color: Color(0x1F3C2814), offset: Offset(0, 1), blurRadius: 3)] : null,
+                child: SlideTarget(
+                  id: id,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(color: !active && hovered ? t.sideBg.withValues(alpha: .6) : null, borderRadius: BorderRadius.circular(12)),
+                    child: Center(child: child),
                   ),
-                  child: Center(child: child),
                 ),
               ),
-              if (badge > 0)
-                Positioned(
-                  right: -4,
-                  top: -4,
-                  child: Container(
+              Positioned(
+                right: -4,
+                top: -4,
+                child: PopBadge(
+                  label: badge > 0 ? (badge > 99 ? '99+' : '$badge') : null,
+                  builder: (label) => Container(
                     constraints: const BoxConstraints(minWidth: 20),
                     height: 20,
                     padding: const EdgeInsets.symmetric(horizontal: 5),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(color: Color.lerp(Colors.black, t.accent, .62), borderRadius: BorderRadius.circular(10)),
-                    child: Text(badge > 99 ? '99+' : '$badge', style: uiText(11, 600, Colors.white, line: 14), textScaler: TextScaler.noScaling),
+                    child: Text(label, style: uiText(11, 600, Colors.white, line: 14), textScaler: TextScaler.noScaling),
                   ),
                 ),
+              ),
             ]),
           ),
         ),
@@ -572,5 +596,38 @@ class FoldersPane extends StatelessWidget {
       const SizedBox(height: 12),
       SettingsButton('Новая папка', kind: ButtonKind.soft, icon: _plus, wide: true, onTap: full ? null : () => unawaited(folderDialog(context, account))),
     ]);
+  }
+}
+
+/// Выделение в полосе: плитка и полоска у левого края едут вместе.
+class _RailPill extends Decoration {
+  const _RailPill(this.tokens, {this.plate = true});
+
+  final Tokens tokens;
+  /// У учётной записи плитки нет — только полоска.
+  final bool plate;
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) => _RailPainter(this);
+}
+
+class _RailPainter extends BoxPainter {
+  _RailPainter(this.pill);
+
+  final _RailPill pill;
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final rect = offset & configuration.size!;
+    if (pill.plate) {
+      final shape = RRect.fromRectAndRadius(rect, const Radius.circular(12));
+      canvas.drawRRect(shape.shift(const Offset(0, 1)), Paint()
+        ..color = const Color(0x1F3C2814)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
+      canvas.drawRRect(shape, Paint()..color = pill.tokens.sideBg);
+    }
+    canvas.drawRRect(
+        RRect.fromRectAndCorners(Rect.fromLTWH(rect.left - 12, rect.top + 14, 2, 20), topRight: const Radius.circular(2), bottomRight: const Radius.circular(2)),
+        Paint()..color = pill.tokens.accent);
   }
 }

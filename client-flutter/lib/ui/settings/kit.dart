@@ -1,6 +1,7 @@
 // Элементы настроек (.cs-… в flat.css): подписи разделов, карточки со строками, кнопки, тумблеры, переключатели.
 import 'package:material_ui/material_ui.dart';
 
+import '../design/motion.dart';
 import '../design/controls.dart';
 import '../design/emoji.dart';
 import '../design/icons.dart';
@@ -188,7 +189,10 @@ class Segmented<T> extends StatelessWidget {
         height: 34,
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(14)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
+        child: SlideSelection(
+          selected: value,
+          decoration: BoxDecoration(color: t.dark ? const Color(0xFF2D353F) : t.sideBg, borderRadius: BorderRadius.circular(11), boxShadow: t.segmentShadow),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
           for (final (i, (item, child, tooltip)) in items.indexed) ...[
             if (i > 0) const SizedBox(width: 2),
             Hover(
@@ -199,18 +203,14 @@ class Segmented<T> extends StatelessWidget {
                   height: 28,
                   constraints: BoxConstraints(minWidth: itemWidth),
                   padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    color: on ? (t.dark ? const Color(0xFF2D353F) : t.sideBg) : null,
-                    borderRadius: BorderRadius.circular(11),
-                    boxShadow: on ? t.segmentShadow : null,
-                  ),
                   child: Center(widthFactor: 1, child: child(on || hovered ? t.text : t.text2)),
                 );
-                return tooltip == null ? button : Semantics(label: tooltip, button: true, child: button);
+                return SlideTarget(id: item as Object, child: tooltip == null ? button : Semantics(label: tooltip, button: true, child: button));
               },
             ),
           ],
         ]),
+        ),
       ),
     );
   }

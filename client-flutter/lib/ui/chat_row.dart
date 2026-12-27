@@ -5,6 +5,7 @@ import '../core/account_session.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
 import '../core/models.dart';
+import 'design/motion.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
@@ -45,17 +46,7 @@ class ChatRow extends StatelessWidget {
         height: 66,
         margin: EdgeInsets.zero,
         child: Stack(children: [
-          Positioned.fill(
-            top: 1,
-            bottom: 1,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: active ? t.sel : (hovered ? t.hover : null),
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: active ? t.selShadow : null,
-              ),
-            ),
-          ),
+          Positioned.fill(top: 1, bottom: 1, child: rowBack(context, id: chat.id, active: active, hovered: hovered)),
           Positioned(left: 12, top: 9, child: ChatAvatar(account: account, chat: chat, myId: myId)),
           // Внутри папки значок лишний: и так понятно, где вы
           if (account.folder == null)
@@ -100,8 +91,8 @@ class ChatRow extends StatelessWidget {
                           ),
                   ),
                   // «Вас упомянули» — отдельным значком перед счётчиком
-                  if (mentions > 0) ...[const SizedBox(width: 6), const UnreadBadge(label: '@')],
-                  if (unread > 0) ...[const SizedBox(width: 6), UnreadBadge(label: '$unread')],
+                  rowBadge(mentions > 0 ? '@' : null),
+                  rowBadge(unread > 0 ? '$unread' : null),
                 ]),
               ),
             ]),
@@ -112,6 +103,26 @@ class ChatRow extends StatelessWidget {
     );
   }
 }
+
+/// Фон строки списка: выбранный — плашкой, которая переезжает (если список это умеет), иначе на месте.
+Widget rowBack(BuildContext context, {required Object id, required bool active, required bool hovered}) {
+  final t = Tokens.of(context);
+  final sliding = SlideSelection.covers(context);
+  final box = DecoratedBox(
+    decoration: BoxDecoration(
+      color: active ? (sliding ? null : t.sel) : (hovered ? t.hover : null),
+      borderRadius: BorderRadius.circular(16),
+      boxShadow: active && !sliding ? t.selShadow : null,
+    ),
+  );
+  return SlideTarget(id: id, child: box);
+}
+
+/// Плашка выбранной строки в списках чатов и тем.
+BoxDecoration rowPill(Tokens t) => BoxDecoration(color: t.sel, borderRadius: BorderRadius.circular(16), boxShadow: t.selShadow);
+
+/// Счётчик в строке списка вместе с отступом перед ним.
+Widget rowBadge(String? label) => PopBadge(label: label, builder: (label) => Padding(padding: const EdgeInsets.only(left: 6), child: UnreadBadge(label: label)));
 
 /// Счётчик непрочитанного и «@».
 class UnreadBadge extends StatelessWidget {
