@@ -65,7 +65,7 @@ void main() {
 
     test('переносит обе записи, ключи и оформление, чужие пути пропускает', () async {
       expect(await run(), isTrue);
-      final main = stores[to.path]!.values, second = stores['${to.path}/acc-x1']!.values;
+      final main = stores[to.path]!.values, second = stores['${to.path}${Platform.pathSeparator}acc-x1']!.values;
       expect(stores.length, 2);
       expect((jsonDecode(main['session']!) as Map)['token'], 't1');
       expect((jsonDecode(main['device_key']!) as Map)['key'], 'k1');

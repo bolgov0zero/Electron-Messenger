@@ -18,8 +18,8 @@ Future<(HttpServer, List<WebSocket>)> server({bool Function()? silent}) async {
   return (http, sockets);
 }
 
-Future<void> until(bool Function() done) async {
-  for (var i = 0; i < 300 && !done(); i++) {
+Future<void> until(bool Function() done, {int seconds = 3}) async {
+  for (var i = 0; i < seconds * 100 && !done(); i++) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
   expect(done(), isTrue);
@@ -82,7 +82,8 @@ void main() {
       onState: states.add,
       retryStep: const Duration(milliseconds: 5),
     )..connect();
-    await until(() => states.where((s) => s == LinkState.offline).length >= 12);
+    // Windows отказывает в соединении не сразу, а после нескольких повторов — около двух секунд на попытку
+    await until(() => states.where((s) => s == LinkState.offline).length >= 12, seconds: 40);
     expect(socket.nextDelay, const Duration(milliseconds: 50));
     socket.close();
   });
