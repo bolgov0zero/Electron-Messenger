@@ -11,7 +11,8 @@
 
 namespace {
 
-constexpr char kDesktopId[] = "com.corpchat.electron_messenger";
+// Имя ярлыка и значка из установщика (installer/linux.sh): по нему система подписывает уведомление и ставит счётчик
+constexpr char kDesktopId[] = "electron";
 
 // libayatana-appindicator берётся при запуске: без неё приложение работает, только без значка
 struct Indicator {
@@ -239,7 +240,7 @@ void notify(FlMethodCall* call, FlValue* args) {
   pending->call = FL_METHOD_CALL(g_object_ref(call));
   pending->id = static_cast<int>(number(args, "id", 0));
   g_dbus_connection_call(connection, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
-                         g_variant_new("(susss^asa{sv}i)", "Electron Messenger", 0, "", text(args, "title"), body, actions, &hints, -1),
+                         g_variant_new("(susss^asa{sv}i)", "Electron", 0, kDesktopId, text(args, "title"), body, actions, &hints, -1),
                          G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, on_notified, pending);
 }
 

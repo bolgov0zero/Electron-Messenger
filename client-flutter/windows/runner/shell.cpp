@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "resource.h"
 #include "video.h"
 
 #include <windows.h>
@@ -339,7 +340,10 @@ void Handle(const flutter::MethodCall<EncodableValue>& call, std::unique_ptr<flu
     g_last_notification = static_cast<int>(Number(args, "id", 0));
     NOTIFYICONDATAW data = IconData();
     data.uFlags = NIF_INFO;
-    data.dwInfoFlags = NIIF_NONE;
+    // Значок приложения, а не тот, что стоит в трее: там одноцветная стрелка под цвет панели задач
+    data.hBalloonIcon = static_cast<HICON>(::LoadImageW(::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                                                        ::GetSystemMetrics(SM_CXICON), ::GetSystemMetrics(SM_CYICON), LR_SHARED));
+    data.dwInfoFlags = data.hBalloonIcon ? NIIF_USER | NIIF_LARGE_ICON : NIIF_NONE;
     ::wcsncpy_s(data.szInfoTitle, Utf16(Text(args, "title")).c_str(), _TRUNCATE);
     const std::wstring body = Utf16(Text(args, "body"));
     ::wcsncpy_s(data.szInfo, body.empty() ? L" " : body.c_str(), _TRUNCATE);

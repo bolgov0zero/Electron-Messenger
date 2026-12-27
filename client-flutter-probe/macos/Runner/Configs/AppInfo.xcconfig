@@ -8,7 +8,7 @@
 PRODUCT_NAME = electron_messenger
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.corpchat.electronMessenger
+PRODUCT_BUNDLE_IDENTIFIER = com.corpchat.electronMessengerProbe
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 com.corpchat. All rights reserved.
