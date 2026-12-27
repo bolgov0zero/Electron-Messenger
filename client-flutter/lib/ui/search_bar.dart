@@ -58,6 +58,7 @@ class ChatSearchBar extends StatelessWidget {
                 const SingleActivator(LogicalKeyboardKey.enter, shift: true): () => onNewer?.call(),
               },
               child: TextField(
+                contextMenuBuilder: inputMenu,
                 controller: controller,
                 focusNode: focus,
                 onChanged: onChanged,

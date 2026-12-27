@@ -202,6 +202,7 @@ class SecretBannerState extends State<SecretBanner> {
               : null,
         ),
         child: TextField(
+          contextMenuBuilder: inputMenu,
           controller: _code,
           focusNode: _focus,
           maxLines: 1,

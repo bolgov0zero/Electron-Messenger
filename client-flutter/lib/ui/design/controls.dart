@@ -194,6 +194,7 @@ class PlainInput extends StatelessWidget {
       offset: const Offset(0, -3.5),
       child: Center(
         child: TextField(
+        contextMenuBuilder: inputMenu,
         controller: controller,
         focusNode: focusNode,
         obscureText: secret,
@@ -322,4 +323,41 @@ class _ScrollGutterState extends State<ScrollGutter> {
         },
         child: widget.builder(context, _gutter),
       );
+}
+
+/// Меню поля ввода, как в Electron (attachInputMenu): «Вырезать / Копировать / Вставить / Выделить всё».
+/// [onPaste] — своя вставка: в поле сообщения она берёт из буфера и файлы, и картинки.
+Widget inputMenu(BuildContext context, EditableTextState state, {VoidCallback? onPaste}) {
+  const labels = {
+    ContextMenuButtonType.cut: 'Вырезать',
+    ContextMenuButtonType.copy: 'Копировать',
+    ContextMenuButtonType.paste: 'Вставить',
+    ContextMenuButtonType.selectAll: 'Выделить всё',
+  };
+  final items = <ContextMenuButtonType, ContextMenuButtonItem>{
+    for (final item in state.contextMenuButtonItems)
+      if (labels[item.type] case final label?) item.type: item.copyWith(label: label),
+  };
+  // Поле с картинкой в буфере само пункта «Вставить» не предлагает
+  if (onPaste != null) {
+    items[ContextMenuButtonType.paste] = ContextMenuButtonItem(
+        type: ContextMenuButtonType.paste,
+        label: labels[ContextMenuButtonType.paste],
+        onPressed: () {
+          state.hideToolbar();
+          onPaste();
+        });
+  }
+  // На macOS Flutter этот пункт не даёт, а в Electron он есть всегда
+  if (state.textEditingValue.text.isNotEmpty) {
+    items[ContextMenuButtonType.selectAll] ??= ContextMenuButtonItem(
+        type: ContextMenuButtonType.selectAll,
+        label: labels[ContextMenuButtonType.selectAll],
+        onPressed: () {
+          state.selectAll(SelectionChangedCause.toolbar);
+          state.hideToolbar();
+        });
+  }
+  return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: state.contextMenuAnchors, buttonItems: [for (final type in labels.keys) ?items[type]]);
 }

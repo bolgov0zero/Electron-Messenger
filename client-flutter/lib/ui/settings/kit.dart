@@ -271,6 +271,7 @@ class _SettingsFieldState extends State<SettingsField> {
         if (widget.leading != null) ...[widget.leading!, const SizedBox(width: 8)],
         Expanded(
           child: TextField(
+            contextMenuBuilder: inputMenu,
             controller: widget.controller,
             focusNode: _focus,
             obscureText: widget.secret,

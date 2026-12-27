@@ -305,6 +305,7 @@ class _AnnounceState extends State<_Announce> {
           if (leading != null) ...[leading, const SizedBox(width: 8)],
           Expanded(
             child: TextField(
+              contextMenuBuilder: inputMenu,
               controller: controller,
               focusNode: node,
               autofocus: autofocus,
@@ -454,6 +455,7 @@ class _AnnounceState extends State<_Announce> {
             decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
             child: Center(
               child: TextField(
+                contextMenuBuilder: inputMenu,
                 controller: c,
                 textAlign: TextAlign.center,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(2)],

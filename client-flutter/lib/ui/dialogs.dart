@@ -235,6 +235,7 @@ class _ForwardPickerState extends State<_ForwardPicker> {
               const SizedBox(width: 8),
               Expanded(
                 child: TextField(
+                  contextMenuBuilder: inputMenu,
                   controller: _search,
                   autofocus: true,
                   onChanged: (_) => setState(() {}),

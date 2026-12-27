@@ -188,6 +188,7 @@ class _GifPanelState extends State<GifPanel> {
           const SizedBox(width: 7),
           Expanded(
             child: TextField(
+              contextMenuBuilder: inputMenu,
               controller: _search,
               focusNode: widget.focus,
               onChanged: (text) {

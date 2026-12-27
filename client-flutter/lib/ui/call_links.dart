@@ -155,7 +155,7 @@ class _CallLinksState extends State<_CallLinks> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (title.isNotEmpty) ...[Text(title, style: uiText(13, 600, t.text, line: 17), textScaler: TextScaler.noScaling), const SizedBox(height: 8)],
         Row(children: [
-          Expanded(child: _field(t, child: SelectableText(_url(link), maxLines: 1, style: uiText(13, 400, t.text, line: 17)))),
+          Expanded(child: _field(t, child: SelectableText(_url(link), contextMenuBuilder: inputMenu, maxLines: 1, style: uiText(13, 400, t.text, line: 17)))),
           const SizedBox(width: 8),
           _button(t, label: _copied == id ? 'Скопировано' : 'Копировать', onTap: () async {
             await Clipboard.setData(ClipboardData(text: _url(link)));
@@ -220,6 +220,7 @@ class _CallLinksState extends State<_CallLinks> {
             Expanded(
               child: _field(t,
                   child: TextField(
+                    contextMenuBuilder: inputMenu,
                     controller: _title,
                     maxLength: 80,
                     style: uiText(13, 400, t.text, line: 17),

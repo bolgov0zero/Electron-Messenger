@@ -13,6 +13,7 @@ import 'bridge.dart';
 import 'call_engine.dart';
 import 'call_theme.dart';
 import 'share_overlay.dart';
+import '../ui/design/controls.dart';
 
 // Окно разговора — call.html и call.css.
 
@@ -816,6 +817,7 @@ class _PeoplePickerState extends State<_PeoplePicker> {
         SizedBox(
           height: 44,
           child: TextField(
+            contextMenuBuilder: inputMenu,
             autofocus: true,
             style: uiText(14, 400, colors.text),
             onChanged: (v) => setState(() => _query = v),

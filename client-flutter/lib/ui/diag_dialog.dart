@@ -106,6 +106,7 @@ class _DiagLogState extends State<_DiagLog> {
                       child: SizedBox(
                         width: max(box.maxWidth, longest * 7.3 + 8),
                         child: TextField(
+                          contextMenuBuilder: inputMenu,
                           controller: _text,
                           readOnly: true,
                           maxLines: null,

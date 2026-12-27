@@ -271,6 +271,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
               const SizedBox(width: 8),
               Expanded(
                 child: TextField(
+                  contextMenuBuilder: inputMenu,
                   controller: _search,
                   focusNode: _focus,
                   onChanged: (_) {

@@ -333,6 +333,21 @@ class ComposerState extends State<Composer> {
     if (what == 'fmttext' || what == 'fmtprev') _doc.load(sample);
     if (what == 'fmtplain') _doc.load('Просто **жирный** текст\nвторая строка');
     if (what == 'fmtspell') _doc.load('Превет, это проверко орфаграфии: **жырный** текст, helo world, `кодд`, @vasya');
+    if (what == 'inmenu') {
+      _doc.load('Меню поля ввода');
+      _doc.current.text.selection = const TextSelection(baseOffset: 0, extentOffset: 4);
+      _doc.current.focus.requestFocus();
+      Timer(const Duration(seconds: 1), () {
+        final state = _doc.current.key.currentState;
+        if (state is TextSelectionGestureDetectorBuilderDelegate) {
+          final editable = (state as TextSelectionGestureDetectorBuilderDelegate).editableTextKey.currentState;
+          // Как будто выделили мышью: без этого меню не на что повесить
+          editable?.userUpdateTextEditingValue(
+              editable.textEditingValue.copyWith(selection: const TextSelection(baseOffset: 0, extentOffset: 9)), SelectionChangedCause.longPress);
+          editable?.showToolbar();
+        }
+      });
+    }
     if (what == 'fmtstate') {
       _doc.load('**жирный** под курсором');
       _doc.current.text.selection = const TextSelection.collapsed(offset: 2);
@@ -1027,7 +1042,11 @@ class ComposerState extends State<Composer> {
                     padding: EdgeInsets.fromLTRB(20, _multi ? 11 : 14, 4, _multi ? 11 : 14),
                     child: KeyedSubtree(
                       key: _field,
-                      child: RichInput(document: _doc, style: style.copyWith(fontFamilyFallback: [...uiFontFallback, ...emojiFamilies]), hint: 'Сообщение…'),
+                      child: RichInput(
+                          document: _doc,
+                          style: style.copyWith(fontFamilyFallback: [...uiFontFallback, ...emojiFamilies]),
+                          hint: 'Сообщение…',
+                          onPaste: () => unawaited(_paste())),
                     ),
                   ),
                 ),

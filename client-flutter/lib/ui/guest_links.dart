@@ -264,6 +264,7 @@ class _GuestLinksState extends State<_GuestLinks> {
                             alignment: Alignment.centerLeft,
                             decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12), border: Border.all(color: t.accent)),
                             child: TextField(
+                              contextMenuBuilder: inputMenu,
                               controller: _urlField,
                               readOnly: true,
                               autofocus: true,

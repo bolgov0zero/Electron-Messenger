@@ -491,7 +491,10 @@ class _Under extends CustomPainter {
 
 /// Само поле: части друг под другом, выше 120 точек прокручивается.
 class RichInput extends StatelessWidget {
-  const RichInput({super.key, required this.document, required this.style, required this.hint});
+  const RichInput({super.key, required this.document, required this.style, required this.hint, this.onPaste});
+
+  /// Вставка из меню поля: с файлами и картинками, как по Ctrl/Cmd+V.
+  final VoidCallback? onPaste;
 
   final RichDocument document;
   final TextStyle style;
@@ -520,6 +523,7 @@ class RichInput extends StatelessWidget {
     final ink = piece.code ? const Color(0xFFD6E2EE) : t.text;
     final text = piece.code ? monoText(12.5, ink, line: 18.75) : style;
     final field = TextField(
+      contextMenuBuilder: (context, state) => inputMenu(context, state, onPaste: onPaste),
       key: piece.key,
       controller: piece.text,
       focusNode: piece.focus,
