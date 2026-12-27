@@ -120,3 +120,29 @@ String? presetServerAddress(String raw) {
   final m = RegExp(r'^(.+)-(\d{2,5})$').firstMatch(text);
   return m == null ? text : '${m[1]}:${m[2]}';
 }
+
+const _mediaMonths = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+const _ofMonth = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+/// Заголовок месяца во вкладках «Медиа», «Файлы», «Ссылки».
+String mediaMonth(int seconds) {
+  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  return '${_mediaMonths[d.month - 1]} ${d.year}';
+}
+
+/// «сегодня, 14:05», «3 марта, 14:05», для прошлых лет — с годом (cmWhen).
+String mediaWhen(int seconds, {DateTime? now}) {
+  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000), today = now ?? DateTime.now();
+  final time = '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  if (d.year == today.year && d.month == today.month && d.day == today.day) return 'сегодня, $time';
+  return '${d.day} ${_ofMonth[d.month - 1]}${d.year == today.year ? '' : ' ${d.year} г.'}, $time';
+}
+
+/// Размер файла в тех же вкладках (cmSize).
+String mediaSize(int bytes) => bytes <= 0
+    ? ''
+    : bytes < 1024
+        ? '$bytes Б'
+        : bytes < 1048576
+            ? '${(bytes / 1024).round()} КБ'
+            : '${(bytes / 1048576).toStringAsFixed(1)} МБ';

@@ -11,7 +11,7 @@ import '../core/format.dart';
 import '../core/markup.dart';
 import '../core/models.dart';
 import '../platform/image_tools.dart';
-import '../platform/open_url.dart';
+import '../smoke.dart' show smokeTab;
 import 'chat_row.dart' show ChatAvatar;
 import 'contacts.dart';
 import 'design/avatar.dart';
@@ -21,6 +21,7 @@ import 'design/icons.dart';
 import 'design/tokens.dart';
 import 'dialogs.dart';
 import 'guest_links.dart';
+import 'media_tab.dart';
 import 'nav.dart';
 import 'settings/kit.dart';
 
@@ -489,103 +490,6 @@ String statusText(AccountSession account, int id) {
   return status == 'online' ? 'Онлайн' : status == 'away' ? 'Отошёл' : lastSeenText(account.lastSeen[id]);
 }
 
-// ── Вложения чата (медиа, файлы, ссылки) ──
-
-/// Вкладки окна профиля и группы: подгружаются страницами по мере прокрутки.
-class MediaTab extends StatefulWidget {
-  const MediaTab({super.key, required this.account, required this.chatId, required this.kind});
-
-  final AccountSession account;
-  final int chatId;
-  /// media, files или links.
-  final String kind;
-
-  @override
-  State<MediaTab> createState() => _MediaTabState();
-}
-
-class _MediaTabState extends State<MediaTab> {
-  final _items = <Map<String, dynamic>>[];
-  var _loading = true, _more = false, _failed = false;
-  int? _before;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final page = await widget.account.chatMedia(widget.chatId, widget.kind, before: _before);
-    if (!mounted) return;
-    setState(() {
-      _loading = false;
-      if (page == null) {
-        _failed = true;
-        return;
-      }
-      final items = (page['items'] as List? ?? const []).cast<Map<String, dynamic>>();
-      _items.addAll(items);
-      _more = page['hasMore'] == true && items.isNotEmpty;
-      _before = (page['next'] as num?)?.toInt() ?? (items.lastOrNull?['message_id'] as num?)?.toInt() ?? (items.lastOrNull?['id'] as num?)?.toInt();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Tokens.of(context);
-    Widget note(String text) => Padding(
-        padding: const EdgeInsets.all(24), child: Text(text, textAlign: TextAlign.center, style: uiText(13, 400, t.muted, line: 17), textScaler: TextScaler.noScaling));
-    if (_loading) return note('Загрузка…');
-    if (_failed) return note('Нет соединения с сервером');
-    if (_items.isEmpty) return note(widget.kind == 'media' ? 'Фото и видео пока нет' : widget.kind == 'files' ? 'Файлов пока нет' : 'Ссылок пока нет');
-    String url(Map<String, dynamic> item) => '${item['url'] ?? item['link'] ?? ''}';
-    final content = widget.kind == 'media'
-        ? Wrap(spacing: 4, runSpacing: 4, children: [
-            for (final item in _items)
-              Container(
-                width: 96,
-                height: 96,
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(10)),
-                child: '${item['mime'] ?? ''}'.startsWith('video/') && item['thumb'] == null
-                    ? Center(child: Ic(AppIcon.video, size: 24, color: t.muted))
-                    : Image.network('${widget.account.fileUrl('${item['thumb'] ?? item['url']}')}', fit: BoxFit.cover, errorBuilder: (_, _, _) => Center(child: Ic(AppIcon.warning, size: 18, color: t.muted))),
-              ),
-          ])
-        : Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-            for (final item in _items)
-              Hover(
-                onTap: widget.kind == 'links'
-                    ? () async {
-                        if (webUrl(url(item)) == null) return;
-                        if (await linkDialog(context, url(item))) await openInBrowser(url(item));
-                      }
-                    : null,
-                builder: (context, hovered) => Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(color: hovered && widget.kind == 'links' ? t.hover : null, borderRadius: BorderRadius.circular(12)),
-                  child: Row(children: [
-                    Ic(widget.kind == 'files' ? AppIcon.paperclip : AppIcon.external, size: 16, color: t.accentInk),
-                    const SizedBox(width: 10),
-                    Expanded(child: Line(widget.kind == 'files' ? '${item['name'] ?? 'Файл'}' : url(item), uiText(13, 500, t.text, line: 17))),
-                  ]),
-                ),
-              ),
-          ]);
-    return NotificationListener<ScrollEndNotification>(
-      onNotification: (n) {
-        if (_more && n.metrics.extentAfter < 200) {
-          _more = false;
-          _load();
-        }
-        return false;
-      },
-      child: SingleChildScrollView(padding: const EdgeInsets.all(8), child: content),
-    );
-  }
-}
-
 /// Переключатель вкладок окна.
 class _Tabs extends StatelessWidget {
   const _Tabs({required this.tabs, required this.value, required this.onChanged});
@@ -597,29 +501,39 @@ class _Tabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
-    return Container(
-      height: 34,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(14)),
-      child: Row(children: [
-        for (final (key, label, enabled) in tabs)
-          Expanded(
-            child: Opacity(
-              opacity: enabled ? 1 : .4,
-              child: Hover(
-                onTap: enabled ? () => onChanged(key) : null,
-                builder: (context, hovered) => Container(
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                      color: key == value ? (t.dark ? const Color(0xFF2D353F) : t.sideBg) : null,
-                      borderRadius: BorderRadius.circular(11),
-                      boxShadow: key == value ? t.segmentShadow : null),
-                  child: Line(label, uiText(12.5, 600, key == value || hovered ? t.text : t.text2, line: 15)),
+    // Ширина по подписям (.pa-seg), полоса прижата влево
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 0, 6, 0),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+          height: 34,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(14)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            for (final (i, (key, label, enabled)) in tabs.indexed) ...[
+              if (i > 0) const SizedBox(width: 2),
+              Flexible(
+                child: Opacity(
+                  opacity: enabled ? 1 : .4,
+                  child: Hover(
+                    onTap: enabled ? () => onChanged(key) : null,
+                    builder: (context, hovered) => Container(
+                      height: 28,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                          color: key == value ? (t.dark ? const Color(0xFF2D353F) : t.sideBg) : null,
+                          borderRadius: BorderRadius.circular(11),
+                          boxShadow: key == value ? t.segmentShadow : null),
+                      child: Center(widthFactor: 1, child: Line(label, uiText(12.5, 600, key == value || hovered ? t.text : t.text2, line: 15))),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-      ]),
+            ],
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -746,7 +660,7 @@ class _ProfileState extends State<_Profile> {
             ('files', 'Файлы', direct != null),
             ('links', 'Ссылки', direct != null),
           ]),
-      const SizedBox(height: 8),
+      const SizedBox(height: 12),
       Expanded(
         child: _tab == 'groups'
             ? (groups.isEmpty
@@ -762,7 +676,7 @@ class _ProfileState extends State<_Profile> {
             : MediaTab(key: ValueKey('$_tab-${direct!.id}'), account: account, chatId: direct.id, kind: _tab),
       ),
     ]);
-    return WindowCard(title: 'Профиль', width: 896, height: 616, child: _Columns(left: left, right: right));
+    return WindowCard(title: 'Профиль', width: 900, height: 620, child: _Columns(left: left, right: right));
   }
 }
 
@@ -803,7 +717,7 @@ class _Group extends StatefulWidget {
 }
 
 class _GroupState extends State<_Group> {
-  var _tab = 'members';
+  var _tab = smokeTab ?? 'members';
   var _renaming = false, _adding = false;
   final _name = TextEditingController(), _search = TextEditingController();
   final _picked = <int>{};
@@ -990,23 +904,17 @@ class _GroupState extends State<_Group> {
       ]),
     ]);
     final right = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Align(
-        alignment: Alignment.centerLeft,
-        child: SizedBox(
-          width: chat.hasTopics ? 400 : 312,
-          child: _Tabs(value: _tab, onChanged: (v) => setState(() => _tab = v), tabs: [
-            ('members', 'Участники ${members.length}', true),
-            if (chat.hasTopics) ('topics', 'Темы', true),
-            ('media', 'Медиа', true),
-            ('files', 'Файлы', true),
-            ('links', 'Ссылки', true),
-          ]),
-        ),
-      ),
+      _Tabs(value: _tab, onChanged: (v) => setState(() => _tab = v), tabs: [
+        ('members', 'Участники ${members.length}', true),
+        if (chat.hasTopics) ('topics', 'Темы', true),
+        ('media', 'Медиа', true),
+        ('files', 'Файлы', true),
+        ('links', 'Ссылки', true),
+      ]),
       const SizedBox(height: 12),
       Expanded(child: body),
     ]);
-    return WindowCard(title: room ? 'Комната' : 'Группа', width: 896, height: 616, child: _Columns(left: left, right: right));
+    return WindowCard(title: room ? 'Комната' : 'Группа', width: 900, height: 620, child: _Columns(left: left, right: right));
   }
 
   Future<void> _quit(Chat chat, {required bool leave}) async {
@@ -1136,11 +1044,11 @@ class _Columns extends StatelessWidget {
     final t = Tokens.of(context);
     return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Container(
-        width: 308,
+        width: 310,
         decoration: BoxDecoration(border: Border(right: BorderSide(color: dividerColor(t)))),
         child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(18, 8, 18, 18), child: left),
       ),
-      Expanded(child: Padding(padding: const EdgeInsets.fromLTRB(22, 8, 14, 14), child: right)),
+      Expanded(child: Padding(padding: const EdgeInsets.fromLTRB(14, 4, 14, 14), child: right)),
     ]);
   }
 }
