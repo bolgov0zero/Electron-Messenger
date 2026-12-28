@@ -60,7 +60,10 @@ B.secret = {
     var key = window.SC && SC.keyOf(chatId);
     if (!key) { B.toast.show('Чат не расшифрован на этом устройстве'); return false; }
     var att = payload.attachment || null;
-    var enc = await SC.encryptText(key, SC.encodePayload(text || '', att ? { n: att.name, m: att.mime, s: att.size } : null));
+    var plain = SC.encodePayload(text || '', att ? { n: att.name, m: att.mime, s: att.size } : null);
+    // Сервер обрезает шифротекст до 8192 знаков base64 (6144 байта, из них 16 — метка), а обрезанный не расшифровать
+    if (new TextEncoder().encode(plain).length > 6144 - 16) { B.toast.show('Сообщение слишком длинное для секретного чата', 'x'); return false; }
+    var enc = await SC.encryptText(key, plain);
     payload.text = enc.text; payload.iv = enc.iv; delete payload.forward_data; temp.forward_data = null;
     B.S.scDecrypted.set(temp.id, text || '');
     if (att) {

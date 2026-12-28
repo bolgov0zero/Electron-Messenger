@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const http = require('http');
 const jwt = require('jsonwebtoken');
 process.env.CALL_GUARD_MS = '150';
+process.env.CALL_GRACE_MS = '700';
 const { startServer, sleep, until } = require('./helpers');
 
 const SECRET = 'test-livekit-secret-0123456789abcdef';
@@ -80,4 +81,42 @@ test('исключённый из звонка по ссылке гость не
   join(room, guest);
   assert.ok(await until(() => !rooms.get(room).has(guest)), 'отключён и после возврата');
   assert.ok(rooms.get(room).has(hostId));
+});
+
+test('обрыв связи не завершает звонок, если тот же клиент успел вернуться', async () => {
+  const anna = await s.user('anna'), boris = await s.user('boris');
+  const chat = (await s.api(anna.token, 'POST', '/chats/direct', { user_id: boris.id })).body.id;
+  const open = (who, inst) => new Promise((resolve, reject) => {
+    const ws = new (require('ws'))(`${s.base.replace('http', 'ws')}/ws?token=${who.token}${inst ? '&inst=' + inst : ''}`);
+    ws.on('open', () => resolve(ws)); ws.on('error', reject);
+  });
+  const busy = async () => (await s.api(anna.token, 'GET', '/calls/config')).body.in_call;
+  const start = async () => (await s.api(anna.token, 'POST', '/calls/start', { chat_id: chat, video: true })).body.call_id;
+  const peer = await open(boris, 'peer');
+
+  let ws = await open(anna, 'run1');
+  const id = await start();
+  assert.ok(id);
+  ws.terminate();
+  await sleep(100);
+  assert.equal(await busy(), id, 'сразу не завершаем');
+  ws = await open(anna, 'run1');
+  await sleep(900);
+  assert.equal(await busy(), id, 'вернулся тот же клиент: звонок на месте');
+
+  ws.terminate();
+  await sleep(100);
+  ws = await open(anna, 'run2');   // клиент перезапустили: разговор ему не продолжить
+  assert.ok(await until(async () => (await busy()) === null), 'после срока звонок завершён');
+
+  const second = await start();
+  assert.ok(second);
+  ws.close();
+  assert.ok(await until(async () => (await busy()) === null), 'не вернулся — завершён');
+
+  ws = await open(anna);   // старый клиент без метки: как прежде, сразу
+  assert.ok(await start());
+  ws.close();
+  assert.ok(await until(async () => (await busy()) === null, 400), 'без метки — сразу');
+  peer.close();
 });

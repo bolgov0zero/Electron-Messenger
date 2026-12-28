@@ -147,7 +147,8 @@ router.post('/:chatId/requests/:requestId/complete', authMiddleware, requireSecr
   `, chatId, req.user.id, reqRow.requester_device_id, reqRow.requester_device_label, reqRow.requester_platform);
   await dal.run('DELETE FROM secret_key_requests WHERE id = ?', reqRow.id);
   await stays(chatId, req.user.id);
-  sendTo(req.user.id, { type: 'reload_chats' });
+  // Узнают оба участника: у собеседника может быть открыт список устройств
+  (await dal.all('SELECT user_id FROM chat_members WHERE chat_id = ?', chatId)).forEach(({ user_id }) => sendTo(user_id, { type: 'reload_chats' }));
   res.json({ ok: true });
 });
 

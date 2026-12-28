@@ -1137,7 +1137,7 @@ async function recvDelete(peer, ev) {
   const m = await senderOfUid(peer, ev.uid);
   if (!m) return;
   await removeMessageFiles(m);
-  await dal.run("UPDATE messages SET deleted = 1, text = '', attachment = NULL WHERE id = ?", m.id);
+  await dal.run("UPDATE messages SET deleted = 1, text = '', attachment = NULL, forward_data = NULL, link_preview = NULL, reply_quote = NULL WHERE id = ?", m.id);
   const w = wsm();
   await w.broadcast(m.chat_id, { type: 'message_deleted', message_id: m.id, chat_id: m.chat_id });
   if ((await dal.run('DELETE FROM pinned_messages WHERE message_id = ?', m.id)).changes) await w.broadcast(m.chat_id, { type: 'pins_updated', chat_id: m.chat_id, pins: (await w.getPins(m.chat_id)) });
@@ -1220,7 +1220,7 @@ async function recvReject(peer, ev) {
   // этим событием удалил бы у всех любое сообщение
   const direct = m && (await dal.get("SELECT 1 FROM chats WHERE id = ? AND type = 'direct'", m.chat_id));
   if (!m || m.su === spaces.FED || !(mirror || (direct && (await chatWithPeer(m.chat_id, peer))))) return;
-  await dal.run("UPDATE messages SET deleted = 1, text = '', attachment = NULL WHERE id = ?", m.id);
+  await dal.run("UPDATE messages SET deleted = 1, text = '', attachment = NULL, forward_data = NULL, link_preview = NULL, reply_quote = NULL WHERE id = ?", m.id);
   const w = wsm();
   await w.broadcast(m.chat_id, { type: 'message_deleted', message_id: m.id, chat_id: m.chat_id });
   const sh = (await peerAndShadowOfChat(m.chat_id, m.sender_id))?.shadow;

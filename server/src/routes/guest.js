@@ -78,7 +78,9 @@ async function manageable(req, res, chatId) {
   if (chk.error) { res.status(400).json({ error: chk.error }); return null; }
   const c = await dal.get('SELECT created_by FROM chats WHERE id = ?', chk.chat.id);
   // Как и состав: группой управляет её создатель или администратор, комнатой администратор
-  const ok = chk.chat.type === 'room' ? req.user.is_admin : (req.user.is_admin || c.created_by === req.user.id);
+  // Создатель, который вышел из группы или удалён из неё, ссылками больше не управляет
+  const mine = c.created_by === req.user.id && !!(await dal.get('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?', chk.chat.id, req.user.id));
+  const ok = chk.chat.type === 'room' ? req.user.is_admin : (req.user.is_admin || mine);
   if (!ok) { res.status(403).json({ error: 'Ссылку создаёт хозяин группы или администратор (для комнаты администратор)' }); return null; }
   return chk.chat;
 }

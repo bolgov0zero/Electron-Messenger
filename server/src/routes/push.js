@@ -87,12 +87,16 @@ function inQuietHours(p, now = new Date()) {
 }
 
 // Экспортируем для использования в ws.js
+// Службы уведомлений принимают около 4 КБ, а заголовок и текст кладутся в посылку дважды (см. buildPayload):
+// о длинном сообщении уведомление не приходило вовсе. Всё равно телефон показывает только начало
+const cut = (s, n) => { const a = Array.from(String(s || '')); return a.length > n ? a.slice(0, n).join('') + '…' : a.join(''); };
+
 async function sendPushToUser(userId, payload) {
   // Приложение на телефоне открыто и в фокусе: системное уведомление было бы дублем (сообщения, звонок, его завершение)
   try { if (require('../ws').hasFocusedMobile(userId)) return; } catch {}
   const prefs = await getPrefs(userId);
   if (inQuietHours(prefs)) return;                       // тихие часы: уведомлений нет вообще
-  if (!prefs.show_text) payload = { ...payload, body: 'Новое сообщение' };
+  payload = { ...payload, title: cut(payload.title, 100), body: prefs.show_text ? cut(payload.body, 300) : 'Новое сообщение' };
   const subs = await dal.all('SELECT endpoint, keys, app_url FROM push_subscriptions WHERE user_id = ?', userId);
   subs.forEach(row => {
     const sub = { endpoint: row.endpoint, keys: JSON.parse(row.keys) };

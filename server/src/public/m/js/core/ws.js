@@ -14,6 +14,8 @@ B.conn = {
 };
 window.addEventListener('online', function () { B.conn.update(); });
 window.addEventListener('offline', function () { B.conn.update(); });
+// Метка этой открытой страницы: по ней сервер узнаёт переподключение после обрыва и не завершает звонок
+B.wsInst = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 B.ws = {
   send: function (obj) {
     var w = B.S.ws;
@@ -26,7 +28,7 @@ B.ws = {
     var S = B.S; if (!S.token) return;
     var prev = S.ws;
     if (prev && prev.readyState <= 1) { try { prev.close(); } catch (e) {} }
-    var ws = new WebSocket(B.wsProto() + '://' + S.server + '/ws?token=' + S.token);
+    var ws = new WebSocket(B.wsProto() + '://' + S.server + '/ws?token=' + S.token + '&inst=' + B.wsInst);
     S.ws = ws;
     ws.onopen = function () { S.wsFails = 0; B.conn.update(); B.bus.emit('ws:state'); if (B.msgs && B.msgs.chatId) B.msgs.watch(B.find(B.msgs.chatId)); };
     ws.onmessage = function (e) {
@@ -178,8 +180,8 @@ B.ws = {
         break;
       case 'send_rejected':
         if (data.reason === 'limit') { chat = B.find(data.chat_id); if (chat) { chat.dm_limit = data.dm_limit || chat.dm_limit; B.bus.emit('chat:updated', { chatId: data.chat_id }); } }
-        if (data.reason === 'fed_offline') B.toast.show('Нет связи с сервером этой группы. Писать пока нельзя');
-        B.bus.emit('send:rejected', { chatId: data.chat_id, reason: data.reason });
+        B.toast.show({ limit: 'Больше писать нельзя, пока собеседник не ответит или не добавит вас в контакты', you_blocked: 'Вы заблокировали этого человека', blocked: 'Сообщение не доставлено', federation_off: 'Нет связи с сервером этого человека', fed_offline: 'Нет связи с сервером этой группы. Писать пока нельзя', gif_off: 'GIF сейчас недоступны', forward_gone: 'Пересылаемое сообщение удалено или вам недоступно', maintenance: 'Сервер на обслуживании. Отправьте чуть позже' }[data.reason] || 'Писать сюда нельзя', 'x');
+        B.bus.emit('send:rejected', { chatId: data.chat_id, clientId: data.client_id, reason: data.reason });
         break;
       case 'edit_rejected': B.bus.emit('edit:rejected'); break;
     }

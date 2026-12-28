@@ -57,6 +57,8 @@ function sanitizeHtml(input, max = 4096) {
 // в пузыре, но в цитате ответа на них текст вставляется как ботовый — поэтому цитату чистим и для них.
 const LIMIT = 65536;   // уже очищенный текст длиннее исходного (экранирование), обрезать его нельзя
 function safeMessage(m) {
+  // У удалённых прежними версиями в базе остались пересылка и превью: наружу их не отдаём
+  if (m.deleted) { m.forward_data = null; m.link_preview = null; m.reply_quote = null; }
   if (m.sender_is_bot && m.sender_username !== '__system__' && m.text) m.text = sanitizeHtml(m.text, LIMIT);
   if (m.reply_sender_is_bot && m.reply_text) m.reply_text = sanitizeHtml(m.reply_text, LIMIT);
   safeForward(m.forward_data);

@@ -234,6 +234,40 @@ function sanitizeEncAttachment(att) {
   return { url: att.url, enc: 1, fiv: att.fiv, size: Number(att.size) || 0 };
 }
 
+// Пересылка берётся из исходного сообщения, а не из запроса: иначе «Переслано от …» с любым текстом можно выдумать.
+// Клиент говорит только, что пересылает (src) и какую часть: начало текста и одно из вложений (из просмотра фото).
+// null — исходное сообщение отправителю не видно: удалено, чужое или из секретного чата
+async function forwardSource(userId, asked, floor) {
+  const src = Number(asked.src);
+  if (!(src > 0) || src <= floor) return null;
+  const m = await dal.get(`SELECT m.id, m.fwd_src, m.forward_data, m.text, m.attachment, m.sender_id, COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') AS sender_name, u.is_bot, u.username
+    FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ? JOIN chats c ON c.id = m.chat_id AND c.is_secret = 0
+    LEFT JOIN users u ON u.id = m.sender_id WHERE m.id = ? AND m.deleted = 0`, userId, src);
+  if (!m) return null;
+  const parse = s => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
+  const passed = parse(m.forward_data);   // пересылают уже пересланное: автором остаётся первый
+  const own = { user_id: m.sender_id || 0, name: m.sender_name, text: m.text, attachment: parse(m.attachment), is_bot: m.is_bot === 1 && m.username !== '__system__' };
+  const url = asked.attachment && asked.attachment.url;
+  const holds = x => !!url && attach.list(x.attachment).some(a => a.url === url);
+  // Из просмотра фото переслать можно и своё вложение сообщения, у которого есть пересылка
+  const base = passed ? (!holds(passed) && holds(own) ? own : passed) : own;
+  const full = String(base.text || ''), said = String(asked.text || '');
+  let attachment = null;
+  if (asked.attachment && base.attachment) {
+    const one = !asked.attachment.more?.length && attach.list(base.attachment).find(a => a.url === url);
+    attachment = one || base.attachment;
+  }
+  return {
+    src: m.fwd_src || m.id,
+    data: {
+      user_id: base.user_id || 0, name: String(base.name || ''),
+      text: base.is_bot ? sanitizeHtml(full) : (full.startsWith(said) ? said : full).slice(0, 4096),
+      attachment: attachment && attachment.gif !== undefined ? gifLib.sanitize(attachment) : attach.sanitize(attachment),
+      is_bot: !!base.is_bot,
+    },
+  };
+}
+
 async function getMessageWithStatus(msgId, viewerId) {
   const msg = await dal.get(`
     SELECT m.id, m.chat_id, m.text, m.iv, m.sent_at, m.edited_at, m.deleted, m.attachment, m.mentions, m.forward_data, m.link_preview, m.system_kind, m.actions, (SELECT COUNT(*) FROM messages fx WHERE fx.fwd_src = m.id AND fx.deleted = 0) AS forward_count,
@@ -363,6 +397,8 @@ function setup(server) {
 
     if (!clients.has(user.id)) clients.set(user.id, new Set());
     clients.get(user.id).add(ws);
+    ws._inst = String(new URL(req.url, 'http://localhost').searchParams.get('inst') || '').slice(0, 40) || null;
+    require('./calls').onConnect(user.id, ws._inst);   // вернулся после обрыва связи: звонок не трогаем
     ws._dk = user.dk || null;   // ключ устройства, по которому выдан токен: отзыв устройства закрывает его соединения
     await broadcastStatus(user.id);
     if (ws.readyState > 1) {   // закрылся за время рассылки статуса: слушателя close ещё нет, убираем сами
@@ -406,20 +442,26 @@ function setup(server) {
 
       // Перенос базы: запись запрещена, клиент получает отказ и оставляет сообщение неотправленным
       if (maintenance.isOn() && ['message', 'edit_message', 'delete_message', 'react', 'pin_message', 'unpin_message', 'read', 'delivered'].includes(data.type)) {
-        if (data.type === 'message') ws.send(JSON.stringify({ type: 'send_rejected', chat_id: data.chat_id, reason: 'maintenance' }));
+        if (data.type === 'message') ws.send(JSON.stringify({ type: 'send_rejected', chat_id: data.chat_id, reason: 'maintenance', client_id: typeof data.client_id === 'string' ? data.client_id.slice(0, 40) : undefined }));
         return;
       }
 
       if (data.type === 'message') {
-        // Flood-контроль: скользящее окно 20 сообщений / 10 сек на соединение
-        const nowMs = Date.now();
-        if (!ws._msgTimes) ws._msgTimes = [];
-        ws._msgTimes = ws._msgTimes.filter(t => nowMs - t < 10_000);
-        if (ws._msgTimes.length >= 20) return;
-        ws._msgTimes.push(nowMs);
         const { chat_id, reply_to_id, iv } = data;
-        // Повторная отправка после обрыва связи: сообщение с тем же client_id второй раз не создаём, отдаём уже созданное
         const clientId = typeof data.client_id === 'string' && /^[\w.\-]{1,40}$/.test(data.client_id) ? data.client_id : null;
+        // Отказ называет сообщение: клиент помечает неотправленным именно его и не теряет набранный текст
+        const reject = (reason, extra) => ws.send(JSON.stringify({ type: 'send_rejected', chat_id, reason, ...(clientId ? { client_id: clientId } : {}), ...extra }));
+        // Flood-контроль: скользящее окно 20 сообщений / 10 сек на соединение. Лишнее не выбрасываем молча, а просим
+        // прислать позже (после обрыва связи очередь уходит пачкой). Пока ждём, задерживаем и следующие: порядок сохраняется
+        const nowMs = Date.now();
+        ws._msgTimes = (ws._msgTimes || []).filter(t => nowMs - t < 10_000);
+        if (ws._msgTimes.length >= 20 || nowMs < (ws._holdUntil || 0)) {
+          if (nowMs >= (ws._holdUntil || 0)) ws._holdUntil = ws._msgTimes[0] + 10_100;
+          if (clientId) ws.send(JSON.stringify({ type: 'send_throttled', chat_id, client_id: clientId, retry_in: ws._holdUntil - nowMs + 250 }));
+          return;
+        }
+        ws._msgTimes.push(nowMs);
+        // Повторная отправка после обрыва связи: сообщение с тем же client_id второй раз не создаём, отдаём уже созданное
         const sendKey = clientId ? user.id + ':' + clientId : null;
         if (sendKey && sending.has(sendKey)) return;   // эхо получат все соединения человека, когда первая закончится
         if (sendKey && recentSends.has(sendKey)) {
@@ -432,27 +474,27 @@ function setup(server) {
         const chatRow = await dal.get('SELECT c.is_secret, c.read_only, (SELECT p.read_only FROM chats p WHERE p.id = c.parent_id) AS parent_read_only FROM chats c WHERE c.id = ?', chat_id);
         // Комната «только для чтения» (и её темы) — писать может только вебхук; реакции остаются
         if (chatRow?.read_only || chatRow?.parent_read_only) {
-          ws.send(JSON.stringify({ type: 'send_rejected', chat_id, reason: 'read_only' }));
+          reject('read_only');
           return;
         }
         const isSecret = !!chatRow?.is_secret;
         // Личный чат: если один из двоих заблокировал другого, сообщение не доставляется
         const dm = await dal.get("SELECT cm.user_id FROM chats c JOIN chat_members cm ON cm.chat_id = c.id WHERE c.id = ? AND c.type = 'direct' AND cm.user_id != ?", chat_id, user.id);
         if (dm) {
-          if ((await spaces.isService(dm.user_id))) { ws.send(JSON.stringify({ type: 'send_rejected', chat_id, reason: 'service' })); return; }
-          if ((await spaces.isBlocked(dm.user_id, user.id))) { ws.send(JSON.stringify({ type: 'send_rejected', chat_id, reason: 'blocked' })); return; }
-          if ((await spaces.isBlocked(user.id, dm.user_id))) { ws.send(JSON.stringify({ type: 'send_rejected', chat_id, reason: 'you_blocked' })); return; }
+          if ((await spaces.isService(dm.user_id))) { reject('service'); return; }
+          if ((await spaces.isBlocked(dm.user_id, user.id))) { reject('blocked'); return; }
+          if ((await spaces.isBlocked(user.id, dm.user_id))) { reject('you_blocked'); return; }
           // Люди из разных пространств: без ответа и без добавления в контакты — не больше DM_LIMIT сообщений подряд
           const lim = await spaces.limitFor(user.id, dm.user_id);
-          if (lim && lim.used >= lim.max) { ws.send(JSON.stringify({ type: 'send_rejected', chat_id, reason: 'limit', dm_limit: lim })); return; }
+          if (lim && lim.used >= lim.max) { reject('limit', { dm_limit: lim }); return; }
           // Собеседник с другого сервера: соединение должно существовать (не удалено), а секретных чатов с ним нет
-          if ((await spaces.isFed(dm.user_id)) && (isSecret || !(await fed().peerOfUser(dm.user_id)))) { ws.send(JSON.stringify({ type: 'send_rejected', chat_id, reason: 'federation_off' })); return; }
+          if ((await spaces.isFed(dm.user_id)) && (isSecret || !(await fed().peerOfUser(dm.user_id)))) { reject('federation_off'); return; }
         }
         // Зеркало группы с другого сервера: пока связи нет, писать в него нельзя (сообщение разошлось бы с оригиналом)
         const gm = await dal.get("SELECT fed_instance FROM chats WHERE id = ? AND fed_instance IS NOT NULL", chat_id);
         if (gm) {
           const gp = await fed().peerByInstance(gm.fed_instance);
-          if (!gp || gp.status !== 'active' || !fed().isOnline(gp.id)) { ws.send(JSON.stringify({ type: 'send_rejected', chat_id, reason: 'fed_offline' })); return; }
+          if (!gp || gp.status !== 'active' || !fed().isOnline(gp.id)) { reject('fed_offline'); return; }
         }
         // В секретном чате attachment/forward_data пока не поддерживаются (не шифруются),
         // а text — это base64-шифротекст, который нельзя обрезать как обычный текст
@@ -464,7 +506,7 @@ function setup(server) {
         if (!isSecret && attachment && typeof attachment === 'object') attachment = attach.sanitize(attachment);
         if (!isSecret && attachment && typeof attachment === 'object' && attachment.gif !== undefined) {
           attachment = gifLib.sanitize(attachment);
-          if (!attachment || !(await gifLib.isOn())) { ws.send(JSON.stringify({ type: 'send_rejected', chat_id, reason: 'gif_off' })); return; }
+          if (!attachment || !(await gifLib.isOn())) { reject('gif_off'); return; }
         }
         const forward_data = isSecret ? null : data.forward_data;
         const text = isSecret
@@ -472,7 +514,7 @@ function setup(server) {
           : (typeof data.text === 'string' ? cleanText(data.text, 4096) : '');
         // Лимит как в Telegram (4096 символов) — иначе одно гигантское сообщение
         // разойдётся всем участникам и осядет в БД
-        const hasForward = forward_data && typeof forward_data === 'object' && forward_data.user_id;
+        const hasForward = !!(forward_data && typeof forward_data === 'object' && (forward_data.src || forward_data.user_id));
         if (!chat_id || (!text && !attachment && !hasForward)) return;
         if (!(await dal.get('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?', chat_id, user.id))) return;
         if (reply_to_id) {
@@ -490,25 +532,12 @@ function setup(server) {
         }
 
         const attJson = attachment ? JSON.stringify(attachment) : null;
-        const fd = (forward_data && typeof forward_data === 'object' && forward_data.user_id)
-          ? { user_id: forward_data.user_id, name: forward_data.name || '',
-              text: String(forward_data.text || '').slice(0, 4096),
-              attachment: (forward_data.attachment && forward_data.attachment.gif !== undefined) ? gifLib.sanitize(forward_data.attachment) : attach.sanitize(forward_data.attachment || null),
-              is_bot: false }   // «ботовая» разметка — только если это подтверждает исходное сообщение (ниже)
-          : null;
-
-        // Пересылка: запоминаем исходное сообщение (при пересылке пересланного — самое первое), если отправитель его видит
-        let fwdSrc = null;
-        if (fd && !isSecret && !user.is_guest && Number(forward_data.src) > 0) {
-          const sr = await dal.get('SELECT m.id, m.fwd_src, m.forward_data, u.is_bot, u.username FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ? JOIN chats c ON c.id = m.chat_id AND c.is_secret = 0 LEFT JOIN users u ON u.id = m.sender_id WHERE m.id = ? AND m.deleted = 0', user.id, Number(forward_data.src));
-          if (sr) {
-            fwdSrc = sr.fwd_src || sr.id;
-            // Ботовое исходное сообщение (или пересылка ботового): текст берём из базы, а не из запроса
-            let prev = null; try { prev = sr.forward_data ? JSON.parse(sr.forward_data) : null; } catch {}
-            const botText = prev ? (prev.is_bot ? prev.text : null)
-              : (sr.is_bot === 1 && sr.username !== '__system__') ? (await dal.get('SELECT text FROM messages WHERE id = ?', sr.id)).text : null;
-            if (botText != null) { fd.is_bot = true; fd.text = sanitizeHtml(botText); }
-          }
+        let fd = null, fwdSrc = null;
+        if (hasForward) {
+          const found = await forwardSource(user.id, forward_data, gfloor);
+          if (!found) { reject('forward_gone'); return; }
+          fd = found.data;
+          if (!user.is_guest) fwdSrc = found.src;   // по нему считается отметка «переслали N раз»
         }
         const fdJson = fd ? JSON.stringify(fd) : null;
 
@@ -666,7 +695,9 @@ function setup(server) {
         } else if (msg.attachment) {
           deleteAttachmentFile(msg.attachment);
         }
-        await dal.run("UPDATE messages SET deleted = 1, text = '', attachment = NULL WHERE id = ?", message_id);
+        // Пересланный файл, на который больше никто не ссылается, стирается вместе с сообщением
+        try { const fwd = msg.forward_data && JSON.parse(msg.forward_data).attachment; if (fwd?.url) await attach.release(fwd, message_id); } catch {}
+        await dal.run("UPDATE messages SET deleted = 1, text = '', attachment = NULL, forward_data = NULL, link_preview = NULL, reply_quote = NULL WHERE id = ?", message_id);
         await broadcast(msg.chat_id, { type: 'message_deleted', message_id, chat_id: msg.chat_id });
         if (msg.fwd_src) await emitForwardCount(msg.fwd_src);   // удалили копию: у исходного сообщения число пересылок уменьшилось
         if (msg.fed_uid) await fed().onDelete(msg);
@@ -805,7 +836,7 @@ function setup(server) {
       // Пересчитываем агрегат: если осталось активное устройство — статус не упадёт в offline.
       await broadcastStatus(user.id);
       // Последнее соединение закрылось — звонок, в котором был человек, не продолжить
-      if (!isConnected(user.id)) require('./calls').onDisconnect(user.id);
+      if (!isConnected(user.id)) require('./calls').onDisconnect(user.id, ws._forced ? null : ws._inst);
     });
 
     // Конфигурация для клиента: лимит редактирования подхватывается без релиза клиента
@@ -875,17 +906,17 @@ function broadcastAll(payload) {
 // Разорвать все соединения пользователя (закрытие доступа гостя)
 // Отозвано устройство: его соединения получают выход и закрываются, остальные устройства человека не затрагиваются
 function kickDevice(userId, dk) {
-  getConn(userId).forEach(ws => { if (ws._dk === dk) { try { ws.send(JSON.stringify({ type: 'force_logout' })); ws.close(4001, 'device_revoked'); } catch {} } });
+  getConn(userId).forEach(ws => { if (ws._dk === dk) { ws._forced = true; try { ws.send(JSON.stringify({ type: 'force_logout' })); ws.close(4001, 'device_revoked'); } catch {} } });
 }
 
 // Пароль сменили: соединения закрываются, кроме этого устройства. Клиент подключается заново, и сервер пускает только тех,
 // чья сессия ещё действует
 function dropSessions(userId, keepDk) {
-  getConn(userId).forEach(ws => { if (!keepDk || ws._dk !== keepDk) { try { ws.close(4001, 'password_changed'); } catch {} } });
+  getConn(userId).forEach(ws => { if (!keepDk || ws._dk !== keepDk) { ws._forced = true; try { ws.close(4001, 'password_changed'); } catch {} } });
 }
 
 function kick(userId) {
-  getConn(userId).forEach(ws => { try { ws.close(4001, 'guest_ended'); } catch {} });
+  getConn(userId).forEach(ws => { ws._forced = true; try { ws.close(4001, 'guest_ended'); } catch {} });
 }
 
 module.exports = { hasFocusedMobile, setup, kick, dropSessions, kickDevice, finishMessage, getMessageWithStatus, setRemoteStatus, hasOpenConnection, onlineUserCount, getPins, broadcast, broadcastAll, sendTo, getStatus, getMobile, isConnected, getClients, sendToConn, getConnCount, getConnMeta, initUpdateProgress, getUpdateProgress, clearUpdateProgress, getMessageWithStatus };

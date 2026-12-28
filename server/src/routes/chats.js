@@ -10,6 +10,7 @@ const announcements = require('../announcements');
 const { logAudit } = require('../audit');
 const spaces = require('../spaces');
 const fedgroups = require('../fedgroups');
+const { nameError } = require('../limits');
 
 async function nameOf(userId) {
   return (await dal.get('SELECT display_name FROM users WHERE id = ?', userId))?.display_name || '—';
@@ -76,6 +77,7 @@ async function enrichChat(chat, userId, dk = null) {
   // расшифрованное — защита от подглядывания через плечо. Факт «есть новое
   // сообщение» клиент показывает сам, текст сюда не подставляем вовсе.
   if (chat.is_secret && last) last = { ...last, text: '', iv: null, attachment: null };
+  if (last?.deleted) last.forward_data = null;
 
   // Статус доставки последнего сообщения — только для своих: в списке чатов
   // рядом со временем показываются галочки. Чужие сообщения статуса не требуют,
@@ -159,6 +161,7 @@ router.get('/:id/topics', authMiddleware, async (req, res) => {
     `, s.id, floor);
     if (last?.attachment) try { last.attachment = JSON.parse(last.attachment); } catch { last.attachment = null; }
     if (last?.forward_data) try { last.forward_data = JSON.parse(last.forward_data); } catch { last.forward_data = null; }
+    if (last?.deleted) last.forward_data = null;
     return { ...s, unread, unread_mentions: unreadMentions, has_avatar, last_message: last || null };
   }));
   // Автоматическая сортировка: тема с самым свежим сообщением выше, без сообщений — внизу в порядке администратора
@@ -261,6 +264,7 @@ router.post('/secret', authMiddleware, async (req, res) => {
 router.post('/group', authMiddleware, async (req, res) => {
   const { name, member_ids } = req.body;
   if (!name?.trim() || !Array.isArray(member_ids)) return res.status(400).json({ error: 'Missing fields' });
+  if (nameError(name)) return res.status(400).json({ error: nameError(name) });
   const allMembers = [...new Set([req.user.id, ...member_ids.map(Number)])];
   if ((await someAsync(allMembers, async uid => !(await spaces.canSee(req.user.id, uid))))) return res.status(403).json({ error: 'Среди участников есть недоступные вам люди' });
   // Человек из общего пространства с другого сервера — как свой: его можно выбрать при создании группы и он вступит без подтверждения.
@@ -292,6 +296,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   if (chat.fed_instance) return res.status(403).json({ error: 'Группа находится на другом сервере: её меняет только владелец' });
   if (!(req.user.is_admin || req.user.is_manager || chat.created_by === req.user.id)) return res.status(403).json({ error: 'Forbidden' });
   const { name } = req.body;
+  if (nameError(name)) return res.status(400).json({ error: nameError(name) });
   if (name?.trim()) {
     await dal.run('UPDATE chats SET name = ? WHERE id = ?', name.trim(), req.params.id);
     await fedgroups.afterRename((await dal.get('SELECT * FROM chats WHERE id = ?', req.params.id)));
@@ -302,6 +307,10 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   }
   res.json(await enrichChat((await dal.get('SELECT * FROM chats WHERE id = ?', req.params.id)), req.user.id));
 });
+
+const isMember = async (chatId, userId) => !!(await dal.get('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?', chatId, userId));
+// Состав группы меняет администратор или её создатель, пока он сам в ней: вышедший или удалённый вернуть себя не может
+const rulesGroup = async (chat, user) => user.is_admin || user.is_manager || (chat.type !== 'room' && chat.created_by === user.id && (await isMember(chat.id, user.id)));
 
 // Add member to group or room. В комнате это админское действие (как и сама
 // кнопка в клиенте видна только админам для комнат) — комната управляется
@@ -314,7 +323,7 @@ router.post('/:id/members', authMiddleware, async (req, res) => {
   if (!chat || (chat.type !== 'group' && chat.type !== 'room')) return res.status(404).json({ error: 'Not found' });
   // Состав группы меняет её создатель или администратор, комнаты — администратор; зеркало с другого сервера не меняет никто
   if (chat.fed_instance) return res.status(403).json({ error: 'Группа находится на другом сервере: состав меняет её владелец' });
-  if (chat.type === 'room' ? !(req.user.is_admin || req.user.is_manager) : !(req.user.is_admin || req.user.is_manager || chat.created_by === req.user.id)) return res.status(403).json({ error: 'Forbidden' });
+  if (!(await rulesGroup(chat, req.user))) return res.status(403).json({ error: 'Forbidden' });
   // В группу добавляют только тех, кого видишь; в комнату любого добавляет администратор
   if (!(await spaces.canSee(req.user.id, userId))) return res.status(403).json({ error: 'Этот человек вам недоступен' });
   if ((await spaces.isFed(userId))) {
@@ -345,7 +354,7 @@ router.delete('/:id/members/:userId', authMiddleware, async (req, res) => {
   if (!chat || (chat.type !== 'group' && chat.type !== 'room')) return res.status(404).json({ error: 'Not found' });
   // Убирает создатель группы или администратор (комнаты — администратор); зеркало с другого сервера не меняет никто
   if (chat.fed_instance) return res.status(403).json({ error: 'Группа находится на другом сервере: состав меняет её владелец' });
-  if (chat.type === 'room' ? !(req.user.is_admin || req.user.is_manager) : !(req.user.is_admin || req.user.is_manager || chat.created_by === req.user.id)) return res.status(403).json({ error: 'Forbidden' });
+  if (!(await rulesGroup(chat, req.user))) return res.status(403).json({ error: 'Forbidden' });
   const kickedId = Number(req.params.userId);
   const chatId = Number(req.params.id);
   // Гостя «убирают» отзывом его ссылки: доступ закрывается полностью, в чате появляется «отключился»
@@ -387,6 +396,9 @@ router.post('/:id/leave', authMiddleware, async (req, res) => {
   // Из своей комнаты выйти нельзя, а из комнаты с другого сервера можно: туда человек пришёл по приглашению
   if (chat.fed_instance) return await leaveMirror((await dal.get('SELECT * FROM chats WHERE id = ?', req.params.id)), req, res);
   if (chat.type === 'room') return res.status(403).json({ error: 'Cannot leave a room' });
+  // Личную переписку удаляют, а не покидают; выйти можно только оттуда, где состоишь
+  if (chat.type !== 'group') return res.status(400).json({ error: 'Из личного чата не выходят: его удаляют' });
+  if (!(await isMember(chat.id, req.user.id))) return res.status(403).json({ error: 'Not a member' });
   await dal.run('DELETE FROM chat_members WHERE chat_id = ? AND user_id = ?', req.params.id, req.user.id);
   // Оставшиеся участники обновляют список, ушедший (все его устройства) убирает чат
   (await dal.all('SELECT user_id FROM chat_members WHERE chat_id = ?', req.params.id))
@@ -526,7 +538,8 @@ router.delete('/:id', authMiddleware, async (req, res) => {
       allMembers.forEach(({ user_id }) => sendTo(user_id, { type: 'chat_deleted', chat_id: id }));
       logAudit(req, 'security', 'Секретный чат удалён безвозвратно', `${keeping === 0 ? 'удалили оба участника' : 'не осталось устройств с ключом'}, чат #${id}`);
     } else {
-      sendTo(req.user.id, { type: 'reload_chats' });
+      // Узнают оба участника: у собеседника может быть открыт список устройств
+      (await dal.all('SELECT user_id FROM chat_members WHERE chat_id = ?', id)).forEach(({ user_id }) => sendTo(user_id, { type: 'reload_chats' }));
     }
     return res.json({ ok: true });
   }

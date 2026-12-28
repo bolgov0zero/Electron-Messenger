@@ -337,7 +337,7 @@ async function recvDel(peer, ev) {
   const msg = await localMsg(at.chat, ev.uid);
   if (!msg || !(await mayChange(peer, at.home, msg))) return;
   await F().removeMessageFiles(msg);
-  await dal.run("UPDATE messages SET deleted = 1, text = '', attachment = NULL WHERE id = ?", msg.id);
+  await dal.run("UPDATE messages SET deleted = 1, text = '', attachment = NULL, forward_data = NULL, link_preview = NULL, reply_quote = NULL WHERE id = ?", msg.id);
   const w = wsm();
   await w.broadcast(msg.chat_id, { type: 'message_deleted', message_id: msg.id, chat_id: msg.chat_id });
   if ((await dal.run('DELETE FROM pinned_messages WHERE message_id = ?', msg.id)).changes) await w.broadcast(msg.chat_id, { type: 'pins_updated', chat_id: msg.chat_id, pins: (await w.getPins(msg.chat_id)) });

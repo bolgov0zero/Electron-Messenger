@@ -249,6 +249,7 @@ B.ui.composer = (function () {
   function send(el) {
     var s = cs(el), t = ta(el), chat = chatOf(el), text = Fmt.clean(t.value);
     if (s.edit) {
+      if (text.length > 4096) { B.toast.show('Сообщение слишком длинное: ' + text.length + ' из 4096 знаков', 'x'); return; }
       if (text) B.msgs.edit(s.edit, text, s.lw.current());
       s.edit = null; t.value = ''; B.drafts[chat.id] = ''; autosize(t); renderCtx(el); s.lw.reset(); closeFmt(el); return;
     }

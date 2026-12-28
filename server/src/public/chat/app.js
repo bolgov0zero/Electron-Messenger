@@ -4944,7 +4944,7 @@ const _outbox = [];
 let _outLoaded = false;
 const _outKey = () => `outbox_${S.server}_${S.user?.id}`;
 function _outSave() {
-  try { localStorage.setItem(_outKey(), JSON.stringify(_outbox.map(({ cid, chatId, payload, temp }) => ({ cid, chatId, payload, temp })))); } catch {}
+  try { localStorage.setItem(_outKey(), JSON.stringify(_outbox.map(({ cid, chatId, payload, temp, rejected }) => ({ cid, chatId, payload, temp, rejected })))); } catch {}
 }
 function outboxLoad() {
   if (_outLoaded || !S.user) return;
@@ -4962,8 +4962,10 @@ function queueSend(payload, temp) {
   _outSave();
   flushOne(it);
 }
+let _outResume = 0;
 function flushOne(it) {
   clearTimeout(it.t);
+  it.held = false;
   if (S.ws?.readyState === 1) {
     S.ws.send(JSON.stringify(it.payload));
     setOutState(it, 'sending');
@@ -4982,9 +4984,11 @@ function retryOutbox(cid) {
   const it = _outbox.find(x => x.cid === cid);
   if (!it) return;
   if (S.ws?.readyState !== 1) { showActionToast('Нет связи с сервером'); return; }
+  it.rejected = false;
   flushOne(it);
+  _outSave();
 }
-function retryAllOutbox() { outboxLoad(); _outbox.forEach(flushOne); }
+function retryAllOutbox() { outboxLoad(); _outbox.filter(x => !x.rejected).forEach(flushOne); }
 function discardOutbox(cid) {
   const i = _outbox.findIndex(x => x.cid === cid);
   if (i < 0) return;
@@ -5000,9 +5004,21 @@ function outboxConfirm(cid) {
   if (i >= 0) { clearTimeout(_outbox[i].t); _outbox.splice(i, 1); _outSave(); }
   document.querySelector(`.irc-msg[data-cid="${cid}"]`)?.remove();
 }
-// Сервер отклонил отправку в чат (только чтение, блокировка): неотправленные уже не уйдут никогда
-function outboxRejected(chatId) {
-  _outbox.filter(x => x.chatId === chatId && x.temp._state === 'sending').forEach(x => discardOutbox(x.cid));
+// Сервер отклонил отправку (только чтение, блокировка): сообщение остаётся неотправленным, набранное не пропадает.
+// Само после переподключения не уходит — только по «Повторить»
+function outboxRejected(chatId, cid) {
+  _outbox.filter(x => x.chatId === chatId && x.temp._state === 'sending' && (!cid || x.cid === cid)).forEach(x => { clearTimeout(x.t); x.rejected = true; setOutState(x, 'failed'); });
+  _outSave();
+}
+// Отправлено слишком много подряд: сервер просит прислать позже. Задержанные уходят разом и по порядку:
+// по своим таймерам они обгоняли бы друг друга
+function outboxPostpone(cid, ms) {
+  const it = _outbox.find(x => x.cid === cid);
+  if (!it || it.temp._state !== 'sending') return;
+  clearTimeout(it.t);
+  it.held = true;
+  clearTimeout(_outResume);
+  _outResume = setTimeout(() => _outbox.filter(x => x.held).forEach(flushOne), ms || 10000);
 }
 // При открытии чата возвращаем в него неотправленное
 function outboxShowFor(chatId) {
@@ -5062,6 +5078,7 @@ async function sendOrEdit() {
   const text = Fmt.clean(input?.value);
   const isSecret = S.secretChatIds.has(S.activeChatId);
   if (!text && !_atts.length && !S.forwardMsg) return;
+  if (!isSecret && tooLong(text || '')) return;
   // Нет соединения — сообщаем и не теряем набранное молча
   if (!S.ws||S.ws.readyState!==1) {
     // Связи нет: сообщение встанет в очередь («Не отправлено») и уйдёт само, когда она вернётся
@@ -5077,7 +5094,10 @@ async function sendOrEdit() {
     if (!key) { showActionToast('Чат ещё не расшифрован на этом устройстве'); return; }
     secretAtt = pendAtt;
     const sendChatId = S.activeChatId;
-    const enc = await SC.encryptText(key, SC.encodePayload(text || '', secretAtt ? { n: secretAtt.name, m: secretAtt.mime, s: secretAtt.size } : null));
+    const plain = SC.encodePayload(text || '', secretAtt ? { n: secretAtt.name, m: secretAtt.mime, s: secretAtt.size } : null);
+    // Сервер обрезает шифротекст до 8192 знаков base64 (6144 байта, из них 16 — метка), а обрезанный не расшифровать
+    if (new TextEncoder().encode(plain).length > 6144 - 16) { showActionToast('Сообщение слишком длинное для секретного чата'); return; }
+    const enc = await SC.encryptText(key, plain);
     if (S.activeChatId !== sendChatId) { showActionToast('Чат переключён, сообщение не отправлено'); return; }   // ключ и текст относятся к прежнему чату
     payload = { type:'message', chat_id:S.activeChatId, text: enc.text, iv: enc.iv, client_id: newClientId() };
     if (secretAtt) payload.attachment = { url: secretAtt.url, enc: 1, fiv: secretAtt.fiv, size: secretAtt.size };
@@ -5147,6 +5167,7 @@ function submitEdit() {
   const input = document.getElementById('msg-input');
   const text = Fmt.clean(input?.value);
   if (!text || S.secretChatIds.has(S.activeChatId)) { cancelEdit(); return; }
+  if (tooLong(text)) return;
   S.ws.send(JSON.stringify({type:'edit_message', message_id:S.editingMessageId, text, link_preview: CMP.lw?.current() || null}));
   EmojiPanel.closePop();
   CMP.fmt = false; CMP.prev = false;
@@ -5794,7 +5815,7 @@ function lbForwardItem(it) {
   S.forwardMsg = d
     ? (d.forwardData ? { ...d.forwardData } : { user_id: d.senderId, name: d.senderName, text: (d.text || '').slice(0, 200), attachment: d.attachment || null, is_bot: d.senderIsBot || false })
     : { user_id: it.senderId || 0, name: it.sender || '', text: (it.caption || '').slice(0, 200), attachment: { url: rel(it.url), thumb: it.thumb ? rel(it.thumb) : null, name: it.filename || '', mime: it.mime || (it.type === 'video' ? 'video/mp4' : 'image/jpeg'), size: 0 }, is_bot: false };
-  if (d && it.mid) S.forwardMsg.src = it.mid;
+  if (it.mid) S.forwardMsg.src = it.mid;   // без номера исходного сообщения сервер пересылку не примет
   openForwardModal();
 }
 async function lbDeleteItem(it) {
@@ -6327,13 +6348,21 @@ function applyReactions(message_id, counts) {
   }
 }
 
+// Длиннее сервер обрезает
+function tooLong(text) {
+  if (text.length <= 4096) return false;
+  showActionToast(`Сообщение слишком длинное: ${text.length} из 4096 знаков`);
+  return true;
+}
 function connectWS() {
   // Реконнект по фокусу мог разойтись с отложенным реконнектом из onclose —
   // гасим прежний живой сокет, иначе он останется сиротой: сервер будет считать
   // его активным, а set_status уходит только в текущий → вечный «в сети»
   const prev = S.ws;
   if (prev && prev.readyState <= 1) { try { prev.close(); } catch {} }
-  const ws = new WebSocket(`${wsProto()}://${S.server}/ws?token=${S.token}`);
+  // Метка этой открытой страницы: по ней сервер узнаёт переподключение после обрыва и не завершает звонок
+  connectWS.inst ||= Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  const ws = new WebSocket(`${wsProto()}://${S.server}/ws?token=${S.token}&inst=${connectWS.inst}`);
   S.ws = ws;
 
   ws.onmessage = async e => {
@@ -6629,8 +6658,9 @@ function connectWS() {
       const c = S.chats.find(x => x.id === data.chat_id);
       if (c) { c.dm_limit = data.dm_limit || c.dm_limit; if (data.chat_id === S.activeChatId) syncReadOnlyUi(); }
     }
-    if (data.type==='send_rejected') outboxRejected(data.chat_id);
-    if (data.type==='send_rejected') showActionToast(data.reason === 'limit' ? 'Больше писать нельзя, пока собеседник не ответит или не добавит вас в контакты' : data.reason === 'you_blocked' ? 'Вы заблокировали этого человека. Разблокируйте его в настройках.' : data.reason === 'blocked' || data.reason === 'rate' ? 'Сообщение не доставлено' : data.reason === 'federation_off' ? 'Нет связи с сервером этого человека' : data.reason === 'fed_offline' ? 'Нет связи с сервером этой группы. Писать пока нельзя' : data.reason === 'gif_off' ? 'GIF сейчас недоступны' : 'Писать сюда нельзя');
+    if (data.type==='send_rejected') outboxRejected(data.chat_id, data.client_id);
+    if (data.type==='send_throttled') outboxPostpone(data.client_id, data.retry_in);
+    if (data.type==='send_rejected') showActionToast(data.reason === 'limit' ? 'Больше писать нельзя, пока собеседник не ответит или не добавит вас в контакты' : data.reason === 'you_blocked' ? 'Вы заблокировали этого человека. Разблокируйте его в настройках.' : data.reason === 'blocked' || data.reason === 'rate' ? 'Сообщение не доставлено' : data.reason === 'federation_off' ? 'Нет связи с сервером этого человека' : data.reason === 'fed_offline' ? 'Нет связи с сервером этой группы. Писать пока нельзя' : data.reason === 'gif_off' ? 'GIF сейчас недоступны' : data.reason === 'forward_gone' ? 'Пересылаемое сообщение удалено или вам недоступно' : data.reason === 'maintenance' ? 'Сервер на обслуживании. Отправьте чуть позже' : 'Писать сюда нельзя');
     if (data.type==='user_updated') applyUserUpdate(data);
     if (data.type==='perms') { if ('can_announce' in data) annSetAllowed(data.can_announce); if ('can_call_links' in data) clSetAllowed(data.can_call_links); }
 

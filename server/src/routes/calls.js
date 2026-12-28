@@ -36,7 +36,7 @@ user.use((req, res, next) => (req.user.is_guest ? res.status(403).json({ error: 
 
 // Доступны ли звонки (кнопки в шапке чата) и нет ли звонка, начатого до перезагрузки клиента
 // scheme нужна браузеру: страница по https не откроет ws://, а значит, звонить с неё нельзя
-user.get('/config', wrap(async (req, res) => { const c = await calls.getConfig(); res.json({ quality: await calls.getQuality(), prefs: await calls.getPrefs(req.user.id), enabled: await calls.active(), guest: !calls.ownOk(c), scheme: /^wss:/i.test(c.url) ? 'wss' : 'ws', current: calls.currentFor(req.user.id), groups: await calls.groupsFor(req.user.id) }); }));
+user.get('/config', wrap(async (req, res) => { const c = await calls.getConfig(); res.json({ quality: await calls.getQuality(), prefs: await calls.getPrefs(req.user.id), enabled: await calls.active(), guest: !calls.ownOk(c), scheme: /^wss:/i.test(c.url) ? 'wss' : 'ws', current: calls.currentFor(req.user.id), in_call: calls.busy.get(req.user.id) || null, groups: await calls.groupsFor(req.user.id) }); }));
 user.post('/start', wrap(async (req, res) => {
   const chatId = Number(req.body?.chat_id);
   if (!Number.isInteger(chatId) || chatId <= 0) return res.status(400).json({ error: 'Не указан чат', code: 'bad_chat' });

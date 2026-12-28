@@ -48,6 +48,8 @@ async function handleWebhook(req, res) {
     const members = await dal.all('SELECT user_id FROM chat_members WHERE chat_id = ? AND user_id != ?', wh.chat_id, wh.user_id);
     const { hasPushSubscription } = require('./push');
     for (const { user_id } of members) {
+      // «Без звука» действует и на вебхуки — на чат и на всю комнату, если это тема
+      if (await dal.get('SELECT 1 FROM muted_chats WHERE user_id = ? AND (chat_id = ? OR chat_id = ?) AND (until IS NULL OR until > unixepoch())', user_id, wh.chat_id, chatMeta?.parent_id || wh.chat_id)) continue;
       // Подписки нет — считать непрочитанное незачем (см. ws.js)
       if (!(await hasPushSubscription(user_id))) continue;
       const unread = await unreadCounts.total(user_id);

@@ -196,6 +196,7 @@ B.msgs = {
     var text = (o.text || '').trim();
     if (!text && !o.attachment && !o.forward) return false;
     if (M.hasMoreNewer) { await M.open(chat.id, undefined, { bottom: true }); if (M.chatId !== chat.id) return false; }   // были вглубь истории: своё сообщение ставим в конец ленты
+    if (!S.secretChatIds.has(chat.id) && text.length > 4096) { B.toast.show('Сообщение слишком длинное: ' + text.length + ' из 4096 знаков', 'x'); return false; }
     var cid = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     var payload = { type: 'message', chat_id: chat.id, text: text, client_id: cid };
     var temp = { id: -Date.now(), chat_id: chat.id, sender_id: S.user.id, text: text, sent_at: Math.floor(Date.now() / 1000), deleted: 0, status: { delivered: 0, read: 0, total: 1 }, _optimistic: true, _cid: cid, _state: 'sending' };
@@ -215,7 +216,7 @@ B.msgs = {
   // поэтому сервер не создаёт дубль, если первое сообщение всё-таки дошло
   outbox: [],
   _obSave: function () {
-    try { localStorage.setItem('m.outbox', JSON.stringify(B.msgs.outbox.map(function (x) { return { cid: x.cid, chatId: x.chatId, payload: x.payload, temp: x.temp }; }))); } catch (e) {}
+    try { localStorage.setItem('m.outbox', JSON.stringify(B.msgs.outbox.map(function (x) { return { cid: x.cid, chatId: x.chatId, payload: x.payload, temp: x.temp, rejected: x.rejected }; }))); } catch (e) {}
   },
   _obLoad: function () {
     try {
@@ -229,6 +230,7 @@ B.msgs = {
   _flush: function (it) {
     var M = B.msgs;
     clearTimeout(it._t);
+    it.held = false;
     if (B.ws.send(it.payload)) {
       it.temp._state = 'sending';
       it._t = setTimeout(function () { if (M.outbox.indexOf(it) >= 0 && it.temp._state === 'sending') { it.temp._state = 'failed'; B.bus.emit('msgs:changed', { mode: 'smart' }); } }, 20000);
@@ -237,14 +239,14 @@ B.msgs = {
   // Отправить всё, что ждёт (связь вернулась или нажали «Повторить»)
   retryAll: function (chatId) {
     var M = B.msgs;
-    M.outbox.forEach(function (it) { if (chatId == null || it.chatId === chatId) M._flush(it); });
+    M.outbox.forEach(function (it) { if (!it.rejected && (chatId == null || it.chatId === chatId)) M._flush(it); });
     B.bus.emit('msgs:changed', { mode: 'smart' });
   },
   retry: function (cid) {
     var it = B.msgs.outbox.find(function (x) { return x.cid === cid; });
     if (!it) return;
     if (!B.ws.isOpen()) { B.toast.show('Нет связи с сервером'); return; }
-    B.msgs._flush(it); B.bus.emit('msgs:changed', { mode: 'smart' });
+    it.rejected = false; B.msgs._flush(it); B.msgs._obSave(); B.bus.emit('msgs:changed', { mode: 'smart' });
   },
   // Убрать неотправленное (и его вложения с сервера, если они уже загружены)
   discard: function (cid) {
@@ -279,9 +281,22 @@ B.msgs = {
 (function () {
   var M = B.msgs, bus = B.bus;
   M._obLoad();
-  // Сервер отклонил отправку в чат (только чтение, блокировка, нет связи с группой): неотправленные убираем, они не уйдут никогда
+  // Сервер отклонил отправку (только чтение, блокировка, нет связи с группой): сообщение остаётся неотправленным,
+  // набранное не пропадает. Само после переподключения не уходит — только по «Повторить»
   bus.on('send:rejected', function (d) {
-    M.outbox.filter(function (x) { return x.chatId === d.chatId && x.temp._state === 'sending'; }).forEach(function (x) { M.discard(x.cid); });
+    M.outbox.filter(function (x) { return x.chatId === d.chatId && x.temp._state === 'sending' && (!d.clientId || x.cid === d.clientId); })
+      .forEach(function (x) { clearTimeout(x._t); x.rejected = true; x.temp._state = 'failed'; });
+    M._obSave(); bus.emit('msgs:changed', { mode: 'smart' });
+  });
+  // Отправлено слишком много подряд: сервер просит прислать позже. Задержанные уходят разом и по порядку:
+  // по своим таймерам они обгоняли бы друг друга
+  var resume = 0;
+  bus.on('ws:send_throttled', function (d) {
+    var it = M.outbox.find(function (x) { return x.cid === d.client_id; });
+    if (!it || it.temp._state !== 'sending') return;
+    clearTimeout(it._t); it.held = true;
+    clearTimeout(resume);
+    resume = setTimeout(function () { M.outbox.forEach(function (x) { if (x.held) M._flush(x); }); }, d.retry_in || 10000);
   });
   bus.on('ws:connected', function () {
     if (M._stale && M.chatId != null) M.open(M.chatId); else { M.resync(); M.catchUp(); }

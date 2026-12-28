@@ -105,8 +105,9 @@ test('after=0 — это начало истории, а не последняя
 const EVIL = '<img src="x" data-on-error="api" data-a=\'["DELETE","/x"]\'><b>жирный</b>';
 
 test('клиент не может объявить свою пересылку «ботовой»', async () => {
+  const src = db.prepare('INSERT INTO messages (chat_id, sender_id, text) VALUES (?, ?, ?)').run(group, bob.user.id, EVIL).lastInsertRowid;
   const ws = await connect(alice.token);
-  const m = await send(ws, { text: '', forward_data: { user_id: bob.user.id, name: 'bob', text: EVIL, is_bot: true } });
+  const m = await send(ws, { text: '', forward_data: { user_id: bob.user.id, name: 'bob', text: EVIL, is_bot: true, src } });
   ws.close();
   assert.equal(m.forward_data.is_bot, false);
 });

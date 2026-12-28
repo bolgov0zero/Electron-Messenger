@@ -8,6 +8,7 @@ const fs = require('fs');
 const https = require('https');
 const crypto = require('crypto');
 const { authMiddleware, staffMiddleware } = require('../auth');
+const { nameError } = require('../limits');
 const announcements = require('../announcements');
 const { sendTo, broadcast, broadcastAll, getStatus, isConnected, getClients, sendToConn, getConnCount, getConnMeta, initUpdateProgress, getUpdateProgress, getMessageWithStatus } = require('../ws');
 const monitor = require('../monitor');
@@ -229,6 +230,7 @@ router.get('/activity', async (req, res) => {
 router.post('/rooms', async (req, res) => {
   const { name, member_ids, read_only } = req.body;
   if (!name?.trim()) return res.status(400).json({ error: 'Missing name' });
+  if (nameError(name)) return res.status(400).json({ error: nameError(name) });
   const result = await dal.run("INSERT INTO chats (type, name, created_by, read_only) VALUES ('room', ?, ?, ?)", name.trim(), req.user.id, read_only ? 1 : 0);
   const chatId = result.lastInsertRowid;
   if (Array.isArray(member_ids) && member_ids.length) {
@@ -270,7 +272,10 @@ router.post('/chats/:id/members', async (req, res) => {
   const chatId = Number(req.params.id);
   const userId = Number(user_id);
   const chat = await dal.get('SELECT * FROM chats WHERE id = ?', chatId);
-  if (chat?.fed_instance) return res.status(403).json({ error: 'Группа находится на другом сервере: состав меняет её владелец' });
+  if (!chat) return res.status(404).json({ error: 'Not found' });
+  // Личную и секретную переписку ведут двое: добавить третьего значило бы дать ему прочитать всю историю
+  if (chat.type === 'direct') return res.status(403).json({ error: 'В личном чате участников не меняют' });
+  if (chat.fed_instance) return res.status(403).json({ error: 'Группа находится на другом сервере: состав меняет её владелец' });
   if ((await require('../spaces').isService(userId))) return res.status(400).json({ error: 'Служебный администратор не участвует в чатах' });
   if ((await require('../spaces').isFed(userId))) {
     // Человека с другого сервера приглашают (он сам соглашается)
@@ -301,6 +306,7 @@ router.delete('/chats/:id/members/:userId', async (req, res) => {
   const chatId = Number(req.params.id);
   const kickedId = Number(req.params.userId);
   const chat = await dal.get('SELECT * FROM chats WHERE id = ?', chatId);
+  if (chat?.type === 'direct') return res.status(403).json({ error: 'В личном чате участников не меняют' });
   if (chat?.fed_instance) return res.status(403).json({ error: 'Группа находится на другом сервере: состав меняет её владелец' });
   if ((await require('../spaces').isFed(kickedId))) {
     const fg = require('../fedgroups'), wasMember = !!(await dal.get('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?', chatId, kickedId));
@@ -332,6 +338,7 @@ router.patch('/rooms/:id', async (req, res) => {
   const hasReadOnly = read_only !== undefined;
   const hasManual = topics_manual !== undefined;
   if (hasName && !String(name).trim()) return res.status(400).json({ error: 'Missing name' });
+  if (hasName && nameError(String(name))) return res.status(400).json({ error: nameError(String(name)) });
   if (!hasName && !hasReadOnly && !hasManual) return res.status(400).json({ error: 'Nothing to update' });
   const prev = await dal.get("SELECT name, read_only, topics_manual FROM chats WHERE id = ? AND type = 'room'", req.params.id);
   if (hasManual) await dal.run("UPDATE chats SET topics_manual = ? WHERE id = ? AND type = 'room' AND parent_id IS NULL", topics_manual ? 1 : 0, req.params.id);
@@ -1062,6 +1069,7 @@ router.get('/webhooks', async (req, res) => {
 
 router.post('/webhooks', async (req, res) => {
   const { name, tag, chat_id } = req.body;
+  if (nameError(name, tag)) return res.status(400).json({ error: nameError(name, tag) });
   if (!name?.trim() || !chat_id) return res.status(400).json({ error: 'Missing fields' });
   const chat = await dal.get("SELECT id FROM chats WHERE id = ? AND type IN ('group', 'room')", Number(chat_id));
   if (!chat) return res.status(400).json({ error: 'Invalid chat: must be a group or room' });
@@ -1125,6 +1133,7 @@ router.get('/topics/:roomId', async (req, res) => {
 router.post('/topics', async (req, res) => {
   const { name, room_id } = req.body;
   if (!name?.trim() || !room_id) return res.status(400).json({ error: 'Missing fields' });
+  if (nameError(name)) return res.status(400).json({ error: nameError(name) });
   const room = await dal.get("SELECT id FROM chats WHERE id = ? AND type = 'room' AND parent_id IS NULL", Number(room_id));
   if (!room) return res.status(400).json({ error: 'Invalid room' });
   const maxPos = (await dal.get('SELECT COALESCE(MAX(position), -1) as m FROM chats WHERE parent_id = ?', Number(room_id))).m;
@@ -1148,6 +1157,7 @@ router.patch('/topics/:id', async (req, res) => {
   const sub = await dal.get('SELECT id, parent_id FROM chats WHERE id = ? AND parent_id IS NOT NULL', Number(req.params.id));
   if (!sub) return res.status(404).json({ error: 'Not found' });
   const { name } = req.body;
+  if (nameError(name)) return res.status(400).json({ error: nameError(name) });
   if (name?.trim()) {
     const old = await dal.get('SELECT name FROM chats WHERE id = ?', sub.id);
     await dal.run('UPDATE chats SET name = ? WHERE id = ?', name.trim(), sub.id);

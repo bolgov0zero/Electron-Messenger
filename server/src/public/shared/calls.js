@@ -817,6 +817,7 @@
 
   async function load() {
     css();
+    var before = st.call && st.call.id;
     var r = await H.api('GET', '/calls/config');
     st.groups = {}; ((r && r.groups) || []).forEach(function (g) { st.groups[g.chat_id] = g; });
     if (r && r.prefs) st.prefs = r.prefs;
@@ -824,6 +825,8 @@
     st.enabled = !!(r && r.enabled); st.guest = !!(r && r.guest); st.secure = !(location.protocol === 'https:' && r && r.scheme === 'ws');
     // Страницу перезагрузили посреди звонка: подключение пропало вместе с ней, сервер надо известить
     var cur = r && r.current;
+    // Пока связи не было, звонок мог кончиться, а сообщение об этом пропасть: гудки без конца не оставляем
+    if (r && r.in_call !== undefined && st.call && st.call.id === before && r.in_call !== before && (st.call.phase === 'ringing' || st.call.phase === 'connecting')) finish('Звонок завершён');
     // Нажали на уведомление (или страницу открыли, пока звонок ещё звонит): показываем входящий сразу
     if (cur && cur.incoming && cur.state === 'ringing' && cur.from && !st.call && !st.incoming) {
       st.incoming = { call_id: cur.call_id, chat_id: cur.chat_id, video: cur.video, from: cur.from, timeout: cur.timeout };

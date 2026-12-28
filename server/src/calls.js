@@ -326,7 +326,25 @@ function event(user, id, k, on) {
   if (!o || !(o.participants ? o.participants.has(user.id) : (o.callerId === user.id || o.calleeId === user.id))) return;
   note(o, on ? 'scr_on' : 'scr_off', user);
 }
-function onDisconnect(userId) {
+// Связь клиента с сервером моргнула, а разговор идёт мимо сервера: даём переподключиться и только потом завершаем.
+// inst — метка открытого клиента: вернулся он же — звонок продолжается; перезапущенный клиент или другое устройство
+// разговор не продолжат. Без метки (старый клиент, принудительное отключение) звонок завершается сразу
+const GRACE_MS = Number(process.env.CALL_GRACE_MS) || 20_000;
+const lost = new Map();   // userId → { inst, timer }
+function onDisconnect(userId, inst) {
+  const id = busy.get(userId);
+  clearTimeout(lost.get(userId)?.timer);
+  lost.delete(userId);
+  if (!inst || !id) return dropCall(userId);
+  const timer = setTimeout(() => { lost.delete(userId); if (busy.get(userId) === id) dropCall(userId); }, GRACE_MS);
+  timer.unref?.();
+  lost.set(userId, { inst, timer });
+}
+function onConnect(userId, inst) {
+  const l = lost.get(userId);
+  if (l && inst && l.inst === inst) { clearTimeout(l.timer); lost.delete(userId); }
+}
+function dropCall(userId) {
   const id = busy.get(userId);
   if (id && require('./calllinks').has(id)) { require('./calllinks').leave(userId, 'dropped').catch(() => {}); return; }
   const c = id && calls.get(id);
@@ -1211,4 +1229,4 @@ async function compute(period) {
   return { period, enabled: cfg.enabled, ready, show: ready || any, live, ringing, series, top, liveCalls, totals: { ...tot, minutes: Math.round(tot.minutes) }, prev: { ...prev, minutes: Math.round(prev.minutes) } };
 }
 
-module.exports = { getQuality, setQuality, QUAL_LEVELS, busy, note, logCall, signToken, killRoom, removeParticipant, nameOf, pushCall, GROUP_MAX, event, peerAccess, ownOk, activeList, adminEnd, logList, callAdd, inspectCert, afterConfigChange, getPrefs, setPrefs, audioOn, setAudioOn, groupJoin, groupLeave, groupsFor, init, stats, cspSources, getConfig, handleFedReq, recvFedEvent, fedAllowed, setFedAllowed, active, publicConfig, saveConfig, normUrl, check, start, accept, decline, end, onDisconnect, currentFor, CallError };
+module.exports = { getQuality, setQuality, QUAL_LEVELS, busy, note, logCall, signToken, killRoom, removeParticipant, nameOf, pushCall, GROUP_MAX, event, peerAccess, ownOk, activeList, adminEnd, logList, callAdd, inspectCert, afterConfigChange, getPrefs, setPrefs, audioOn, setAudioOn, groupJoin, groupLeave, groupsFor, init, stats, cspSources, getConfig, handleFedReq, recvFedEvent, fedAllowed, setFedAllowed, active, publicConfig, saveConfig, normUrl, check, start, accept, decline, end, onDisconnect, onConnect, currentFor, CallError };

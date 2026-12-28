@@ -7,6 +7,7 @@ const { authMiddleware, staffMiddleware, tokenHash } = require('../auth');
 const { getStatus, getMobile, sendTo, broadcastAll } = require('../ws');
 const spaces = require('../spaces');
 const service = require('../service');
+const { nameError, PASSWORD_MIN } = require('../limits');
 const { logAudit } = require('../audit');
 
 // Папка данных всегда берётся из DB_PATH (как во всех остальных модулях): аватарки лежат рядом с базой
@@ -49,6 +50,7 @@ router.get('/presence', authMiddleware, async (req, res) => {
 router.patch('/me', authMiddleware, async (req, res) => {
   const { display_name } = req.body;
   if (!display_name?.trim()) return res.status(400).json({ error: 'Missing display_name' });
+  if (nameError(display_name)) return res.status(400).json({ error: nameError(display_name) });
   await dal.run('UPDATE users SET display_name = ? WHERE id = ?', display_name.trim(), req.user.id);
   (await spaces.knownByOf(req.user.id)).forEach(id => sendTo(id, { type: 'user_updated', user_id: req.user.id, display_name: display_name.trim() }));
   sendTo(req.user.id, { type: 'user_updated', user_id: req.user.id, display_name: display_name.trim() });
@@ -138,6 +140,8 @@ router.post('/', authMiddleware, staffMiddleware, async (req, res) => {
   const is_manager = req.user.is_manager ? false : (!is_admin && !!req.body.is_manager);
   if (!username?.trim() || !password || !display_name?.trim()) return res.status(400).json({ error: 'Missing fields' });
   if (String(username).includes(':')) return res.status(400).json({ error: 'В логине нельзя использовать двоеточие' });
+  if (String(password).length < PASSWORD_MIN) return res.status(400).json({ error: `Пароль должен быть не короче ${PASSWORD_MIN} символов` });
+  if (nameError(display_name, tag)) return res.status(400).json({ error: nameError(display_name, tag) });
   // Пространства: список workspace_ids (старый одиночный workspace_id тоже принимается); по умолчанию — основное
   const wsIds = await parseWsIds(req.body, [spaces.DEFAULT_WS]);
   if (!wsIds) return res.status(400).json({ error: 'Пространство не найдено' });
@@ -167,6 +171,9 @@ router.patch('/:id', authMiddleware, staffMiddleware, async (req, res) => {
   const { username, display_name, tag } = req.body;
   const user = await dal.get('SELECT * FROM users WHERE id = ?', req.params.id);
   if (!user) return res.status(404).json({ error: 'Not found' });
+  // Прежнее длинное имя менять не заставляем, предел действует на новое
+  const long = nameError(display_name !== user.display_name ? display_name : '', tag !== user.tag ? tag : '');
+  if (long) return res.status(400).json({ error: long });
   // Служебный администратор: undefined — не трогаем. Снятие прав администратора снимает и эту отметку
   const wasService = user.is_bot === spaces.SERVICE;
   let is_service = req.user.is_manager || req.body.is_service === undefined ? undefined : !!req.body.is_service;
@@ -265,7 +272,7 @@ router.post('/me/devices/:id/confirm', authMiddleware, async (req, res) => {
 
 // Смена собственного пароля: старый → новый. Снимает требование смены.
 // Используется модалкой в админке для дефолтного пароля admin.
-const MIN_PASSWORD_LEN = 6;
+const MIN_PASSWORD_LEN = PASSWORD_MIN;
 router.post('/me/password', authMiddleware, async (req, res) => {
   const { old_password, new_password } = req.body || {};
   if (!old_password || !new_password) return res.status(400).json({ error: 'Заполните все поля' });
