@@ -41,7 +41,7 @@ async function enrichChat(chat, userId, dk = null) {
     const placeholders = ids.map(() => '?').join(',');
     last = await dal.get(`
       SELECT m.id, m.chat_id, m.text, m.iv, m.sent_at, m.edited_at, m.deleted, m.undelivered, m.attachment, m.forward_data,
-        COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, u.id as sender_id
+        COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, u.id as sender_id, (u.is_bot = 1) as sender_is_bot
       FROM messages m LEFT JOIN users u ON u.id = m.sender_id
       WHERE m.chat_id IN (${placeholders}) ORDER BY m.sent_at DESC, m.id DESC LIMIT 1
     `, ...ids);
@@ -52,7 +52,7 @@ async function enrichChat(chat, userId, dk = null) {
   } else {
     last = await dal.get(`
       SELECT m.id, m.chat_id, m.text, m.iv, m.sent_at, m.edited_at, m.deleted, m.undelivered, m.attachment, m.forward_data,
-        COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, u.id as sender_id
+        COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, u.id as sender_id, (u.is_bot = 1) as sender_is_bot
       FROM messages m LEFT JOIN users u ON u.id = m.sender_id
       WHERE m.chat_id = ? ORDER BY m.sent_at DESC, m.id DESC LIMIT 1
     `, chat.id);
@@ -64,7 +64,7 @@ async function enrichChat(chat, userId, dk = null) {
     if (chat.system_kind && dk) {
       last = await dal.get(`
         SELECT m.id, m.chat_id, m.text, m.iv, m.sent_at, m.edited_at, m.deleted, m.undelivered, m.attachment, m.forward_data,
-          COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, u.id as sender_id
+          COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, u.id as sender_id, (u.is_bot = 1) as sender_is_bot
         FROM messages m LEFT JOIN users u ON u.id = m.sender_id
         WHERE m.chat_id = ? AND (m.hide_dk IS NULL OR m.hide_dk != ?) ORDER BY m.sent_at DESC, m.id DESC LIMIT 1
       `, chat.id, dk);
@@ -155,7 +155,7 @@ router.get('/:id/topics', authMiddleware, async (req, res) => {
     // тем была одинаковая подпись «# тема» и не понять, что нового
     const last = await dal.get(`
       SELECT m.id, m.text, m.sent_at, m.deleted, m.undelivered, m.attachment, m.forward_data,
-        COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, u.id as sender_id
+        COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, u.id as sender_id, (u.is_bot = 1) as sender_is_bot
       FROM messages m LEFT JOIN users u ON u.id = m.sender_id
       WHERE m.chat_id = ? AND m.id > ? ORDER BY m.sent_at DESC, m.id DESC LIMIT 1
     `, s.id, floor);

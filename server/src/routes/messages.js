@@ -80,7 +80,8 @@ router.get('/search', authMiddleware, async (req, res) => {
     r.snippet = r.snippet
       .replace(/^(…?)\/?[a-z]*>/i, '$1')          // обрубленное начало тега (< срезано слева)
       .replace(/<\/?[a-z]*(…?)$/i, '$1')          // обрубленный конец тега (> срезано справа)
-      .replace(/<\/?(?:b|i|u|blockquote|br)\s*>/gi, '') // целые теги внутри сниппета
+      .replace(/<br\s*>|<\/?blockquote\s*>/gi, ' ')
+      .replace(/<\/?(?:b|i|u|code)\s*>|<a\b[^>]*>|<\/a>/gi, '') // целые теги внутри сниппета
       .replace(/[<>]/g, '');                       // подстраховка от прочих огрызков
   });
   res.json({ results: rows });

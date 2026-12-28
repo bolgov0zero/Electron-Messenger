@@ -20,7 +20,7 @@ B.ui.msgmenu = (function () {
     var items = [
       !locked && { l: 'Ответить', i: 'reply', f: function () { B.ui.composer.reply(el, m); } },
       !secret && { l: 'Переслать', i: 'fwd', f: function () { forwardSheet(m); } },
-      m.text && { l: 'Копировать', i: 'copy', f: function () { copy(m.text); } },
+      m.text && { l: 'Копировать', i: 'copy', f: function () { copy(m.sender_is_bot ? Fmt.botText(m.text, true) : Fmt.plain(m.text)); } },
       canEdit && !locked && { l: 'Изменить', i: 'pen', f: function () { B.ui.composer.edit(el, m); } },
       pinnable && { l: B.pins.isPinned(chat, m) ? 'Открепить' : 'Закрепить', i: 'pin', f: function () { B.pins.toggle(chat, m); } },
       mine && { l: 'Информация', i: 'eye', f: function () { readSheet(m); } },
@@ -33,7 +33,7 @@ B.ui.msgmenu = (function () {
   }
   function copy(text) {
     var ok = function () { B.toast.show('Скопировано', 'copy'); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(Fmt.plain(text).replace(/<[^>]*>/g, '')).then(ok, function () { fallbackCopy(text); ok(); });
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, function () { fallbackCopy(text); ok(); });
     else { fallbackCopy(text); ok(); }
   }
   function fallbackCopy(text) { var t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;opacity:0;top:0'; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); } catch (e) {} t.remove(); }

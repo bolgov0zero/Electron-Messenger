@@ -1870,7 +1870,7 @@ select{-webkit-appearance:none;appearance:none;background-image:url("data:image/
 <link rel="stylesheet" href="/admin/flat-pages.css?v=1">
 <link rel="stylesheet" href="/admin/flat-pages2.css?v=2">
 <link rel="stylesheet" href="/admin/flat-modals.css?v=1">
-<link rel="stylesheet" href="/admin/flat-updates.css?v=1">
+<link rel="stylesheet" href="/admin/flat-updates.css?v=3">
 <link rel="stylesheet" href="/admin/mobile.css" media="(max-width: 820px)">
 <link rel="stylesheet" href="/admin/flat-mobile.css?v=1" media="(max-width: 820px)">
 </head>
@@ -2271,6 +2271,9 @@ return 'OK';</pre>
 <!-- Обновления приложения (раздел «Клиенты» → «Версии»): содержимое рисует updates.js -->
 <div class="modal-bg" id="modal-updates" data-on-click="vuBackdrop" data-a-click='["__event"]'><div class="modal up-modal" id="up-box" role="dialog" aria-modal="true" aria-label="Обновления приложения"></div></div>
 <div class="modal-bg" id="modal-uppick" data-on-click="vuBackdrop" data-a-click='["__event"]'><div class="modal up-picker" id="up-pick" role="dialog" aria-modal="true" aria-label="Поставить на компьютеры"></div></div>
+
+<!-- Подтверждение обновления клиентов: содержимое рисует updates.js -->
+<div class="modal-bg" id="modal-upconfirm" data-on-click="vuBackdrop" data-a-click='["__event"]'><div class="modal upc" id="upc-box" role="alertdialog" aria-modal="true" aria-label="Обновление клиентов"></div></div>
 
 <div class="modal-bg" id="modal-confirm">
   <div class="modal modal-sm">

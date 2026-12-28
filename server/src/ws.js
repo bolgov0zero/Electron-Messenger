@@ -216,7 +216,7 @@ async function getPins(chatId, floor = 0) {
   return (await dal.all(`
     SELECT p.message_id, p.pinned_by, p.pinned_at,
       m.text, m.deleted, m.attachment,
-      COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') AS sender_name
+      COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') AS sender_name, (u.is_bot = 1) AS sender_is_bot
     FROM pinned_messages p
     JOIN messages m ON m.id = p.message_id
     LEFT JOIN users u ON u.id = m.sender_id

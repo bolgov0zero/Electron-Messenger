@@ -56,7 +56,8 @@ async function handleWebhook(req, res) {
       const unread = await unreadCounts.total(user_id);
       await sendPushToUser(user_id, {
         title: chatRow?.name || msg.sender_name,
-        body: msg.text.replace(/<[^>]*>/g, '') || '',
+        body: msg.text.replace(/<br\s*>|<\/?blockquote\s*>/gi, '\n').replace(/<[^>]*>/g, '')
+          .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\n{2,}/g, '\n').trim(),
         chatId: wh.chat_id,
         unread,
       });

@@ -136,9 +136,10 @@ B.chats.preview = function (c) {
   var lm = c.last_message;
   if (!lm) return 'Нет сообщений';
   if (lm.deleted) return 'Сообщение удалено';
-  if (lm.text) return (window.Fmt ? Fmt.plain(lm.text) : lm.text).replace(/<[^>]*>/g, '');
+  // у бота текст — разметка, у человека — то, что набрано: угловые скобки в нём не трогаем
+  if (lm.text) return lm.sender_is_bot ? Fmt.botText(lm.text) : Fmt.plain(lm.text);
   if (lm.forward_data && !lm.text) {   // пересылка без своего текста: что именно переслали
-    var fd = lm.forward_data, fa = fd.attachment, ft = fd.text ? (window.Fmt ? Fmt.plain(fd.text) : fd.text).replace(/<[^>]*>/g, '') : '';
+    var fd = lm.forward_data, fa = fd.attachment, ft = fd.text ? (fd.is_bot ? Fmt.botText(fd.text) : Fmt.plain(fd.text)) : '';
     var fm = fa ? (fa.gif ? '🖼 GIF' : fa.voice ? '🎤 Голосовое сообщение' : fa.more && fa.more.length ? '🖼 Вложений: ' + (fa.more.length + 1) : (fa.mime || '').indexOf('image/') === 0 ? '🖼 Изображение' : (fa.mime || '').indexOf('video/') === 0 ? '🎬 Видео' : '📎 ' + (fa.name || 'Файл')) : '';
     return 'Переслано: ' + (ft || fm || 'сообщение');
   }

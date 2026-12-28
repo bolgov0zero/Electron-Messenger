@@ -683,6 +683,19 @@
     return out + '</a>'.repeat(links);
   }
 
+  // Разметка бота обычным текстом — для превью, закрепа, уведомления внутри приложения и копирования: теги долой,
+  // переносы и цитаты не склеивают слова, «&lt;» снова «<». lines — сохранить строки (копирование)
+  function botText(input, lines) {
+    return String(input == null ? '' : input)
+      .replace(/<br\s*\/?>|<\/?blockquote\s*>/gi, '\n')
+      .replace(/<\/?[a-zA-Z][a-zA-Z0-9]*\b[^>]*>/g, '')
+      .replace(/&(?:amp|quot|#39|lt|gt);/g, e => ENTITIES[e])
+      // поиск режет текст посреди «&lt;»: обрубок у многоточия не показываем
+      .replace(/&#?[a-z0-9]{0,4}…/g, '…').replace(/^…(?:amp|mp|quot|uot|ot|#39|39|lt|gt|t|p);/, '…')
+      .replace(lines ? /\n{2,}/g : /\s*\n\s*/g, lines ? '\n' : ' ')
+      .trim();
+  }
+
   // Поля вложения, которые клиент вставляет в разметку: сервер их проверяет (attach.js), но полагаться только
   // на него нельзя — по той же причине, что и с разметкой ботов
   const FILE_URL = /^\/files\/(?!.*\.\.)[^"'<>`\\\s?#\/]+$/;
@@ -699,6 +712,6 @@
   // к странице, поэтому остаются только картинки, звук, видео и PDF
   const safeBlobType = t => (/^(image\/(jpeg|png|gif|webp|avif|bmp|heic)|audio\/[\w.+-]+|video\/[\w.+-]+|application\/pdf)$/i.test(String(t || '')) ? String(t) : 'application/octet-stream');
 
-  g.Fmt = { safeBlobType, safeAttachment, botHtml, spl, esc, parts, hasCode, noCode, plain, firstUrl, codeBlock, copyClick, previewCard, toEditor, serialize, setValue, init, cmd, state, keydown,
+  g.Fmt = { safeBlobType, safeAttachment, botHtml, botText, spl, esc, parts, hasCode, noCode, plain, firstUrl, codeBlock, copyClick, previewCard, toEditor, serialize, setValue, init, cmd, state, keydown,
     insertText, insertQuiet, backspaceQuiet, textBeforeCaret, replaceBefore, focusEnd, barHtml, linkWatch, inline, rich, isBlank, clean };
 })(typeof window !== 'undefined' ? window : globalThis);

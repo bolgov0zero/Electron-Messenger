@@ -168,7 +168,7 @@ B.ui.composer = (function () {
     var s = cs(el), box = $('.ctx', comp(el)), h = '';
     var bar = function (title, text, k) { return '<div class="cbar"><i class="tk"></i><div class="ct"><b>' + B.esc(title) + '</b><span>' + B.esc(text) + '</span></div><button class="ibtn" data-k="clr" data-w="' + k + '" aria-label="Убрать">' + I('x') + '</button></div>'; };
     if (s.reply) h += bar('Ответ: ' + s.reply.senderName, s.reply.text, 'reply');
-    if (s.fwd) h += bar('Переслано от ' + (s.fwd.name || ''), Fmt.plain(s.fwd.text || '') || (s.fwd.attachment ? '📎 Вложение' : ''), 'fwd');
+    if (s.fwd) h += bar('Переслано от ' + (s.fwd.name || ''), (s.fwd.is_bot ? Fmt.botText(s.fwd.text) : Fmt.plain(s.fwd.text || '')) || (s.fwd.attachment ? '📎 Вложение' : ''), 'fwd');
     if (s.edit) h += '<div class="cbar"><i class="tk"></i><div class="ct"><b>Редактирование</b></div><button class="ibtn" data-k="clr" data-w="edit" aria-label="Отменить">' + I('x') + '</button></div>';
     if (s.atts.length) h += attsHtml(el, s);
     if (h) { box.innerHTML = h; slide(box, true); } else slide(box, false, function () { box.innerHTML = ''; });
@@ -230,7 +230,7 @@ B.ui.composer = (function () {
   function reply(el, m) {
     if (!m || m.deleted) return; var s = cs(el), mine = m.sender_id === B.S.user.id;
     s.edit = null;
-    s.reply = { id: m.id, senderId: m.sender_id, senderTag: m.sender_tag, senderName: mine ? B.S.user.display_name : (m.sender_name || ''), raw: Fmt.noCode(m.text || ''), attachment: m.attachment || null, text: (Fmt.noCode(m.text || '') || (m.attachment ? (m.attachment.voice ? '🎤 Голосовое сообщение' : '📎 ' + (m.attachment.name || 'Вложение')) : '')).slice(0, 100) };
+    s.reply = { id: m.id, senderId: m.sender_id, senderTag: m.sender_tag, senderName: mine ? B.S.user.display_name : (m.sender_name || ''), isBot: !!m.sender_is_bot, raw: m.sender_is_bot ? m.text || '' : Fmt.noCode(m.text || ''), attachment: m.attachment || null, text: ((m.sender_is_bot ? Fmt.botText(m.text) : Fmt.noCode(m.text || '')) || (m.attachment ? (m.attachment.voice ? '🎤 Голосовое сообщение' : '📎 ' + (m.attachment.name || 'Вложение')) : '')).slice(0, 100) };
     renderCtx(el); ta(el).focus();
   }
   function forward(el, fwd) { var s = cs(el); s.fwd = fwd; renderCtx(el); ta(el).focus(); }

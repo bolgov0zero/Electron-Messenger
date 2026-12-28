@@ -3,7 +3,7 @@
 // список загруженных версий со счётчиками, раздача, удаление и установка версии на отдельные компьютеры.
 // Использует помощники app.js (api, confirm, toast, uxSet, uxOpenMenu, CL и cl*).
 
-const VU = { data: null, error: '', filter: 'all', open: null, notes: false, autoLive: false, checking: false, timer: null, pick: null };
+const VU = { data: null, error: '', filter: 'all', open: null, notes: false, autoLive: false, checking: false, timer: null, pick: null, confirm: null };
 const VU_API = '/api/admin/client-versions';
 const VU_OS = { win32: ['Windows', 'var(--dv-c2)'], darwin: ['macOS', 'var(--dv-c4)'], linux: ['Linux', 'var(--dv-c3)'] };
 const vuI = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -43,14 +43,16 @@ function vuOpen() {
   openModal('modal-updates');
   vuRender();
   loadClients(true);   // заодно свежая «последняя версия на GitHub» для страницы под окном
-  vuLoad().then(() => { if (VU.data && !VU.data.github.checkedAt) vuCheck(); });
+  // Найденное раньше могло устареть: сервер сам смотрит раз в 6 часов, поэтому при открытии спрашиваем заново
+  vuLoad().then(() => { const at = VU.data?.github.checkedAt; if (VU.data && (!at || Date.now() - at > 5 * 60_000)) vuCheck(true); });
 }
 const vuOpened = () => document.getElementById('modal-updates')?.classList.contains('open');
 function vuClose() { clearTimeout(VU.timer); uxCloseMenu(); closeModal('modal-updates'); }
-function vuBackdrop(e) { if (e?.target?.id === 'modal-updates') vuClose(); if (e?.target?.id === 'modal-uppick') closeModal('modal-uppick'); }
+function vuBackdrop(e) { if (e?.target?.id === 'modal-updates') vuClose(); if (e?.target?.id === 'modal-uppick' || e?.target?.id === 'modal-upconfirm') closeModal(e.target.id); }
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || document.querySelector('#modal-confirm.open') || document.querySelector('.ux-menu')) return;
-  if (document.querySelector('#modal-uppick.open')) closeModal('modal-uppick');
+  if (document.querySelector('#modal-upconfirm.open')) closeModal('modal-upconfirm');
+  else if (document.querySelector('#modal-uppick.open')) closeModal('modal-uppick');
   else if (vuOpened()) vuClose();
 });
 
@@ -80,10 +82,17 @@ async function vuSend(method, path, body) {
   if (ok) loadClients();
   return ok;
 }
-async function vuCheck() {
-  VU.checking = true; vuRender();
+// quiet — проверка при открытии окна: без всплывающего сообщения, и то, что уже показано, не убирается
+async function vuCheck(quiet) {
+  VU.checking = !quiet || !VU.data?.github.ready;
+  if (!quiet) VU.notes = false;
+  vuRender();
+  // по кнопке: прочитанный итог прошлой загрузки не должен заслонять то, что нашлось сейчас
+  if (!quiet && VU.data?.job && VU.data.job.state !== 'run') { try { await api('POST', VU_API + '/load/cancel'); } catch {} }
   try { vuTake(await api('POST', VU_API + '/check')); } catch {}
   VU.checking = false; vuRender();
+  const g = VU.data?.github;
+  if (g && !g.error && !quiet) toast(g.ready ? `На GitHub есть ${esc(g.ready.version)}` : 'Новых релизов нет', 'info');
 }
 
 /* ── карточка GitHub ── */
@@ -110,7 +119,7 @@ function vuCard() {
     const x = vuVersion(job.version);
     if (x) return vuGh('ok', VU_I.check, `${esc(x.version)} загружена`,
       x.live ? 'Клиенты получат её при следующей проверке — в течение двух часов' : `Пока не раздаётся${d.live ? `: клиенты продолжают получать ${esc(d.live)}` : ''}`,
-      `${x.live ? '' : `<button class="btn ux-solid btn-sm" ${vuBtn('live', x.version)}>Раздавать ${esc(x.version)}</button>`}<button class="btn btn-ghost btn-sm" ${vuBtn('pick', x.version)}>${VU_I.pc}На отдельные компьютеры</button><button class="btn btn-ghost btn-sm" ${vuBtn('cancel')}>Понятно</button>`);
+      `${x.live ? '' : `<button class="btn ux-solid btn-sm" ${vuBtn('live', x.version)}>Раздавать ${esc(x.version)}</button>`}<button class="btn btn-ghost btn-sm" ${vuBtn('pick', x.version)}>${VU_I.pc}На отдельные компьютеры</button><button class="btn btn-ghost btn-sm" ${vuBtn('check')}>${VU_I.refresh}Проверить</button><button class="btn btn-ghost btn-sm" ${vuBtn('cancel')}>Понятно</button>`);
   }
   if (VU.checking || (g.checking && !g.ready)) return vuGh('', VU_I.refresh.replace('<svg', '<svg class="ux-spin"'), 'Спрашиваю GitHub…', 'Ищу релиз новее загруженных', '');
   const again = `<button class="btn btn-ghost btn-sm" ${vuBtn('check')}>${VU_I.refresh}Проверить</button>`;
@@ -118,8 +127,8 @@ function vuCard() {
     const r = g.ready;
     return vuGh('new', VU_I.box, `На GitHub вышла ${esc(r.version)}${r.channel === 'beta' ? ' <span class="up-tag beta">бета</span>' : ''}`,
       `${vuDate(r.releasedAt, true)} · ${r.files.length} ${uxPlural(r.files.length, 'файл', 'файла', 'файлов')} · ${vuMB(r.files.reduce((n, f) => n + f.size, 0))}${r.notes ? ` · <button type="button" class="up-link" aria-expanded="${VU.notes}" ${vuBtn('notes')}>${VU.notes ? 'скрыть описание' : 'что нового'}</button>` : ''}`,
-      `<button class="btn ux-solid btn-sm" ${vuBtn('load', r.version)}>${VU_I.down}Загрузить</button>`,
-      `${VU.notes && r.notes ? `<div class="up-notes">${esc(r.notes)}</div>` : ''}${vuAutoLive()}`);
+      `${again}<button class="btn ux-solid btn-sm" ${vuBtn('load', r.version)}>${VU_I.down}Загрузить</button>`,
+      `${g.waiting ? `<small class="up-hint">Вышла и ${esc(g.waiting)}, но подписи ещё нет: проверьте через пару минут</small>` : ''}${g.error ? `<small class="up-hint">${esc(g.error)}: показано найденное раньше</small>` : ''}${VU.notes && r.notes ? `<div class="up-notes">${esc(r.notes)}</div>` : ''}${vuAutoLive()}`);
   }
   if (g.error) return vuGh('err', VU_I.warn, esc(g.error), d.versions.length ? 'Загруженные версии раздаются как обычно' : 'Повторите позже', again);
   if (g.waiting) return vuGh('', VU_I.box, `Вышла ${esc(g.waiting)}, подписи ещё нет`, 'GitHub подписывает релиз пару минут после выпуска', again);
@@ -241,6 +250,37 @@ async function vuGet(version, system) {
   } catch { toast('Не удалось скачать файл', 'error'); }
 }
 
+/* ── подтверждение обновления ── */
+// list: [{ c, to, server }] — компьютер, до какой версии и откуда; note — что ещё стоит знать; run — отправить команду
+function vuConfirm({ list, note = '', run }) {
+  VU.confirm = { list, note, run, open: false };
+  openModal('modal-upconfirm');
+  vuConfirmRender();
+}
+const vuAvatar = (c, size) => avHtml(clName(c), size, size / 2, c.userId, null, false);
+const vuSources = list => [[true, 'с сервера'], [false, 'с GitHub']]
+  .map(([server, label]) => { const n = list.filter(x => x.server === server).length; return n ? `<span class="upc-src${server ? ' srv' : ''}">${list.length > 1 ? n + ' ' : ''}${label}</span>` : ''; }).join('');
+
+function vuConfirmRender() {
+  const box = document.getElementById('upc-box'), k = VU.confirm;
+  if (!box || !k) return;
+  const { list } = k, one = list.length === 1 ? list[0] : null;
+  const targets = [...new Set(list.map(x => x.to))].sort((a, b) => (clGt(a, b) ? -1 : 1));
+  const to = targets.length === 1 ? `До версии <b>${esc(targets[0])}</b>` : targets.length === 2 ? `До версий <b>${targets.map(esc).join(' и ')}</b>` : 'До разных версий';
+  const rows = list.map(x => `<div class="upc-row">${vuAvatar(x.c, 32)}<span class="who"><b>${esc(clName(x.c))}</b><small>${esc(clHost(x.c))}</small></span>
+    <span class="to"><span>${esc(x.c.clientVersion)} → <b>${esc(x.to)}</b></span><span class="upc-src${x.server ? ' srv' : ''}">${x.server ? 'с сервера' : 'с GitHub'}</span></span></div>`).join('');
+  uxSet(box, `<div class="upc-inner">
+    <div class="upc-mid"><span class="upc-ic">${UX_I.up}</span>
+      <h3>${one ? `Обновить ${esc(clHost(one.c))}?` : `Обновить ${list.length} ${uxPlural(list.length, 'компьютер', 'компьютера', 'компьютеров')}?`}</h3>
+      <p>${one ? `${esc(clName(one.c))}: ${esc(one.c.clientVersion)} → <b>${esc(one.to)}</b>` : to}<br>${one ? 'Перезапустится сам' : 'Перезапустятся сами'}, это около минуты.</p>
+      ${one ? '' : `<div class="upc-stack">${list.slice(0, 7).map(x => vuAvatar(x.c, 36)).join('')}${list.length > 7 ? `<span class="more">+${list.length - 7}</span>` : ''}</div>`}
+      <div class="upc-split">${vuSources(list)}</div>
+      ${k.note ? `<p class="upc-note">${k.note}</p>` : ''}
+      ${one ? '' : `<button type="button" class="up-link upc-toggle" aria-expanded="${k.open}" ${vuBtn('cf-list')}>${k.open ? 'Скрыть список' : 'Показать список'}</button>`}
+      ${!one && k.open ? `<div class="upc-list">${rows}</div>` : ''}</div>
+    <div class="upc-acts"><button class="btn ux-solid" ${vuBtn('cf-ok')}>${one ? 'Обновить' : 'Обновить все'}</button><button class="btn btn-ghost" ${vuBtn('cf-no')}>Отмена</button></div></div>`);
+}
+
 /* ── «поставить на компьютеры» ── */
 function vuPickRender() {
   const box = document.getElementById('up-pick'), x = VU.pick && vuVersion(VU.pick.version);
@@ -295,6 +335,9 @@ function vuAct(action, arg) {
       return vuPickRender();
     }
     case 'nopick': return closeModal('modal-uppick');
+    case 'cf-list': VU.confirm.open = !VU.confirm.open; return vuConfirmRender();
+    case 'cf-no': return closeModal('modal-upconfirm');
+    case 'cf-ok': { const run = VU.confirm?.run; VU.confirm = null; closeModal('modal-upconfirm'); return run?.(); }
     case 'dopick': {
       const v = vuVersion(VU.pick.version);
       const ids = vuComputers().filter(c => vuFits(c, v) && VU.pick.sel.has(c.connId)).map(c => c.connId);

@@ -62,7 +62,7 @@ B.ui.chatlist = (function () {
   }
   function msgRow(r) {
     var c = B.find(r.chat_id), title = c ? B.chatName(c) : (r.sender_name || '');
-    var snip = B.esc(r.snippet || '').replace(/\x01/g, '<mark>').replace(/\x02/g, '</mark>');
+    var snip = B.esc(r.sender_is_bot ? Fmt.botText(r.snippet) : r.snippet || '').replace(/\x01/g, '<mark>').replace(/\x02/g, '</mark>');
     return '<button class="row" data-id="' + r.chat_id + '" data-msg="' + r.id + '">' + B.avatar.user(r.sender_id || 0, r.sender_name || '?', 0, true) + '<div class="rt"><div class="r1"><b>' + B.esc(title) + '</b><span class="tm">' + B.fmt.chatListTime(r.sent_at) + '</span></div>' +
       '<div class="r2"><span class="pv"><i>' + B.esc(r.sender_name || '') + ': </i>' + snip + '</span></div></div></button>';
   }

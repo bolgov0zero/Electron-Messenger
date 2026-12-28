@@ -43,3 +43,11 @@ for (const file of FILES) {
     assert.equal(Fmt.botHtml('<b>а</b> <a href="https://e.x/?a=1&amp;b=2">б</a>'), '<b>а</b> <a href="https://e.x/?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">б</a>');
   });
 }
+
+test('botText: разметка бота обычным текстом для превью и копирования', () => {
+  const { botText } = load(FILES[0]);
+  const html = 'Сбой<br>на <b>диске</b><blockquote>df -h &lt; 5%</blockquote><a href="https://ok.example">отчёт</a> <code>a&gt;b</code>';
+  assert.equal(botText(html), 'Сбой на диске df -h < 5% отчёт a>b');
+  assert.equal(botText(html, true), 'Сбой\nна диске\ndf -h < 5%\nотчёт a>b');
+  assert.equal(botText('…t; диск заполнен &lt…'), '… диск заполнен …');   // обрезки снятого поиском куска
+});

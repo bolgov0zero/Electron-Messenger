@@ -3797,6 +3797,13 @@ const clMain = () => (CL.managed ? CL.live : CL.latest);
 const clTarget = c => (CL.managed && c.updates ? clNewest([CL.live, c.channel === 'beta' ? CL.liveBeta : null]) : CL.latest);
 const clOutdated = c => !clIsWeb(c) && clGt(clTarget(c), c.clientVersion);
 const clCanGet = (c, v) => !clIsWeb(c) && clGt(v, c.clientVersion);
+// Откуда компьютер возьмёт обновление: с этого сервера — только если он раздаёт и приложение это умеет
+const clFromServer = c => !!(CL.managed && c.updates);
+function clSource(server, c) {
+  const why = server ? 'Приложение скачает обновление с этого сервера'
+    : CL.managed ? 'Приложение старше 4.3.0: берёт обновления только с GitHub' : 'Сервер обновления не раздаёт: приложение возьмёт его с GitHub';
+  return `<small class="cl-src${server ? ' srv' : ''}" title="${esc(why)}">${server ? 'с сервера' : 'с GitHub'}</small>`;
+}
 // Загруженные версии новее установленной, которые можно поставить на этот компьютер
 const clChoices = c => (CL.managed && c.updates ? CL.versions.filter(x => x.systems.includes(c.osPlatform) && clCanGet(c, x.version)) : []);
 const clVTag = v => (v === CL.live || v === CL.liveBeta ? '<span class="up-tag live"><i></i>раздаётся</span>'
@@ -3836,12 +3843,12 @@ function clVersion(c) {
     const width = p.status === 'pending' ? 4 : p.status === 'downloading' ? pct * .8 : p.status === 'installing' ? 88 : 96;
     return `<div class="cl-prog" role="status"><div class="cl-prog-line" style="color:${color}"><span>${stage}${p.status === 'downloading' ? ` ${Math.round(pct)}%` : p.status === 'restarting' ? '…' : ''}</span>
       <span class="cl-ip" title="${esc(c.clientVersion)} → ${esc(p.target || clTarget(c) || '')}">→ ${esc(p.target || clTarget(c) || '')}</span></div>
-      <div class="cl-prog-bar"><span style="width:${width}%;background:${color}"></span></div></div>`;
+      <div class="cl-prog-bar"><span style="width:${width}%;background:${color}"></span></div>${clSource(!!p.target, c)}</div>`;
   }
   if (clIsWeb(c)) return '<span class="cl-ver web" title="Веб и PWA загружают свежую версию сами при открытии">обновляется сам</span>';
   if (!clVerOk(c.clientVersion)) return '<span class="cl-ver web">—</span>';
   const to = clTarget(c);
-  if (clOutdated(c)) return `<span class="cl-ver old" title="Доступна ${esc(to)}">${UX_I.up}${esc(c.clientVersion)} <span class="to">→ ${esc(to)}</span></span>`;
+  if (clOutdated(c)) return `<span class="cl-ver old" title="Доступна ${esc(to)}">${UX_I.up}${esc(c.clientVersion)} <span class="to">→ ${esc(to)}</span></span>${clSource(clFromServer(c), c)}`;
   if (CL.managed && c.updates && to && clGt(c.clientVersion, to)) return `<span class="cl-ver ok">${UX_I.check}${esc(c.clientVersion)} <span class="up-tag wait" title="Новее той, что раздаётся всем">пробная</span></span>`;
   return `<span class="cl-ver ok">${UX_I.check}${esc(c.clientVersion)}${p?.status === 'restarted' && (!p.target || clPlain(c.clientVersion) === p.target) ? ' <span class="note">· только что обновлён</span>' : ''}</span>`;
 }
@@ -4004,9 +4011,12 @@ function clInstall(ids, version) {
   const list = clFind(ids).filter(c => clCanGet(c, version));
   if (!list.length) return;
   const skipped = ids.length - list.length;
-  confirm(list.length > 1 ? `Обновить до ${version} · ${list.length}` : `Обновить до ${version}?`,
-    `${esc(list.map(c => `${clName(c)} — ${clHost(c)}: ${c.clientVersion}`).join('\n'))}${skipped ? `\n\nОстальных пропущу: ${skipped}.` : ''}\n\n${version === CL.live ? 'Приложение скачает версию, установит и перезапустится само.' : `${esc(version)} не раздаётся всем: получат только эти компьютеры.`}`,
-    async () => { if (await vuInstall(version, list.map(c => c.connId))) { CL.sel.clear(); clRender(); } });
+  vuConfirm({
+    list: list.map(c => ({ c, to: version, server: true })),
+    note: [version === CL.live || version === CL.liveBeta ? '' : `${esc(version)} не раздаётся всем: получат только ${list.length > 1 ? 'эти компьютеры' : 'этот компьютер'}.`,
+      skipped ? `Остальных пропущу: ${skipped}.` : ''].filter(Boolean).join(' '),
+    run: async () => { if (await vuInstall(version, list.map(c => c.connId))) { CL.sel.clear(); clRender(); } },
+  });
 }
 const clLines = list => esc(list.map(c => `${clName(c)} — ${clHost(c)}`).join('\n'));
 
@@ -4025,11 +4035,7 @@ function clUpdate(ids, retry) {
     const chosen = list.length === 1 && CL.managed && list[0].updates && clProg(list[0])?.target;
     return chosen && chosen !== clTarget(list[0]) ? vuInstall(chosen, [list[0].connId]) : run();
   }
-  const targets = [...new Set(list.map(clTarget))];
-  const title = `Обновить${targets.length === 1 ? ' до ' + targets[0] : ''}`;
-  confirm(list.length > 1 ? `${title} · ${list.length}` : title,
-    `${esc(list.map(c => `${clName(c)} — ${clHost(c)}: ${c.clientVersion} → ${clTarget(c)}`).join('\n'))}\n\nКлиент скачает новую версию, установит её и перезапустится сам — это займёт около минуты.`,
-    run);
+  vuConfirm({ list: list.map(c => ({ c, to: clTarget(c), server: clFromServer(c) })), run });
 }
 function clRestart(ids) {
   const list = clFind(ids).filter(c => !clIsWeb(c));

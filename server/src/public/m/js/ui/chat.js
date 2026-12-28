@@ -193,11 +193,12 @@ B.ui.chat = (function () {
       var ra = m.reply_deleted || B.S.secretChatIds.has(m.chat_id) ? null : m.reply_attachment, rq = !m.reply_deleted && m.reply_quote && !B.S.secretChatIds.has(m.chat_id);
       var rimg = ra && /^image\//.test(ra.mime || ''), rvid = ra && /^video\//.test(ra.mime || '');
       var rthumb = ra && !rq ? ((rimg || (rvid && ra.thumb)) ? '<img class="qthumb" src="' + esc(url(ra.thumb || ra.url)) + '" alt="">' : '<span class="qthumb qfile">' + I('file') + '</span>') : '';
-      var rtext = m.reply_deleted ? 'Сообщение удалено' : rq ? esc(m.reply_quote) : esc(Fmt.noCode(m.reply_text || '') || (ra ? (rimg ? '📷 Фото' : rvid ? '🎬 Видео' : ra.voice ? '🎤 Голосовое сообщение' : '📎 ' + (ra.name || 'Файл')) : ''));
+      var rbot = !rq && !m.reply_deleted && m.reply_sender_is_bot && m.reply_text;
+      var rtext = m.reply_deleted ? 'Сообщение удалено' : rq ? esc(m.reply_quote) : rbot ? Fmt.botHtml(m.reply_text) : esc(Fmt.noCode(m.reply_text || '') || (ra ? (rimg ? '📷 Фото' : rvid ? '🎬 Видео' : ra.voice ? '🎤 Голосовое сообщение' : '📎 ' + (ra.name || 'Файл')) : ''));
       h += '<div class="quote' + (rthumb ? ' qt' : '') + '"' + (m.reply_deleted ? '' : ' data-c="jump" data-id="' + m.reply_to_id + '"') + '>' + rthumb + (rthumb ? '<div class="qbody">' : '') + '<b>' + esc(m.reply_sender_name || '') + '</b><span>' + rtext + '</span>' + (rthumb ? '</div>' : '') + '</div>';
     }
     var fd = m.forward_data;
-    if (fd) h += '<div class="quote fwq"><b>Переслано от <em>' + esc(fd.name || '') + '</em></b>' + (fd.text ? '<span>' + esc(fd.text) + '</span>' : '') + '</div>';
+    if (fd) h += '<div class="quote fwq"><b>Переслано от <em>' + esc(fd.name || '') + '</em></b>' + (fd.text ? '<span>' + (fd.is_bot ? Fmt.botHtml(fd.text) : esc(fd.text)) + '</span>' : '') + '</div>';
     if (comp) { var qs = h.slice(qStart); h = h.slice(0, qStart) + (comp.lp ? Fmt.previewCard(comp.lp, B.http() + '://' + B.S.server) : '') + (qs ? '<div class="cpad">' + qs + '</div>' : ''); }
     if (fd && fd.attachment) h += attachments({ attachment: fd.attachment, id: 0 });
     var voice = !!(att && att.voice && att.url && !att.expired && !m.text && !comp);
@@ -353,7 +354,7 @@ B.ui.chat = (function () {
     var ab = $('[data-c="addc"]', el), pid = chat.type === 'direct' && !B.isSys(chat) ? B.peerId(chat) : null; if (ab) ab.hidden = !(pid && B.contacts.needsContact(pid));
   }
   // Панель закрепа: показывает одно закреплённое сообщение, нажатие переходит к нему и листает к следующему, крестик открепляет
-  function pinText(p) { return (p.sender_name || '') + ': ' + (Fmt.plain(p.text || '').replace(/<[^>]*>/g, '') || (p.attachment ? (p.attachment.voice ? '🎤 Голосовое сообщение' : '📎 Вложение') : 'Сообщение')); }
+  function pinText(p) { return (p.sender_name || '') + ': ' + ((p.sender_is_bot ? Fmt.botText(p.text) : Fmt.plain(p.text || '')) || (p.attachment ? (p.attachment.voice ? '🎤 Голосовое сообщение' : '📎 Вложение') : 'Сообщение')); }
   function renderPin(el) {
     var bar = $('.pinbar', el), pins = (el.dataset.cid == B.msgs.chatId ? B.msgs.pins : []) || [], cid = +el.dataset.cid;
     if (!bar) return;
@@ -656,7 +657,7 @@ B.ui.chat = (function () {
   B.bus.on('ws:message', function (d) {
     var m = d.message, chat = B.find(m.chat_id);
     if (!chat || m.sender_id === B.S.user.id || chat.muted || m.chat_id === B.S.activeChatId || document.hidden || chat.parent_id) return;
-    var txt = m.text ? Fmt.plain(m.text).replace(/<[^>]*>/g, '') : m.attachment ? (m.attachment.voice ? '🎤 Голосовое сообщение' : '📎 Вложение') : '';
+    var txt = m.text ? (m.sender_is_bot ? Fmt.botText(m.text) : Fmt.plain(m.text)) : m.attachment ? (m.attachment.voice ? '🎤 Голосовое сообщение' : '📎 Вложение') : '';
     B.toast.banner(B.avatar.chat(chat, 0, true) + '<div class="tt"><b>' + esc(B.chatName(chat)) + '</b><span>' + esc(txt.slice(0, 80)) + '</span></div>', function () { B.openChat(chat.id); });
   });
 

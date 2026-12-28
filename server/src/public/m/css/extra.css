@@ -529,3 +529,11 @@ html, body { background: var(--gl-base); }
 .quote .qthumb { width: 32px; height: 32px; flex: none; border-radius: 6px; object-fit: cover; }
 .quote .qfile { display: grid; place-items: center; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text2); font-size: 16px; }
 .mrow.out .quote .qfile { background: rgba(255, 255, 255, .2); color: #fff; }
+
+/* Цитата <blockquote> в сообщениях ботов: общий сброс в app.css убирает ей отступы, без этих правил она не видна */
+.bub .txt blockquote { display: block; padding: 4px 10px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 6px; }
+.mrow.out .txt blockquote { border-left-color: rgba(255, 255, 255, .85); background: rgba(0, 0, 0, .18); }
+/* в ответе и пересылке цитата уже внутри цитаты: только своя строка, без второй полосы */
+.quote blockquote { display: block; }
+.mrow .quote.fwq blockquote { padding-left: 8px; border-left: 2px solid color-mix(in srgb, currentColor 40%, transparent); }
+.quote code, .quote a { color: inherit; }
