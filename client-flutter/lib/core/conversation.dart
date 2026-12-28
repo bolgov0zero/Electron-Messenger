@@ -28,6 +28,8 @@ class Message {
   String get text => json['text'] as String? ?? '';
   bool get deleted => flag(json['deleted']);
   bool get edited => !deleted && json['edited_at'] != null;
+  /// Сервер собеседника не принял: причина отказа. Сообщение остаётся, его можно отправить снова или удалить.
+  String? get undelivered => deleted ? null : json['undelivered'] as String?;
   bool get system => json['sender_username'] == '__system__' && !deleted;
   String? get systemKind => json['system_kind'] as String?;
   int? get replyTo => (json['reply_to_id'] as num?)?.toInt();

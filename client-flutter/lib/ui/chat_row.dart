@@ -32,7 +32,7 @@ class ChatRow extends StatelessWidget {
     final message = chat.lastMessage;
     final (:unread, :mentions) = account.unreadOf(chat);
     final mine = message != null && (message['deleted'] ?? 0) == 0 && (message['sender_id'] as num?)?.toInt() == myId;
-    final status = mine ? message['status'] : null;
+    final status = mine && message['undelivered'] == null ? message['status'] : null;
     final preview = uiText(13, 400, t.text2, line: 17);
     final active = selected ?? account.conversation?.chatId == chat.id;
     final draft = active ? null : account.drafts[chat.id];

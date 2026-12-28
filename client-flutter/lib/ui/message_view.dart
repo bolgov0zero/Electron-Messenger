@@ -251,7 +251,10 @@ class _MessageRowState extends State<MessageRow> {
                     ])
                   : bubble,
             ),
-            if (pending?.state == SendState.failed) _FailNote(account: account, clientId: pending!.clientId),
+            if (pending?.state == SendState.failed)
+              _FailNote(label: 'Не отправлено', retry: () => account.outbox.retry(pending!.clientId), remove: () => account.dropPending(pending!.clientId))
+            else if (mine && message.undelivered != null)
+              _FailNote(label: 'Не доставлено', retry: () => account.resendMessage(message.id), remove: () => account.deleteMessage(message.id)),
           ]);
           // Ещё не принятое сервером — бледнее (.msg-optimistic)
           return pending == null ? column : Opacity(opacity: .6, child: column);
@@ -264,10 +267,10 @@ class _MessageRowState extends State<MessageRow> {
 const _failRed = Color(0xFFE5484D);
 
 class _FailNote extends StatelessWidget {
-  const _FailNote({required this.account, required this.clientId});
+  const _FailNote({required this.label, required this.retry, required this.remove});
 
-  final AccountSession account;
-  final String clientId;
+  final String label;
+  final VoidCallback retry, remove;
 
   @override
   Widget build(BuildContext context) {
@@ -282,10 +285,10 @@ class _FailNote extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 3, 4, 0),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Text('Не отправлено · ', style: plain, textScaler: TextScaler.noScaling),
-        link('Повторить', () => account.outbox.retry(clientId)),
+        Text('$label · ', style: plain, textScaler: TextScaler.noScaling),
+        link('Повторить', retry),
         Text(' · ', style: plain, textScaler: TextScaler.noScaling),
-        link('Удалить', () => account.dropPending(clientId)),
+        link('Удалить', remove),
       ]),
     );
   }
@@ -332,7 +335,7 @@ class _Bubble extends StatelessWidget {
   String get _metaTime => clock(message.sentAt);
 
   // У неотправленного — одна галочка «отправлено», как в клиенте
-  Map<String, dynamic>? get _status => pending != null ? const {'delivered': 0, 'read': 0, 'total': 1} : message.status;
+  Map<String, dynamic>? get _status => pending != null ? const {'delivered': 0, 'read': 0, 'total': 1} : (message.undelivered != null ? null : message.status);
 
   Widget _meta(BuildContext context, Color color, {bool onPhoto = false}) {
     final status = _status;
@@ -739,7 +742,7 @@ class _Bubble extends StatelessWidget {
       painter: tail ? _Tail(mine: mine, color: codeEnd ? _codeBg : fill) : null,
       child: Container(
         decoration: _bubbleFill(fill, codeEnd: codeEnd, radius: _radius, shadow: mine ? null : t.bubbleShadow),
-        foregroundDecoration: pending?.state == SendState.failed
+        foregroundDecoration: pending?.state == SendState.failed || (mine && message.undelivered != null)
             ? BoxDecoration(borderRadius: _radius, border: Border.all(color: _failRed, width: 1.5, strokeAlign: -1 / 3))
             : null,
         clipBehavior: compound ? Clip.antiAlias : Clip.none,

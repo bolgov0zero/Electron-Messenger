@@ -766,7 +766,10 @@ class AccountSession extends ChangeNotifier {
     'limit': 'Больше писать нельзя, пока собеседник не ответит или не добавит вас в контакты',
     'you_blocked': 'Вы заблокировали этого человека. Разблокируйте его в настройках.',
     'blocked': 'Сообщение не доставлено',
-    'rate': 'Сообщение не доставлено',
+    'rate': 'Сервер собеседника пока не принимает новые переписки. Повторите позже',
+    'no_user': 'Такого человека на его сервере больше нет',
+    'read_only': 'Здесь можно только читать',
+    'not_member': 'Вы больше не участник этой группы',
     'federation_off': 'Нет связи с сервером этого человека',
     'fed_offline': 'Нет связи с сервером этой группы. Писать пока нельзя',
     'gif_off': 'GIF сейчас недоступны',
@@ -1263,6 +1266,11 @@ class AccountSession extends ChangeNotifier {
   bool pin(int messageId) => send({'type': 'pin_message', 'message_id': messageId});
   bool unpin(int messageId) => send({'type': 'unpin_message', 'message_id': messageId});
   bool deleteMessage(int messageId) => send({'type': 'delete_message', 'message_id': messageId});
+
+  /// «Повторить» у недоставленного: сервер отправляет то же сообщение снова.
+  void resendMessage(int messageId) {
+    if (!send({'type': 'resend_message', 'message_id': messageId})) _notices.add('Нет связи с сервером');
+  }
   /// [linkPreview]: карточка ссылки (null — убрать); без [setPreview] сервер оставляет прежнюю.
   bool editMessage(int messageId, String text, {Map<String, dynamic>? linkPreview, bool setPreview = false}) =>
       send({'type': 'edit_message', 'message_id': messageId, 'text': text, if (setPreview) 'link_preview': linkPreview});
@@ -1576,7 +1584,8 @@ class AccountSession extends ChangeNotifier {
       final chat = (event['chat_id'] as num?)?.toInt();
       if (chat != null) {
         final id = event['client_id'];
-        outbox.reject(chat, id is String ? id : null);
+        // message_id — отказ по уже принятому сообщению (его не принял другой сервер): очереди отправки он не касается
+        if (event['message_id'] == null) outbox.reject(chat, id is String ? id : null);
         if (event['reason'] == 'limit' && event['dm_limit'] is Map) _change(chat, {'dm_limit': event['dm_limit']});
       }
       _notices.add(_rejections[event['reason']] ?? 'Писать сюда нельзя');
