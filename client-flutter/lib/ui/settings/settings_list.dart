@@ -82,10 +82,7 @@ class SettingsList extends StatelessWidget {
             child: Container(
             height: 50,
             padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: !active && hovered ? t.hover : null,
-              borderRadius: BorderRadius.circular(16),
-            ),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(16)),
             child: Row(children: [
               Container(
                 width: 34,

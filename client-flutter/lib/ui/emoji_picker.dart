@@ -249,7 +249,6 @@ class _EmojiPickerState extends State<EmojiPicker> {
               height: widget.rail ? 38 : 32,
               width: widget.rail ? 38 : null,
               alignment: Alignment.center,
-              decoration: BoxDecoration(color: hovered && !(_search.text.isEmpty && _active == i) ? t.hover : null, borderRadius: BorderRadius.circular(10)),
               child: Ic(_tabIcons[s.key] ?? AppIcon.smile, size: 17, color: _search.text.isEmpty && _active == i ? t.accentInk : (hovered ? t.text : t.muted)),
             ),
           ),

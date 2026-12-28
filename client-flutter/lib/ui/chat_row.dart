@@ -45,7 +45,7 @@ class ChatRow extends StatelessWidget {
         height: 66,
         margin: EdgeInsets.zero,
         child: Stack(children: [
-          Positioned.fill(top: 1, bottom: 1, child: rowBack(context, id: chat.id, active: active, hovered: hovered)),
+          Positioned.fill(top: 1, bottom: 1, child: rowBack(context, id: chat.id, active: active)),
           Positioned(left: 12, top: 9, child: ChatAvatar(account: account, chat: chat, myId: myId)),
           // Внутри папки значок лишний: и так понятно, где вы
           if (account.folder == null)
@@ -107,12 +107,13 @@ class ChatRow extends StatelessWidget {
 }
 
 /// Фон строки списка: выбранный — плашкой, которая переезжает (если список это умеет), иначе на месте.
-Widget rowBack(BuildContext context, {required Object id, required bool active, required bool hovered}) {
+Widget rowBack(BuildContext context, {required Object id, required bool active}) {
   final t = Tokens.of(context);
   final sliding = SlideSelection.covers(context);
   final box = DecoratedBox(
     decoration: BoxDecoration(
-      color: active ? (sliding ? null : t.sel) : (hovered ? t.hover : null),
+      // Подсветки под указателем нет: после клика она гасла, а плашка выбора только начинала ехать к строке
+      color: active && !sliding ? t.sel : null,
       borderRadius: BorderRadius.circular(16),
       boxShadow: active && !sliding ? t.selShadow : null,
     ),

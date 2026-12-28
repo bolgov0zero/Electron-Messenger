@@ -491,13 +491,13 @@ class _Bubble extends StatelessWidget {
           );
     Widget cards() => SizedBox(
           width: 300,
-          // Карточки находят друг на друга на пиксель (margin -1)
-          height: 57.0 * files.length,
+          // Между карточками зазор 4: впритык они сливались в одну
+          height: 62.0 * files.length - 4,
           child: Stack(clipBehavior: Clip.none, children: [
             for (final (i, a) in files.indexed)
               Positioned(
                 left: 0,
-                top: 57.0 * i,
+                top: 62.0 * i,
                 child: a.unavailable != null
                     ? Line('Вложение не удалось получить', style.copyWith(color: color.withValues(alpha: .55), fontStyle: FontStyle.italic))
                     : FileCard(account: account, att: a, mine: mine, claim: claim),

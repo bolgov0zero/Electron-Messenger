@@ -1474,6 +1474,7 @@ class AccountSession extends ChangeNotifier {
     if (value) {
       _sendStatus();
       _socket?.retryNow();
+      conversation?.looked();
     } else {
       _away = Timer(awayDelay, _sendStatus);
     }

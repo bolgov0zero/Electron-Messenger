@@ -418,6 +418,9 @@ class Conversation extends ChangeNotifier {
     return {...status, 'read': readCount, 'delivered': delivered};
   }
 
+  /// Человек вернулся в окно: пришедшее без него уже нарисовано, и лента сама не перерисуется — отмечаем заново.
+  void looked() => _changed();
+
   /// «Прочитано до сообщения [id]»: уходит по мере показа, пока человек смотрит в окно.
   void markRead(int id) {
     if (!account.viewing || id <= _readSent) return;

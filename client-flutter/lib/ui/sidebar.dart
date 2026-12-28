@@ -527,7 +527,7 @@ class _Row extends StatelessWidget {
       builder: (context, hovered) => SizedBox(
         height: 66,
         child: Stack(children: [
-          Positioned.fill(top: 1, bottom: 1, child: rowBack(context, id: id, active: selected, hovered: hovered)),
+          Positioned.fill(top: 1, bottom: 1, child: rowBack(context, id: id, active: selected)),
           Positioned(left: 12, top: 9, child: avatar),
           Positioned(
             left: 72,

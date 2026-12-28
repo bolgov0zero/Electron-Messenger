@@ -295,10 +295,7 @@ class _RailButton extends StatelessWidget {
               Positioned.fill(
                 child: SlideTarget(
                   id: id,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(color: !active && hovered ? t.sideBg.withValues(alpha: .6) : null, borderRadius: BorderRadius.circular(12)),
-                    child: Center(child: child),
-                  ),
+                  child: Center(child: child),
                 ),
               ),
               Positioned(
