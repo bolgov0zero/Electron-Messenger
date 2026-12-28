@@ -187,7 +187,7 @@ class _GifPanelState extends State<GifPanel> {
           Ic(AppIcon.search, size: 13, color: t.muted),
           const SizedBox(width: 7),
           Expanded(
-            child: TextField(
+            child: EdgeCaret(child: TextField(
               contextMenuBuilder: inputMenu,
               controller: _search,
               focusNode: widget.focus,
@@ -204,7 +204,7 @@ class _GifPanelState extends State<GifPanel> {
               cursorWidth: 1,
               onTapOutside: (_) {},
               decoration: InputDecoration.collapsed(hintText: 'Search KLIPY', hintStyle: uiText(12.5, 400, t.muted, line: 17)),
-            ),
+            )),
           ),
         ]),
       ),

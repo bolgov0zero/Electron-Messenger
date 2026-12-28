@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -40,7 +41,9 @@ class AppShell with WidgetsBindingObserver {
   Accounts? _accounts;
   Accounts? get accounts => _accounts;
   final _alerts = <int, (AccountSession, int?)>{};
-  var _alertId = 0;
+  /// Номер уведомления не должен повторяться после перезапуска: macOS считает уведомление с номером того, что ещё
+  /// лежит в центре уведомлений, его обновлением и баннер не показывает. Windows и Linux держат номер в 32 битах.
+  var _alertId = Random().nextInt(1 << 30);
   var _count = 0;
   Timer? _blink, _saveBounds;
   var _lit = false;

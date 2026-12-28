@@ -274,7 +274,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
               Ic(AppIcon.search, size: 16, color: t.muted),
               const SizedBox(width: 8),
               Expanded(
-                child: TextField(
+                child: EdgeCaret(child: TextField(
                   contextMenuBuilder: inputMenu,
                   controller: _search,
                   focusNode: _focus,
@@ -290,7 +290,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
                   cursorWidth: 1,
                   onTapOutside: (_) {},
                   decoration: InputDecoration.collapsed(hintText: 'Поиск смайла', hintStyle: uiText(13.5, 400, t.muted, line: 18)),
-                ),
+                )),
               ),
               if (_search.text.isNotEmpty)
                 Hover(

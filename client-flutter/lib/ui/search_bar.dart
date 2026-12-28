@@ -57,7 +57,7 @@ class ChatSearchBar extends StatelessWidget {
                 const SingleActivator(LogicalKeyboardKey.enter): () => onOlder?.call(),
                 const SingleActivator(LogicalKeyboardKey.enter, shift: true): () => onNewer?.call(),
               },
-              child: TextField(
+              child: EdgeCaret(child: TextField(
                 contextMenuBuilder: inputMenu,
                 controller: controller,
                 focusNode: focus,
@@ -69,7 +69,7 @@ class ChatSearchBar extends StatelessWidget {
                 // Enter не должен уводить фокус из поля
                 onEditingComplete: () {},
                 decoration: InputDecoration.collapsed(hintText: 'Поиск в чате', hintStyle: uiText(14, 400, t.muted, line: 18)),
-              ),
+              )),
             ),
           ),
         ),

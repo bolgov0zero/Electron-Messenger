@@ -226,7 +226,7 @@ class PlainInput extends StatelessWidget {
     return Transform.translate(
       offset: const Offset(0, -3.5),
       child: Center(
-        child: TextField(
+        child: EdgeCaret(child: TextField(
         contextMenuBuilder: inputMenu,
         controller: controller,
         focusNode: focusNode,
@@ -243,7 +243,7 @@ class PlainInput extends StatelessWidget {
         onSubmitted: (_) => onSubmitted?.call(),
         onChanged: onChanged,
         decoration: InputDecoration.collapsed(hintText: placeholder, hintStyle: style.copyWith(color: t.muted)),
-        ),
+        )),
       ),
     );
   }
@@ -440,5 +440,20 @@ class PresenceMark extends StatelessWidget {
         child: DecoratedBox(decoration: BoxDecoration(color: status == 'away' ? Tokens.away : t.online, shape: BoxShape.circle)),
       ),
     );
+  }
+}
+
+/// Курсор поля ввода — сразу после буквы, как в прежнем клиенте. На macOS Material сдвигает его на 2 физических пикселя
+/// влево, и на обычном (не Retina) экране он ложится на букву; сдвиг берётся из темы, поэтому поле оформляется как на Windows.
+class EdgeCaret extends StatelessWidget {
+  const EdgeCaret({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    if (theme.platform != TargetPlatform.macOS) return child;
+    return Theme(data: theme.copyWith(platform: TargetPlatform.windows), child: child);
   }
 }

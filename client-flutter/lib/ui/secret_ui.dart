@@ -201,7 +201,7 @@ class SecretBannerState extends State<SecretBanner> {
               ? [BoxShadow(color: t.accent, spreadRadius: 4), BoxShadow(color: t.accentSoft, spreadRadius: 2)]
               : null,
         ),
-        child: TextField(
+        child: EdgeCaret(child: TextField(
           contextMenuBuilder: inputMenu,
           controller: _code,
           focusNode: _focus,
@@ -218,7 +218,7 @@ class SecretBannerState extends State<SecretBanner> {
           cursorColor: t.text,
           cursorWidth: 1,
           decoration: InputDecoration.collapsed(hintText: 'КОД', hintStyle: uiText(14, 500, t.muted, line: 18)),
-        ),
+        )),
       );
 }
 

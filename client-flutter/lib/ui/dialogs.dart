@@ -234,7 +234,7 @@ class _ForwardPickerState extends State<_ForwardPicker> {
               Ic(AppIcon.search, size: 14, color: t.muted),
               const SizedBox(width: 8),
               Expanded(
-                child: TextField(
+                child: EdgeCaret(child: TextField(
                   contextMenuBuilder: inputMenu,
                   controller: _search,
                   autofocus: true,
@@ -243,7 +243,7 @@ class _ForwardPickerState extends State<_ForwardPicker> {
                   cursorColor: t.text,
                   cursorWidth: 1,
                   decoration: InputDecoration.collapsed(hintText: 'Поиск...', hintStyle: uiText(14, 400, t.muted, line: 17)),
-                ),
+                )),
               ),
             ]),
           ),

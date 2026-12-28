@@ -264,7 +264,7 @@ class _GuestLinksState extends State<_GuestLinks> {
                             padding: const EdgeInsets.symmetric(horizontal: 14),
                             alignment: Alignment.centerLeft,
                             decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12), border: Border.all(color: t.accent)),
-                            child: TextField(
+                            child: EdgeCaret(child: TextField(
                               contextMenuBuilder: inputMenu,
                               controller: _urlField,
                               readOnly: true,
@@ -272,7 +272,7 @@ class _GuestLinksState extends State<_GuestLinks> {
                               cursorWidth: 1,
                               style: uiText(13, 400, t.text, line: 17),
                               decoration: const InputDecoration(isDense: true, border: InputBorder.none, contentPadding: EdgeInsets.zero),
-                            ),
+                            )),
                           ),
                         ),
                         const SizedBox(width: 8),

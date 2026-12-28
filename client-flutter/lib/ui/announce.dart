@@ -312,7 +312,7 @@ class _AnnounceState extends State<_Announce> {
         builder: (node) => Row(crossAxisAlignment: lines > 1 ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
           if (leading != null) ...[leading, const SizedBox(width: 8)],
           Expanded(
-            child: TextField(
+            child: EdgeCaret(child: TextField(
               contextMenuBuilder: inputMenu,
               controller: controller,
               focusNode: node,
@@ -328,7 +328,7 @@ class _AnnounceState extends State<_Announce> {
               cursorWidth: 1,
               style: uiText(size, 400, t.text, line: line),
               decoration: InputDecoration(isDense: true, border: InputBorder.none, counterText: '', contentPadding: EdgeInsets.zero, hintText: hint, hintStyle: uiText(size, 400, t.muted, line: line)),
-            ),
+            )),
           ),
         ]),
       );
@@ -462,7 +462,7 @@ class _AnnounceState extends State<_Announce> {
           child: DecoratedBox(
             decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
             child: Center(
-              child: TextField(
+              child: EdgeCaret(child: TextField(
                 contextMenuBuilder: inputMenu,
                 controller: c,
                 textAlign: TextAlign.center,
@@ -471,7 +471,7 @@ class _AnnounceState extends State<_Announce> {
                 cursorWidth: 1,
                 style: uiText(14, 700, t.text, line: 18),
                 decoration: const InputDecoration(isDense: true, border: InputBorder.none, contentPadding: EdgeInsets.zero),
-              ),
+              )),
             ),
           ),
         );

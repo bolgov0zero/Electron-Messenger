@@ -282,7 +282,7 @@ class _SettingsFieldState extends State<SettingsField> {
       child: Row(children: [
         if (widget.leading != null) ...[widget.leading!, const SizedBox(width: 8)],
         Expanded(
-          child: TextField(
+          child: EdgeCaret(child: TextField(
             contextMenuBuilder: inputMenu,
             controller: widget.controller,
             focusNode: _focus,
@@ -297,7 +297,7 @@ class _SettingsFieldState extends State<SettingsField> {
             cursorColor: t.text,
             cursorWidth: 1,
             decoration: InputDecoration.collapsed(hintText: widget.placeholder, hintStyle: uiText(13.5, 400, t.muted, line: 18)),
-          ),
+          )),
         ),
         if (widget.trailing != null) ...[const SizedBox(width: 8), widget.trailing!],
       ]),

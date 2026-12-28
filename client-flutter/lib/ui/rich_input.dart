@@ -522,7 +522,7 @@ class RichInput extends StatelessWidget {
   Widget _build(Tokens t, int i, InputPiece piece, List<InputPiece> pieces) {
     final ink = piece.code ? const Color(0xFFD6E2EE) : t.text;
     final text = piece.code ? monoText(12.5, ink, line: 18.75) : style;
-    final field = TextField(
+    final Widget field = EdgeCaret(child: TextField(
       contextMenuBuilder: (context, state) => inputMenu(context, state, onPaste: onPaste),
       key: piece.key,
       controller: piece.text,
@@ -537,7 +537,7 @@ class RichInput extends StatelessWidget {
       // Нажатие по ленте, панели или меню не должно отбирать фокус у поля
       onTapOutside: (_) {},
       decoration: InputDecoration.collapsed(hintText: i == 0 && pieces.length == 1 ? hint : null, hintStyle: style.copyWith(color: t.muted)),
-    );
+    ));
     if (piece.code) {
       return Container(
         key: ValueKey(piece),

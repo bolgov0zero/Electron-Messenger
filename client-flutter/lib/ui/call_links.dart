@@ -220,14 +220,14 @@ class _CallLinksState extends State<_CallLinks> {
           child: Row(children: [
             Expanded(
               child: _field(t,
-                  child: TextField(
+                  child: EdgeCaret(child: TextField(
                     contextMenuBuilder: inputMenu,
                     controller: _title,
                     maxLength: 80,
                     style: uiText(13, 400, t.text, line: 17),
                     cursorWidth: 1,
                     decoration: InputDecoration(isDense: true, border: InputBorder.none, contentPadding: EdgeInsets.zero, counterText: '', hintText: 'Название звонка (необязательно)', hintStyle: uiText(13, 400, t.muted, line: 17)),
-                  )),
+                  ))),
             ),
             const SizedBox(width: 8),
             SettingsSelect<int>(width: 110, height: 36, options: _lifetimes, value: _lifetime, onChanged: (v) => setState(() => _lifetime = v)),

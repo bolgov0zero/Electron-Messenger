@@ -27,6 +27,9 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     expect(account.outbox.forChat(7), isEmpty);
 
+    // Курсор стоит после буквы, а не на ней: сдвига влево, который Material даёт на macOS, нет
+    expect(tester.state<EditableTextState>(find.byType(EditableText)).renderEditable.cursorOffset, Offset.zero);
+
     await tester.enterText(field, 'первая');
     await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);

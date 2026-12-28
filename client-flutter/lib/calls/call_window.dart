@@ -820,7 +820,7 @@ class _PeoplePickerState extends State<_PeoplePicker> {
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         SizedBox(
           height: 44,
-          child: TextField(
+          child: EdgeCaret(child: TextField(
             contextMenuBuilder: inputMenu,
             autofocus: true,
             style: uiText(14, 400, colors.text),
@@ -834,7 +834,7 @@ class _PeoplePickerState extends State<_PeoplePicker> {
               enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Colors.transparent)),
               focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: colors.accent)),
             ),
-          ),
+          )),
         ),
         const SizedBox(height: 10),
         Flexible(
