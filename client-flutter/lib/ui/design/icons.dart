@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'pixel_snap.dart';
+
 class AppIcon {
   const AppIcon(this.body, {this.stroke = 2, this.box = '0 0 24 24'});
 
@@ -268,13 +270,7 @@ class _RenderCrispIcon extends RenderBox {
       });
       return;
     }
-    var at = offset;
-    // Повёрнутый или растянутый (анимация) значок не двигаем
-    final m = getTransformTo(null).storage;
-    if (m[0] == 1 && m[5] == 1 && m[1] == 0 && m[4] == 0) {
-      double snap(double v) => (v * _dpr).roundToDouble() / _dpr - v;
-      at += Offset(snap(m[12]), snap(m[13]));
-    }
+    final at = offset + pixelSnap(this, _dpr);
     context.canvas.drawImageRect(image, Offset.zero & Size(width * 1.0, height * 1.0), at & Size(width / _dpr, height / _dpr), Paint()
       ..filterQuality = FilterQuality.low
       ..colorFilter = ColorFilter.mode(_color, BlendMode.srcIn));

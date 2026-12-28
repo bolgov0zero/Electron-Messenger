@@ -48,11 +48,14 @@ class _Announce extends StatefulWidget {
 }
 
 class _Item {
-  const _Item(this.id, this.name, this.sub, {this.user, this.chat = ''});
+  const _Item(this.id, this.name, this.sub, {this.user, this.chat = '', this.topics = false});
 
   final int id;
   final String name, sub, chat;
   final Map<String, dynamic>? user;
+
+  /// Комната с темами: аватарка квадратнее.
+  final bool topics;
 }
 
 class _AnnounceState extends State<_Announce> {
@@ -125,7 +128,10 @@ class _AnnounceState extends State<_Announce> {
                   (c['id'] as num).toInt(),
                   c['type'] == 'direct' ? ((c['member_names'] as List?)?.join(' → ') ?? 'Личный чат') : (c['name'] as String? ?? 'Группа'),
                   c['type'] == 'room' ? 'комната' : (c['type'] == 'direct' ? 'личный чат' : 'группа'),
-                  chat: c['type'] as String? ?? '')
+                  chat: c['type'] as String? ?? '',
+                  // Сервер постарше признака не присылает: берём из своих чатов
+                  topics: c['type'] == 'room' &&
+                      (c.containsKey('has_topics') ? flag(c['has_topics']) : widget.account.chats.any((x) => x.id == c['id'] && x.hasTopics)))
           ]
         : [for (final u in _users) _Item((u['id'] as num).toInt(), (u['display_name'] ?? u['username'] ?? '') as String, '@${u['username']}', user: u)];
     return list..sort((a, b) => naturalCompare(a.name, b.name));
@@ -587,6 +593,7 @@ class _AnnounceState extends State<_Announce> {
       letters: initials(p.name),
       color: p.chat == 'room' ? 'orange' : (p.chat == 'group' ? 'green' : 'blue'),
       url: p.chat == 'direct' ? null : account.avatarUrl('chats', p.id),
+      radius: p.topics ? 12 : null,
       icon: p.chat == 'room' ? const Ic(AppIcon.house, size: 15, color: Colors.white) : null,
     );
   }

@@ -1,8 +1,8 @@
 // Аватарка: фото, если есть, иначе буквы на градиенте (.av и .av-… в style.css).
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/media_cache.dart';
-import '../cached_image.dart';
+import 'avatar_image.dart';
+import 'pixel_snap.dart';
 import 'tokens.dart';
 
 const _colors = {
@@ -57,18 +57,33 @@ class Avatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final (from, to) = avatarGradient(color);
     final text = Center(child: icon ?? Text(letters, style: uiText(fontSize, 700, Colors.white, line: (fontSize * 1.3).roundToDouble()), textScaler: TextScaler.noScaling));
+    final corner = radius ?? size / 2;
+    // Градиент с буквами: вместо фото, пока его нет или оно не открылось
+    Widget plate(Widget? child) => ClipRRect(
+          borderRadius: BorderRadius.circular(corner),
+          child: DecoratedBox(
+            decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [from, to])),
+            child: child ?? const SizedBox.expand(),
+          ),
+        );
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     return SizedBox(
       width: size,
       height: size,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius ?? size / 2),
-        child: DecoratedBox(
-          decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [from, to])),
-          child: url == null
-              ? text
-              : Image(image: CachedImage(url.toString(), MediaKind.other, MediaTier.small), fit: BoxFit.cover, filterQuality: FilterQuality.medium, gaplessPlayback: true, errorBuilder: (_, _, _) => text),
-        ),
-      ),
+      child: url == null
+          ? plate(text)
+          // Фото уже нужного размера и со своим краем: при выводе его не режем и не масштабируем
+          : PixelSnap(
+              dpr: dpr,
+              child: Image(
+                image: AvatarImage(url.toString(), side: (size * dpr).round(), radius: corner * dpr, dpr: dpr, from: from, to: to),
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.low,
+                gaplessPlayback: true,
+                frameBuilder: (_, child, frame, _) => frame == null ? plate(null) : child,
+                errorBuilder: (_, _, _) => plate(text),
+              ),
+            ),
     );
   }
 }
