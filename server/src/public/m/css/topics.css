@@ -56,7 +56,9 @@
 .tm-card.on .tm-sc-cascade .s2, .tm-card.on .tm-sc-unfold .sub + .sub { animation-delay: .12s; }
 .tm-card.on .tm-sc-cascade .s3 { animation-delay: .24s; }
 @keyframes tm-sc-slide { 0%, 100% { transform: translateX(100%); } 22%, 80% { transform: none; } }
-@keyframes tm-sc-row { 0%, 100% { opacity: 0; transform: translateX(10px); } 24%, 84% { transform: none; } }
+/* Видимость названа и в середине цикла: без этого она берётся от краёв, и строки не появляются вовсе */
+.tm-sc-unfold .sub { --tm-o: .7; }
+@keyframes tm-sc-row { 0%, 100% { opacity: 0; transform: translateX(10px); } 24%, 84% { opacity: var(--tm-o, 1); transform: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   .page.tm-fade, .tm-main, .tm-chev { transition: none; }

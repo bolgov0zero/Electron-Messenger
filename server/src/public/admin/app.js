@@ -117,9 +117,13 @@ async function avIndex() {
   } catch {}
 }
 
+// Как в клиентах: квадрат со скруглёнными углами только у комнаты с темами (вид 'hub'), всё остальное — круг
+const avRadius = (size, kind) => kind === 'hub' ? Math.round(size / 3) : size / 2;
+const rmKind = f => f.topics.some(t => !t.removed) ? 'hub' : 'room';
 function avHtml(name, size=32, radius=8, userId=null, connected=false, _hasAvatar=false, chatId=null, kind='group') {
   // Люди и чаты красятся так же, как в клиентах (shared/avcolor.js)
-  const bg = userId ? AvColor.person(userId) : chatId ? AvColor[kind === 'room' ? 'room' : 'group'] : AvColor.forName(name) || avColor(name);
+  const bg = userId ? AvColor.person(userId) : chatId ? AvColor[['room', 'hub', 'topic'].includes(kind) ? 'room' : 'group'] : AvColor.forName(name) || avColor(name);
+  radius = avRadius(size, kind);
   const fs = Math.round(size * 0.38);
   const dotSz = Math.round(size * 0.28);
   // connected: true — в сети (зелёная), 'away' — отошёл (оранжевая), false — без точки
@@ -2325,7 +2329,7 @@ function rmRender() {
         const open = RM.open.has(r.id), p = rbPresence(r, U), mx = Math.max(1, ...r.topics.map(t => t.message_count || 0));
         return `<div class="rb-row" data-k="${r.id}"><div class="rb-top" data-on-click="rmTog" data-a-click="${esc(JSON.stringify(["__event", r.id]))}">
           <button class="rb-cv" aria-expanded="${open}" aria-label="Развернуть: ${esc(r.name)}">${UX_I.chev || '<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>'}</button>
-          <div class="rb-name">${avHtml(r.name || '?', 38, 11, null, p.on.length ? true : false, r.has_avatar, r.id, 'room')}<div style="min-width:0"><div class="rb-nl"><b>${esc(r.name || '—')}</b>${r.topics.length ? `<span class="rb-chip">${r.topics.length} ${uxPlural(r.topics.length, 'тема', 'темы', 'тем')}</span>` : ''}${quiet(r) ? '<span class="rb-chip q">тихая</span>' : ''}${r.read_only ? '<span class="rb-chip ro">только чтение</span>' : ''}</div>
+          <div class="rb-name">${avHtml(r.name || '?', 38, 11, null, p.on.length ? true : false, r.has_avatar, r.id, r.topics.length ? 'hub' : 'room')}<div style="min-width:0"><div class="rb-nl"><b>${esc(r.name || '—')}</b>${r.topics.length ? `<span class="rb-chip">${r.topics.length} ${uxPlural(r.topics.length, 'тема', 'темы', 'тем')}</span>` : ''}${quiet(r) ? '<span class="rb-chip q">тихая</span>' : ''}${r.read_only ? '<span class="rb-chip ro">только чтение</span>' : ''}</div>
             <div class="rb-meta">${r.topics.length ? esc(r.topics.map(t => t.name).join(' · ')) : 'Без тем'}</div></div></div>
           ${rbPresHtml(p)}
           <div class="rb-act">${rbWk(r.week)}<div class="t"><b>${rmWeek(r)}</b> за неделю<small>${r.last ? 'последнее ' + esc(rmLast(r.last)) : 'сообщений нет'}</small></div></div>
@@ -2419,11 +2423,11 @@ async function rmOpen(id, tab = 'main') {
   openModal('modal-room');
 }
 
-function rmAv(name, size, base64, chatId, hasAvatar) {
-  const radius = Math.round(size * .28);
+function rmAv(name, size, base64, chatId, hasAvatar, kind = 'topic') {
+  const radius = avRadius(size, kind);
   if (base64) return `<span class="av" style="width:${size}px;height:${size}px;border-radius:${radius}px;background:url('data:image/jpeg;base64,${base64}') center/cover"></span>`;
-  if (chatId && hasAvatar) return avHtml(name || '?', size, radius, null, false, true, chatId, 'room');
-  return uaAv(name, size);
+  if (chatId && hasAvatar) return avHtml(name || '?', size, radius, null, false, true, chatId, kind);
+  return uaAv(name, size, kind);
 }
 
 // Окно комнаты: вкладки «Основное», «Темы», «Участники». На экране всегда одна группа полей;
@@ -2435,7 +2439,7 @@ const RM_I2 = {
 const rmSwitch = (checked, onchange, label) => `<label class="toggle-switch" aria-label="${label}"><input type="checkbox" ${checked ? 'checked' : ''} data-on-change="${actName('change', onchange)}" data-a-change='["__this"]'><div class="toggle-track"><div class="toggle-thumb"></div></div></label>`;
 
 function rmMainHtml(f) {
-  return `<div class="rm-id"><label class="rm-avb" title="${f.avatar || f.hasAvatar ? 'Заменить аватар' : 'Загрузить аватар'}"><span id="rm-av-big">${rmAv(f.name, 64, f.avatar, f.id, f.hasAvatar)}</span><span class="rm-cam">${RM_I.img}</span><input type="file" accept="image/*" hidden data-on-change="rmPickAvatar" data-a-change='["__this"]'></label>
+  return `<div class="rm-id"><label class="rm-avb" title="${f.avatar || f.hasAvatar ? 'Заменить аватар' : 'Загрузить аватар'}"><span id="rm-av-big">${rmAv(f.name, 64, f.avatar, f.id, f.hasAvatar, rmKind(f))}</span><span class="rm-cam">${RM_I.img}</span><input type="file" accept="image/*" hidden data-on-change="rmPickAvatar" data-a-change='["__this"]'></label>
       <div class="ua-field" style="flex:1"><label for="rm-name">Название</label>
         <div class="ua-inp"><input id="rm-name" value="${esc(f.name)}" placeholder="Например, Общая" autocomplete="off" data-on-input="__h22" data-on-keydown="__h23"></div></div></div>
     <div class="rm-card"><div class="rm-row"><span class="rm-rt"><b>Только чтение</b><span>Писать в комнату и её темы сможет только вебхук. Реакции остаются.</span></span>${rmSwitch(f.readOnly, 'rmSetReadOnly', 'Только чтение')}</div></div>
@@ -2529,7 +2533,7 @@ function rmRenderForm(focusId) {
   const prev = el.querySelector('.rm-body'), keep = prev && prev.dataset.tab === f.tab ? prev.scrollTop : 0;
   uaRestoreFocus(() => {
     el.innerHTML = `
-      <div class="ua-head"><span id="rm-head-av">${rmAv(f.name, 38, f.avatar, f.id, f.hasAvatar)}</span>
+      <div class="ua-head"><span id="rm-head-av">${rmAv(f.name, 38, f.avatar, f.id, f.hasAvatar, rmKind(f))}</span>
         <div><div class="ua-title">${r ? esc(r.name) : 'Новая комната'}</div><div class="ua-sub">${r ? `Создана ${fmtDate(r.created_at)} · ${rmMsgs(r.msgs)}` : 'Название, остальное можно позже'}</div></div>
         <span style="flex:1"></span>${r ? `<button type="button" class="ux-ibtn" aria-label="Ещё" aria-haspopup="menu" aria-expanded="${!!f.menu}" data-on-click="rmMenuToggle">${RM_I2.dots}</button>` : ''}
         <button type="button" class="modal-close" style="margin-left:0" aria-label="Закрыть" data-on-click="closeModal" data-a-click='["modal-room"]'>✕</button></div>
@@ -2582,8 +2586,8 @@ async function rmRemoteCancel(userId) {
 function rmLiveAv() {
   const f = RM.form;
   if (f.avatar || (f.id && f.hasAvatar)) return;
-  const h = document.getElementById('rm-head-av'); if (h) h.innerHTML = uaAv(f.name, 38);
-  const b = document.getElementById('rm-av-big'); if (b) b.innerHTML = uaAv(f.name, 56);
+  const h = document.getElementById('rm-head-av'); if (h) h.innerHTML = uaAv(f.name, 38, rmKind(f));
+  const b = document.getElementById('rm-av-big'); if (b) b.innerHTML = uaAv(f.name, 56, rmKind(f));
 }
 function rmPickAvatar(input) {
   const file = input.files?.[0];
@@ -3152,7 +3156,7 @@ function uaWsPills(u) {
 const uaBlank = u => ({ name: u?.display_name || '', login: u?.username || '', tag: u?.tag || '', admin: !!u?.is_admin, mgr: !!u?.is_manager, svc: !!u?.is_service,
   totpRequired: !!u?.totp_required, canAnnounce: !!u?.can_announce, canCallLinks: !!u?.can_call_links, wss: uaUserWs(u), wsOpen: false, wsErr: false,
   password: '', show: false, pwOpen: false, generated: false, closeSessions: true, loginTouched: !!u, errors: {}, busy: false });
-const uaAv = (name, size) => `<span class="av" style="width:${size}px;height:${size}px;border-radius:${Math.round(size * .26)}px;font-size:${Math.round(size * .36)}px;background:${AvColor.forName(name) || avColor(name || '?')}">${esc(initials(name))}</span>`;
+const uaAv = (name, size, kind) => `<span class="av" style="width:${size}px;height:${size}px;border-radius:${avRadius(size, kind)}px;font-size:${Math.round(size * .36)}px;background:${kind === 'room' || kind === 'hub' ? AvColor.room : AvColor.forName(name) || avColor(name || '?')}">${esc(initials(name))}</span>`;
 
 function openCreateUser() {
   UA.editId = null; UA.nav = 'profile'; UA.snap = '';
@@ -4326,7 +4330,7 @@ function whFootSync() {
 }
 function whHeadAv() {
   const f = WH.form;
-  return f.avatar ? `<span class="av" style="width:38px;height:38px;border-radius:10px;background:url('data:image/jpeg;base64,${f.avatar}') center/cover"></span>` : uaAv(f.name || '?', 38);
+  return f.avatar ? `<span class="av" style="width:38px;height:38px;border-radius:50%;background:url('data:image/jpeg;base64,${f.avatar}') center/cover"></span>` : uaAv(f.name || '?', 38);
 }
 
 function whRenderForm(focusId) {

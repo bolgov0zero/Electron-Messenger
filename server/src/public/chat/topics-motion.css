@@ -62,7 +62,7 @@ html.dark .side-stage[data-motion="slide"].room-open .stage-chats { filter: brig
 /* Узкие строки тем: маленький значок у названия, отправитель и начало сообщения */
 .side-stage[data-motion="column"] .topics-panel .chat-item { align-items: flex-start; gap: 8px; padding: 8px 6px 8px 8px; }
 .side-stage[data-motion="column"] .topics-panel .av-md { width: 18px; height: 18px; font-size: 11px; }
-.side-stage[data-motion="column"] .topics-panel .info { border-bottom: 1px solid color-mix(in srgb, var(--text) 10%, transparent); padding-bottom: 7px; margin-bottom: -8px; }
+.side-stage[data-motion="column"] .topics-panel .info { border-bottom: 0; padding-bottom: 8px; margin-bottom: -8px; }
 .side-stage[data-motion="column"] .topics-panel .ci-name { font-size: 14px; }
 .tm-sender { font-size: 13px; font-weight: 500; color: var(--text); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
