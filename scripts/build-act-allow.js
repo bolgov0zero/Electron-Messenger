@@ -11,7 +11,6 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const CLIENTS = {
-  'client/src/act-allow.js': ['client/src'],
   'server/src/public/chat/act-allow.js': ['server/src/public/chat', 'server/src/public/shared', 'server/src/public/g'],
   'server/src/public/m/act-allow.js': ['server/src/public/m', 'server/src/public/shared'],
   'server/src/public/admin/act-allow.js': ['server/src/public/admin', 'server/src/public/shared'],

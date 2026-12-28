@@ -19,7 +19,6 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const SRC = path.join(ROOT, 'assets', 'patterns-src');
 const OUT = [
-  path.join(ROOT, 'client', 'src', 'assets', 'patterns'),
   path.join(ROOT, 'server', 'src', 'public', 'chat', 'assets', 'patterns'),
 ];
 

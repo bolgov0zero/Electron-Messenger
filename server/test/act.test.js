@@ -25,7 +25,7 @@ test('опасные функции не попали ни в один спис�
   }
 });
 
-for (const file of ['client/src/act.js', 'server/src/public/shared/act.js', 'server/src/public/admin/act.js']) {
+for (const file of ['server/src/public/shared/act.js', 'server/src/public/admin/act.js']) {
   test(`${file}: выполняет только перечисленное и только для своего события`, () => {
     const listeners = {}, calls = [];
     const document = { body: { parentElement: null }, addEventListener: (type, fn) => (listeners[type] ||= []).push(fn) };

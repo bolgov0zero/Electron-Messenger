@@ -1,12 +1,12 @@
 'use strict';
-// Клиентская очистка ботовой разметки (fmt.js — копии у десктопа и веб-клиента) должна быть не слабее серверной.
+// Очистка ботовой разметки в браузере (fmt.js веб- и мобильной версий) должна быть не слабее серверной.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const FILES = ['../../client/src/fmt.js', '../src/public/shared/fmt.js'];
+const FILES = ['../src/public/shared/fmt.js'];
 
 function load(file) {
   const ctx = {};

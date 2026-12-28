@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
-const CLIENTS = ['../../client/src', '../src/public/chat'];
+const CLIENTS = ['../src/public/chat'];
 
 function avColor() {
   const g = {};

@@ -11,12 +11,16 @@ if ($Beta) { $defines += '--dart-define=BETA=true' }
 & $Flutter build windows --release @defines
 if ($LASTEXITCODE -ne 0) { throw 'сборка не удалась' }
 
-# Служба обновления — из исходников (client/updater), чтобы в установщик не попала прежняя
+# Служба обновления — из исходников (updater/), чтобы в установщик не попала прежняя
 if (-not $Updater) {
   $cargo = "$env:USERPROFILE\.cargo\bin\cargo.exe"
   if (-not (Test-Path $cargo)) { throw 'нет Rust: службу обновления собрать нечем (или укажите WIN_UPDATER)' }
-  & $cargo build --release --locked --manifest-path updater\Cargo.toml
-  if ($LASTEXITCODE -ne 0) { throw 'служба обновления не собралась' }
+  # Из папки службы: настройки сборки (.cargo — библиотека VC++ внутри exe) cargo ищет от текущей папки
+  Push-Location updater
+  & $cargo build --release --locked
+  $built = $LASTEXITCODE
+  Pop-Location
+  if ($built -ne 0) { throw 'служба обновления не собралась' }
   $Updater = "$PWD\updater\target\release\electron-updater.exe"
 }
 

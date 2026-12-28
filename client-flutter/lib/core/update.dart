@@ -500,7 +500,7 @@ class UpdaterException implements Exception {
   String toString() => message;
 }
 
-/// Служба ElectronUpdater (client/updater): клиент только запускает её и читает ход из файла состояния.
+/// Служба ElectronUpdater (updater/): клиент только запускает её и читает ход из файла состояния.
 class WindowsUpdater {
   static const _service = 'ElectronUpdater';
 

@@ -2,7 +2,7 @@
 # Установщики трёх систем в client-flutter/dist/. macOS — здесь, Windows и Linux — на машинах по SSH.
 #   tool/package.sh 4.0.0 [mac|win|linux …]          (без списка — все, для которых есть машина)
 #   WIN_HOST, LINUX_HOST — как в build_all.sh; WIN_FLUTTER, WIN_MAKENSIS — пути на Windows; на Linux пакет собирается в Debian 12, нужен podman
-#   Служба обновления Windows собирается из client/updater (нужен Rust); WIN_UPDATER — путь на Windows к готовой
+#   Служба обновления Windows собирается из updater/ (нужен Rust); WIN_UPDATER — путь на Windows к готовой
 #   SMOKE=1 — сборка с проверочным режимом (lib/smoke.dart): не для людей
 #   BETA=1 — бета-сборка: сразу стоит на канале беты (tool/release_beta.sh)
 set -eu
@@ -15,7 +15,7 @@ mkdir -p dist
 sources() {
   COPYFILE_DISABLE=1 tar -czf - --exclude ephemeral --exclude .flutter-plugins-dependencies \
     lib assets windows linux installer pubspec.yaml pubspec.lock analysis_options.yaml \
-    -C ../client updater/Cargo.toml updater/Cargo.lock updater/src
+    updater/Cargo.toml updater/Cargo.lock updater/.cargo updater/src
 }
 
 for target in $targets; do

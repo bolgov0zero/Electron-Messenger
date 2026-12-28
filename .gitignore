@@ -1,7 +1,6 @@
 node_modules/
 client/dist/
-client/updater/target/
-client/build/updater/
+client-flutter/updater/target/
 server/data/
 *.log
 design_handoff_chat_redesign/

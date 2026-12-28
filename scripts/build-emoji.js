@@ -15,7 +15,6 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const OUT = [
-  path.join(ROOT, 'client', 'src', 'emoji-data.js'),
   path.join(ROOT, 'server', 'src', 'public', 'chat', 'emoji-data.js'),
 ];
 
