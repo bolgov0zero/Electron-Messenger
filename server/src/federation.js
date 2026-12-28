@@ -213,6 +213,8 @@ function handleUpgrade(req, socket, head) {
   wss.handleUpgrade(req, socket, head, async ws => (await onInbound(ws)));
 }
 async function onInbound(ws) {
+  // Ставится сразу: кадр, присланный до проверки подписи, не должен ронять сервер
+  ws.on('error', () => {});
   const me = await identity();
   if (!me.configured) { ws.close(4003, 'not configured'); return; }
   const nonce = crypto.randomBytes(24).toString('base64url');
@@ -1212,7 +1214,8 @@ async function recvProfile(peer, ev) {
   await ensureShadow(peer, sh.fed_login, str(ev.name, 80), ev.av === undefined ? undefined : str(ev.av, 40));
   if (ev.tag !== undefined) await setShadowTag(sh, str(ev.tag, 40));
 }
-// Сервер получателя не принял наше сообщение: снимаем его у нас и сообщаем отправителю
+// Сервер получателя не принял наше сообщение. В личной переписке оно остаётся у отправителя с пометкой «не доставлено»
+// (набранное не пропадает, «Повторить» отправит снова), в группе убирается: там его видят и другие наши люди
 async function recvReject(peer, ev) {
   const m = await dal.get('SELECT m.*, u.is_bot AS su FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.fed_uid = ? AND m.deleted = 0', str(ev.uid, 80));
   const mirror = m && (await dal.get('SELECT 1 FROM chats WHERE id = ? AND fed_instance = ?', m.chat_id, peer.instance_id));
@@ -1220,17 +1223,24 @@ async function recvReject(peer, ev) {
   // этим событием удалил бы у всех любое сообщение
   const direct = m && (await dal.get("SELECT 1 FROM chats WHERE id = ? AND type = 'direct'", m.chat_id));
   if (!m || m.su === spaces.FED || !(mirror || (direct && (await chatWithPeer(m.chat_id, peer))))) return;
-  await dal.run("UPDATE messages SET deleted = 1, text = '', attachment = NULL, forward_data = NULL, link_preview = NULL, reply_quote = NULL WHERE id = ?", m.id);
-  const w = wsm();
-  await w.broadcast(m.chat_id, { type: 'message_deleted', message_id: m.id, chat_id: m.chat_id });
-  const sh = (await peerAndShadowOfChat(m.chat_id, m.sender_id))?.shadow;
   const reason = str(ev.reason, 20);
+  const why = ['limit', 'blocked', 'no_user', 'rate', 'read_only', 'not_member'].includes(reason) ? reason : 'federation_off';
+  const w = wsm();
+  if (direct) {
+    await dal.run('UPDATE messages SET undelivered = ?, fed_uid = NULL WHERE id = ?', why, m.id);
+    await w.broadcast(m.chat_id, { type: 'message_edited', message: (await w.getMessageWithStatus(m.id, m.sender_id)) });
+  } else {
+    await dal.run("UPDATE messages SET deleted = 1, text = '', attachment = NULL, forward_data = NULL, link_preview = NULL, reply_quote = NULL WHERE id = ?", m.id);
+    await w.broadcast(m.chat_id, { type: 'message_deleted', message_id: m.id, chat_id: m.chat_id });
+  }
+  const sh = (await peerAndShadowOfChat(m.chat_id, m.sender_id))?.shadow;
   let lim = null;
-  if (reason === 'limit' && sh) {
+  if (why === 'limit' && sh) {
     await dal.run('INSERT INTO dm_limits (sender_id, recipient_id, n) VALUES (?, ?, ?) ON CONFLICT(sender_id, recipient_id) DO UPDATE SET n = ?', m.sender_id, sh.id, spaces.DM_LIMIT, spaces.DM_LIMIT);
     lim = await spaces.limitFor(m.sender_id, sh.id);
   }
-  w.sendTo(m.sender_id, { type: 'send_rejected', chat_id: m.chat_id, reason: ['limit', 'blocked', 'no_user', 'rate'].includes(reason) ? (reason === 'no_user' ? 'federation_off' : reason) : 'federation_off', dm_limit: lim || undefined });
+  // message_id — отказ по уже принятому сообщению: очередь отправки клиента он не касается
+  w.sendTo(m.sender_id, { type: 'send_rejected', chat_id: m.chat_id, reason: why, message_id: m.id, dm_limit: lim || undefined });
 }
 async function recvTyping(peer, ev) {
   const sh = await remoteUser(peer, ev.from), local = await findLocalUser(str(ev.to, 64));

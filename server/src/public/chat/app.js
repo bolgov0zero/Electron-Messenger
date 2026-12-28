@@ -2294,7 +2294,7 @@ function renderChatRow(c) {
   const pinIcon = c.pinned ? `<svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" style="color:var(--muted);opacity:.7" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>` : '';
   const muteIcon = S.mutedChats.has(c.id) ? `<svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" style="color:var(--muted);opacity:.7" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/></svg>` : '';
   // Галочки доставки/прочтения — только если последнее сообщение моё
-  const myStatus = (lm && lm.sender_id === S.user?.id && !lm.deleted && lm.status)
+  const myStatus = (lm && lm.sender_id === S.user?.id && !lm.deleted && !lm.undelivered && lm.status)
     ? renderStatus(lm.status) : '';
   const isActive = c.id===S.activeChatId || c.id===S.activeRoomId;
   if (c.invite) previewHtml = `<span style="color:var(--accent)">Приглашение в ${fedKind(c)}</span>`;
@@ -4282,7 +4282,8 @@ function renderMsgIRC(m, isFirst = true, isTail = true, isChatGroup = true) {
     : scLocked ? SC.skeletonHtml(m.text)
     : m.sender_is_bot ? Fmt.botHtml(effectiveText) : linkifyText(effectiveText);
   const bodyText = bodyText0 + (isDeleted ? '' : msgActionsHtml(m));
-  const statusIcon = mine && !isDeleted ? renderStatus(m.status) : '';
+  const lost = mine && !isDeleted && !!m.undelivered;   // сервер собеседника не принял
+  const statusIcon = mine && !isDeleted && !lost ? renderStatus(m.status) : '';
   const reactionsHtml = isDeleted ? '' : renderReactions(m.id);
   const senderName = esc(m.sender_name);
   const avColor = userAvatarColor(m.sender_id, m.sender_tag);
@@ -4362,7 +4363,7 @@ function renderMsgIRC(m, isFirst = true, isTail = true, isChatGroup = true) {
   const isVoice = !isDeleted && !!att?.voice && !!att.url && !att.expired;
   const posCls = (isVoice ? ' irc-voice' : '') + (isFirst ? ' irc-first' : '') + (isTail ? ' irc-tail' : '') + (emojiOnly ? ' emoji-msg' : '');
 
-  return `<div class="irc-msg${posCls}${m._optimistic?' msg-optimistic':''}${m._state==='failed'?' msg-failed':''}"${m._cid?` data-cid="${m._cid}"`:''}${m.edited_at?` data-edited="${m.edited_at}"`:''}${mine?` data-mine="1"`:``}${isChatGroup?'':' data-dm="1"'} data-msg-id="${m.id}" data-sender-id="${m.sender_id}" data-sent-at="${m.sent_at}"${attDataAttrs}${m._optimistic?' data-optimistic="1"':''}
+  return `<div class="irc-msg${posCls}${m._optimistic?' msg-optimistic':''}${m._state==='failed'||lost?' msg-failed':''}"${m._cid?` data-cid="${m._cid}"`:''}${m.edited_at?` data-edited="${m.edited_at}"`:''}${mine?` data-mine="1"`:``}${isChatGroup?'':' data-dm="1"'} data-msg-id="${m.id}" data-sender-id="${m.sender_id}" data-sent-at="${m.sent_at}"${attDataAttrs}${m._optimistic?' data-optimistic="1"':''}
     data-on-contextmenu="${actName('contextmenu', isDeleted ? 'ctxNoop' : 'showCtxMenu')}" data-a-contextmenu="${esc(JSON.stringify(isDeleted ? [] : ['__event', m.id, m.sent_at, mine]))}"
     data-on-dblclick="${actName('dblclick', isDeleted ? 'noop' : 'dblReply')}" data-a-dblclick="${esc(JSON.stringify(isDeleted ? [] : [m.id]))}">
     <div class="irc-content">
@@ -4380,7 +4381,7 @@ function renderMsgIRC(m, isFirst = true, isTail = true, isChatGroup = true) {
         </div>
       </div>
       ${emojiOnly ? reactionsHtml : ''}
-      ${m._state==='failed' ? failNoteHtml(m._cid) : ''}
+      ${m._state==='failed' ? failNoteHtml(m._cid) : lost ? lostNoteHtml(m.id) : ''}
     </div>
   </div>`;
 }
@@ -4954,6 +4955,16 @@ function outboxLoad() {
   } catch {}
 }
 const newClientId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+// Сообщение принял наш сервер, но не принял сервер собеседника: «Повторить» отправляет то же самое
+const lostNoteHtml = id => `<div class="msg-failnote">Не доставлено · <button type="button" data-on-click="resendLost" data-a-click="[${Number(id)}]">Повторить</button> · <button type="button" data-on-click="removeLost" data-a-click="[${Number(id)}]">Удалить</button></div>`;
+function resendLost(id) {
+  if (S.ws?.readyState !== 1) { showActionToast('Нет связи с сервером'); return; }
+  S.ws.send(JSON.stringify({ type: 'resend_message', message_id: id }));
+}
+function removeLost(id) {
+  if (S.ws?.readyState !== 1) { showActionToast('Нет связи с сервером'); return; }
+  S.ws.send(JSON.stringify({ type: 'delete_message', message_id: id }));
+}
 const failNoteHtml = cid => `<div class="msg-failnote">Не отправлено · <button type="button" data-on-click="retryOutbox" data-a-click="${esc(JSON.stringify([`${cid}`]))}">Повторить</button> · <button type="button" data-on-click="discardOutbox" data-a-click="${esc(JSON.stringify([`${cid}`]))}">Удалить</button></div>`;
 function queueSend(payload, temp) {
   outboxLoad();
@@ -6658,9 +6669,9 @@ function connectWS() {
       const c = S.chats.find(x => x.id === data.chat_id);
       if (c) { c.dm_limit = data.dm_limit || c.dm_limit; if (data.chat_id === S.activeChatId) syncReadOnlyUi(); }
     }
-    if (data.type==='send_rejected') outboxRejected(data.chat_id, data.client_id);
+    if (data.type==='send_rejected' && !data.message_id) outboxRejected(data.chat_id, data.client_id);
     if (data.type==='send_throttled') outboxPostpone(data.client_id, data.retry_in);
-    if (data.type==='send_rejected') showActionToast(data.reason === 'limit' ? 'Больше писать нельзя, пока собеседник не ответит или не добавит вас в контакты' : data.reason === 'you_blocked' ? 'Вы заблокировали этого человека. Разблокируйте его в настройках.' : data.reason === 'blocked' || data.reason === 'rate' ? 'Сообщение не доставлено' : data.reason === 'federation_off' ? 'Нет связи с сервером этого человека' : data.reason === 'fed_offline' ? 'Нет связи с сервером этой группы. Писать пока нельзя' : data.reason === 'gif_off' ? 'GIF сейчас недоступны' : data.reason === 'forward_gone' ? 'Пересылаемое сообщение удалено или вам недоступно' : data.reason === 'maintenance' ? 'Сервер на обслуживании. Отправьте чуть позже' : 'Писать сюда нельзя');
+    if (data.type==='send_rejected') showActionToast(data.reason === 'limit' ? 'Больше писать нельзя, пока собеседник не ответит или не добавит вас в контакты' : data.reason === 'you_blocked' ? 'Вы заблокировали этого человека. Разблокируйте его в настройках.' : data.reason === 'blocked' ? 'Сообщение не доставлено' : data.reason === 'rate' ? 'Сервер собеседника пока не принимает новые переписки. Повторите позже' : data.reason === 'no_user' ? 'Такого человека на его сервере больше нет' : data.reason === 'read_only' ? 'Здесь можно только читать' : data.reason === 'not_member' ? 'Вы больше не участник этой группы' : data.reason === 'federation_off' ? 'Нет связи с сервером этого человека' : data.reason === 'fed_offline' ? 'Нет связи с сервером этой группы. Писать пока нельзя' : data.reason === 'gif_off' ? 'GIF сейчас недоступны' : data.reason === 'forward_gone' ? 'Пересылаемое сообщение удалено или вам недоступно' : data.reason === 'maintenance' ? 'Сервер на обслуживании. Отправьте чуть позже' : 'Писать сюда нельзя');
     if (data.type==='user_updated') applyUserUpdate(data);
     if (data.type==='perms') { if ('can_announce' in data) annSetAllowed(data.can_announce); if ('can_call_links' in data) clSetAllowed(data.can_call_links); }
 

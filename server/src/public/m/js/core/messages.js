@@ -271,6 +271,7 @@ B.msgs = {
       if (it.chatId === chatId && !M.cache.some(function (x) { return x._cid === it.cid; })) M.cache.push(it.temp);
     });
   },
+  resend: function (id) { if (!B.ws.send({ type: 'resend_message', message_id: id })) B.toast.show('Нет связи с сервером'); },
   edit: function (id, text, lp) { B.ws.send({ type: 'edit_message', message_id: id, text: text, link_preview: lp || null }); },
   remove: function (id) { B.ws.send({ type: 'delete_message', message_id: id }); },
   react: function (id, reaction) { B.ws.send({ type: 'react', message_id: id, reaction: reaction }); },

@@ -40,7 +40,7 @@ async function enrichChat(chat, userId, dk = null) {
     const ids = topics.map(s => s.id);
     const placeholders = ids.map(() => '?').join(',');
     last = await dal.get(`
-      SELECT m.id, m.chat_id, m.text, m.iv, m.sent_at, m.edited_at, m.deleted, m.attachment, m.forward_data,
+      SELECT m.id, m.chat_id, m.text, m.iv, m.sent_at, m.edited_at, m.deleted, m.undelivered, m.attachment, m.forward_data,
         COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, u.id as sender_id
       FROM messages m LEFT JOIN users u ON u.id = m.sender_id
       WHERE m.chat_id IN (${placeholders}) ORDER BY m.sent_at DESC, m.id DESC LIMIT 1
@@ -51,7 +51,7 @@ async function enrichChat(chat, userId, dk = null) {
     unreadMentions = await unreadCounts.mentionsInChats(userId, ids);
   } else {
     last = await dal.get(`
-      SELECT m.id, m.chat_id, m.text, m.iv, m.sent_at, m.edited_at, m.deleted, m.attachment, m.forward_data,
+      SELECT m.id, m.chat_id, m.text, m.iv, m.sent_at, m.edited_at, m.deleted, m.undelivered, m.attachment, m.forward_data,
         COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, u.id as sender_id
       FROM messages m LEFT JOIN users u ON u.id = m.sender_id
       WHERE m.chat_id = ? ORDER BY m.sent_at DESC, m.id DESC LIMIT 1
@@ -63,7 +63,7 @@ async function enrichChat(chat, userId, dk = null) {
     // Служебный чат «Electron»: уведомление, скрытое от этого устройства (его же вход), не попадает ни в превью, ни в счётчик
     if (chat.system_kind && dk) {
       last = await dal.get(`
-        SELECT m.id, m.chat_id, m.text, m.iv, m.sent_at, m.edited_at, m.deleted, m.attachment, m.forward_data,
+        SELECT m.id, m.chat_id, m.text, m.iv, m.sent_at, m.edited_at, m.deleted, m.undelivered, m.attachment, m.forward_data,
           COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, u.id as sender_id
         FROM messages m LEFT JOIN users u ON u.id = m.sender_id
         WHERE m.chat_id = ? AND (m.hide_dk IS NULL OR m.hide_dk != ?) ORDER BY m.sent_at DESC, m.id DESC LIMIT 1
@@ -154,7 +154,7 @@ router.get('/:id/topics', authMiddleware, async (req, res) => {
     // Превью последнего сообщения — как в обычном списке чатов: иначе у всех
     // тем была одинаковая подпись «# тема» и не понять, что нового
     const last = await dal.get(`
-      SELECT m.id, m.text, m.sent_at, m.deleted, m.attachment, m.forward_data,
+      SELECT m.id, m.text, m.sent_at, m.deleted, m.undelivered, m.attachment, m.forward_data,
         COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, u.id as sender_id
       FROM messages m LEFT JOIN users u ON u.id = m.sender_id
       WHERE m.chat_id = ? AND m.id > ? ORDER BY m.sent_at DESC, m.id DESC LIMIT 1

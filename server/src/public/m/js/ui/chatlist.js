@@ -12,7 +12,7 @@ B.ui.chatlist = (function () {
   B.tagInk = tagInk;
 
   function tick(lm) {
-    if (!lm.status || !lm.status.total) return '';
+    if (lm.undelivered || !lm.status || !lm.status.total) return '';
     var all = lm.status.read >= lm.status.total;
     var part = !all && lm.status.read > 0;   // прочитали не все: первая галочка синяя
     return '<span class="st' + (all ? ' rd' : part ? ' part' : '') + '">' + I(all || part || lm.status.delivered ? 'checks' : 'check') + '</span>';

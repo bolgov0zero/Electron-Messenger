@@ -297,6 +297,13 @@ app.get('/api/release-notes', (req, res) => {
 });
 
 require('./ws').setup(server);
+// Переход на другой протокол: Node перестаёт следить за таким соединением, и его обрыв без слушателя ронял бы сервер.
+// Адреса, которых никто не обслуживает, закрываются, а не висят
+server.on('upgrade', (req, socket) => {
+  socket.on('error', () => {});
+  let p = ''; try { p = new URL(req.url, 'http://localhost').pathname; } catch {}
+  if (p !== '/ws' && p !== '/fed') socket.destroy();
+});
 // Межсерверные соединения (федерация) приходят на /fed того же порта
 boot.push(() => require('./federation').mount(server));
 // Отложенные объявления живут в базе; планировщик поднимает наступившие,

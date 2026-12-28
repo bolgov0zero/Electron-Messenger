@@ -178,13 +178,14 @@ B.ui.chat = (function () {
     var bare = !m.text && !m.reply_to_id && !m.forward_data && att && (att.gif || (att.url && !att.expired && (att.enc ? /^(image|video)\//.test(att.mime || '') : B.media.listOf(att).every(B.media.isMedia))));
     var hasRx = !!(m.reactions && m.reactions.length);
     var fail = !!m._optimistic && m._state === 'failed';
+    var lost = mine && !m.deleted && !!m.undelivered;   // сервер собеседника не принял
     var fwn = Number(m.forward_count) || 0;
     var meta = '<span class="t meta">' + (fwn > 0 ? '<span class="fwd" data-c="fwd" data-n="' + fwn + '">' + I('fwd') + fwn + '</span>' : '') + (m.edited_at ? 'изм. ' : '') + B.fmt.time(m.sent_at) +
-      (mine ? (fail ? '<i class="er">!</i>' : m._optimistic ? '<span class="dv">' + I('check') + '</span>' : B.ticks(m.status)) : '') + '</span>';
+      (mine ? (fail || lost ? '<i class="er">!</i>' : m._optimistic ? '<span class="dv">' + I('check') + '</span>' : B.ticks(m.status)) : '') + '</span>';
     var comp = compOf(m);
     var inRx = hasRx && !bare;                                     // реакции внутри пузыря; у кадра без подписи они лежат плашками на кадре, как время
     var metaT = inRx ? '' : meta;                                  // время тогда стоит в ряду реакций
-    h += '<div class="bub' + (bare ? ' media' : '') + (bare && att.gif ? ' gifm' : '') + (comp ? ' bcomp' + (!comp.lp && comp.ps.length === 1 ? ' conly' : '') : '') + (fail ? ' fail' : '') + '"' + (fail ? ' data-c="retry" data-cid="' + m._cid + '"' : '') + '>';
+    h += '<div class="bub' + (bare ? ' media' : '') + (bare && att.gif ? ' gifm' : '') + (comp ? ' bcomp' + (!comp.lp && comp.ps.length === 1 ? ' conly' : '') : '') + (fail || lost ? ' fail' : '') + '"' + (fail ? ' data-c="retry" data-cid="' + m._cid + '"' : '') + '>';
     h += who;
     var qStart = h.length;
     if (m.reply_to_id) {
@@ -208,7 +209,7 @@ B.ui.chat = (function () {
     h += msgActions(m);
     if (inRx) h += reactions(m, meta);
     if (bare) h += (hasRx ? reactions(m) : '') + meta;   // плашки реакций слева внизу кадра, время справа
-    h += '</div><span class="swi">' + I('reply') + '</span></div>' + (fail ? '<div class="failnote" data-c="retry" data-cid="' + m._cid + '">Не отправлено · <b>Повторить</b></div>' : '') + '</div>';
+    h += '</div><span class="swi">' + I('reply') + '</span></div>' + (fail ? '<div class="failnote" data-c="retry" data-cid="' + m._cid + '">Не отправлено · <b>Повторить</b></div>' : lost ? '<div class="failnote" data-c="redo" data-mid="' + m.id + '">Не доставлено · <b>Повторить</b></div>' : '') + '</div>';
     return h;
   }
 
@@ -561,6 +562,7 @@ B.ui.chat = (function () {
     var c = t.dataset.c;
     if (c === 'lb') { if (t.dataset.mid) B.media.openMsg(+t.dataset.mid, +t.dataset.i); else B.lightbox.open(t.dataset.url, t.dataset.type); }
     else if (c === 'file') B.media.openFile(+t.dataset.mid, +t.dataset.i);
+    else if (c === 'redo') { var mid = +t.dataset.mid; B.actions.show({ title: 'Сообщение не доставлено', msg: 'Сервер собеседника его не принял.', items: [{ l: 'Повторить отправку', f: function () { B.msgs.resend(mid); } }, { l: 'Удалить', d: 1, f: function () { B.msgs.remove(mid); } }] }); }
     else if (c === 'retry') { var cid = t.dataset.cid; B.actions.show({ title: 'Сообщение не отправлено', msg: 'Оно останется в очереди и уйдёт само, когда появится связь.', items: [{ l: 'Повторить отправку', f: function () { B.msgs.retry(cid); } }, { l: 'Удалить', d: 1, f: function () { B.msgs.discard(cid); } }] }); }
     else if (c === 'dl') download(t.dataset.url, t.dataset.name);
     else if (c === 'jump') jump(el, +t.dataset.id);

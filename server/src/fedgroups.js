@@ -136,7 +136,12 @@ async function purgeTree(chatId) {
 function cleanAtt(a) {
   if (!a || typeof a !== 'object') return null;
   if (a.gif !== undefined) return gifLib.sanitize(a);
-  return { name: str(a.name, 200), size: Number(a.size) || 0, mime: str(a.mime, 100), w: Number(a.w) || null, h: Number(a.h) || null, thumb: !!a.thumb };
+  const one = x => ({ name: str(x.name, 200), size: Number(x.size) || 0, mime: str(x.mime, 100), w: Number(x.w) || null, h: Number(x.h) || null, thumb: !!x.thumb,
+    ...(x.voice && typeof x.voice === 'object' ? { voice: { dur: Number(x.voice.dur) || 1, wave: (Array.isArray(x.voice.wave) ? x.voice.wave : []).slice(0, 64).map(n => Number(n) || 0) } } : {}) });
+  // Остальные файлы альбома — по порядку: получатель забирает их у хозяина по номеру
+  const out = one(a);
+  if (Array.isArray(a.more) && a.more.length) out.more = a.more.slice(0, 9).filter(x => x && typeof x === 'object').map(one);
+  return out;
 }
 async function msgEvent(m, gidOf) {
   const u = await dal.get('SELECT username, display_name, is_bot, fed_instance, fed_login, fed_avatar_v FROM users WHERE id = ?', m.sender_id);

@@ -180,8 +180,8 @@ B.ws = {
         break;
       case 'send_rejected':
         if (data.reason === 'limit') { chat = B.find(data.chat_id); if (chat) { chat.dm_limit = data.dm_limit || chat.dm_limit; B.bus.emit('chat:updated', { chatId: data.chat_id }); } }
-        B.toast.show({ limit: 'Больше писать нельзя, пока собеседник не ответит или не добавит вас в контакты', you_blocked: 'Вы заблокировали этого человека', blocked: 'Сообщение не доставлено', federation_off: 'Нет связи с сервером этого человека', fed_offline: 'Нет связи с сервером этой группы. Писать пока нельзя', gif_off: 'GIF сейчас недоступны', forward_gone: 'Пересылаемое сообщение удалено или вам недоступно', maintenance: 'Сервер на обслуживании. Отправьте чуть позже' }[data.reason] || 'Писать сюда нельзя', 'x');
-        B.bus.emit('send:rejected', { chatId: data.chat_id, clientId: data.client_id, reason: data.reason });
+        B.toast.show({ limit: 'Больше писать нельзя, пока собеседник не ответит или не добавит вас в контакты', you_blocked: 'Вы заблокировали этого человека', blocked: 'Сообщение не доставлено', rate: 'Сервер собеседника пока не принимает новые переписки. Повторите позже', no_user: 'Такого человека на его сервере больше нет', read_only: 'Здесь можно только читать', not_member: 'Вы больше не участник этой группы', federation_off: 'Нет связи с сервером этого человека', fed_offline: 'Нет связи с сервером этой группы. Писать пока нельзя', gif_off: 'GIF сейчас недоступны', forward_gone: 'Пересылаемое сообщение удалено или вам недоступно', maintenance: 'Сервер на обслуживании. Отправьте чуть позже' }[data.reason] || 'Писать сюда нельзя', 'x');
+        if (!data.message_id) B.bus.emit('send:rejected', { chatId: data.chat_id, clientId: data.client_id, reason: data.reason });
         break;
       case 'edit_rejected': B.bus.emit('edit:rejected'); break;
     }

@@ -270,7 +270,7 @@ async function forwardSource(userId, asked, floor) {
 
 async function getMessageWithStatus(msgId, viewerId) {
   const msg = await dal.get(`
-    SELECT m.id, m.chat_id, m.text, m.iv, m.sent_at, m.edited_at, m.deleted, m.attachment, m.mentions, m.forward_data, m.link_preview, m.system_kind, m.actions, (SELECT COUNT(*) FROM messages fx WHERE fx.fwd_src = m.id AND fx.deleted = 0) AS forward_count,
+    SELECT m.id, m.chat_id, m.text, m.iv, m.sent_at, m.edited_at, m.deleted, m.undelivered, m.attachment, m.mentions, m.forward_data, m.link_preview, m.system_kind, m.actions, (SELECT COUNT(*) FROM messages fx WHERE fx.fwd_src = m.id AND fx.deleted = 0) AS forward_count,
       u.id as sender_id, u.username as sender_username, COALESCE(u.display_name, m.guest_name, 'Удалённый аккаунт') as sender_name, COALESCE(u.tag, m.guest_tag) as sender_tag, (u.is_bot = 1) as sender_is_bot,
       m.reply_to_id, m.reply_quote,
       rm.text as reply_text, rm.attachment as reply_attachment, rm.deleted as reply_deleted,
@@ -372,6 +372,9 @@ function setup(server) {
   wss.on('close', () => clearInterval(heartbeat));
 
   wss.on('connection', (ws, req) => {
+    // Без этого слушателя слишком большой или испорченный кадр ронял весь сервер, причём и без входа.
+    // Соединение ws закрывает сам
+    ws.on('error', e => console.warn('[WS] соединение:', e && e.message));
     const url = new URL(req.url, 'http://localhost');
     // Проверка токена и подготовка соединения обращаются к базе асинхронно, а клиент может прислать
     // сообщение сразу после открытия. Поэтому слушатель ставится сразу: сообщения копятся и отдаются
@@ -416,7 +419,7 @@ function setup(server) {
     // Изменения переписки от одного соединения выполняются по очереди: иначе на PostgreSQL второе сообщение могло
     // записаться раньше первого, а пачка одинаковых — пройти проверки одновременно
     let order = Promise.resolve();
-    const ORDERED = new Set(['message', 'edit_message', 'delete_message', 'react', 'pin_message', 'unpin_message']);
+    const ORDERED = new Set(['message', 'resend_message', 'edit_message', 'delete_message', 'react', 'pin_message', 'unpin_message']);
     setHandler(async raw => {
       let data; try { data = JSON.parse(raw); } catch { return; }
       if (!data || typeof data !== 'object') return;
@@ -429,7 +432,7 @@ function setup(server) {
     async function handle(data) {
 
       // Реакции и закрепы расходятся всему чату, а реакция ещё и шлёт уведомление: потоку есть предел
-      if (data.type === 'react' || data.type === 'pin_message' || data.type === 'unpin_message') {
+      if (data.type === 'react' || data.type === 'pin_message' || data.type === 'unpin_message' || data.type === 'resend_message') {
         const t = Date.now();
         ws._actTimes = (ws._actTimes || []).filter(x => t - x < 10_000);
         if (ws._actTimes.length >= 40) return;
@@ -441,7 +444,7 @@ function setup(server) {
       const gfloor = user.is_guest ? guestLib.floorOf(user.id) : 0;
 
       // Перенос базы: запись запрещена, клиент получает отказ и оставляет сообщение неотправленным
-      if (maintenance.isOn() && ['message', 'edit_message', 'delete_message', 'react', 'pin_message', 'unpin_message', 'read', 'delivered'].includes(data.type)) {
+      if (maintenance.isOn() && ['message', 'resend_message', 'edit_message', 'delete_message', 'react', 'pin_message', 'unpin_message', 'read', 'delivered'].includes(data.type)) {
         if (data.type === 'message') ws.send(JSON.stringify({ type: 'send_rejected', chat_id: data.chat_id, reason: 'maintenance', client_id: typeof data.client_id === 'string' ? data.client_id.slice(0, 40) : undefined }));
         return;
       }
@@ -591,6 +594,23 @@ function setup(server) {
         // Группа с участниками или хозяином на другом сервере
         if (!dm && !isSecret) await fed().onGroupMessage(msgId);
         } finally { if (sendKey) sending.delete(sendKey); }
+      }
+
+      // «Повторить» у сообщения, которое не принял сервер собеседника: отправляется то же самое
+      if (data.type === 'resend_message') {
+        const msg = await dal.get('SELECT * FROM messages WHERE id = ? AND deleted = 0 AND undelivered IS NOT NULL', Number(data.message_id));
+        if (!msg || msg.sender_id !== user.id) return;
+        const dm = await dal.get("SELECT cm.user_id FROM chats c JOIN chat_members cm ON cm.chat_id = c.id WHERE c.id = ? AND c.type = 'direct' AND cm.user_id != ?", msg.chat_id, user.id);
+        if (!dm || !(await dal.get('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?', msg.chat_id, user.id))) return;
+        const reject = (reason, extra) => ws.send(JSON.stringify({ type: 'send_rejected', chat_id: msg.chat_id, reason, message_id: msg.id, ...extra }));
+        if ((await spaces.isBlocked(dm.user_id, user.id))) return reject('blocked');
+        if ((await spaces.isBlocked(user.id, dm.user_id))) return reject('you_blocked');
+        const lim = await spaces.limitFor(user.id, dm.user_id);
+        if (lim && lim.used > lim.max) return reject('limit', { dm_limit: lim });
+        if (!(await spaces.isFed(dm.user_id)) || !(await fed().peerOfUser(dm.user_id))) return reject('federation_off');
+        await dal.run('UPDATE messages SET undelivered = NULL WHERE id = ?', msg.id);
+        await broadcast(msg.chat_id, { type: 'message_edited', message: (await getMessageWithStatus(msg.id, user.id)) });
+        await fed().onLocalMessage(msg.id);
       }
 
       if (data.type === 'delivered') {
