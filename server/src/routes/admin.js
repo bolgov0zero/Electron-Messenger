@@ -354,7 +354,7 @@ function isImgBuf(buf) {
   return (buf[0]===0xFF&&buf[1]===0xD8)||(buf[0]===0x89&&buf[1]===0x50)||
          (buf[0]===0x47&&buf[1]===0x49)||(buf[0]===0x52&&buf[1]===0x49);
 }
-router.post('/chats/:id/avatar', (req, res) => {
+router.post('/chats/:id/avatar', async (req, res) => {
   const chatId = Number(req.params.id);
   if (!Number.isInteger(chatId) || chatId <= 0) return res.status(404).json({ error: 'Not found' });
   const { data } = req.body;
@@ -364,6 +364,7 @@ router.post('/chats/:id/avatar', (req, res) => {
   const avatarDir = path.join(path.dirname(DB_PATH), 'avatar');
   fs.mkdirSync(avatarDir, { recursive: true });
   fs.writeFileSync(path.join(avatarDir, `chat_${chatId}.jpg`), buf);
+  await broadcast(chatId, { type: 'avatar_updated', user_id: 0 });   // новое фото участники видят сразу
   res.json({ ok: true });
 });
 
@@ -1096,7 +1097,7 @@ router.post('/webhooks/:id/regen-token', async (req, res) => {
 });
 
 router.post('/webhooks/:id/avatar', async (req, res) => {
-  const wh = await dal.get('SELECT user_id FROM webhooks WHERE id = ?', Number(req.params.id));
+  const wh = await dal.get('SELECT user_id, chat_id FROM webhooks WHERE id = ?', Number(req.params.id));
   if (!wh) return res.status(404).json({ error: 'Not found' });
   const { data } = req.body;
   if (!data) return res.status(400).json({ error: 'Missing data' });
@@ -1104,6 +1105,7 @@ router.post('/webhooks/:id/avatar', async (req, res) => {
   if (!isImgBuf(buf)) return res.status(400).json({ error: 'Not an image' });
   fs.mkdirSync(AVATAR_DIR, { recursive: true });
   fs.writeFileSync(path.join(AVATAR_DIR, `${wh.user_id}.jpg`), buf);
+  await broadcast(wh.chat_id, { type: 'avatar_updated', user_id: wh.user_id });
   res.json({ ok: true });
 });
 
@@ -1178,6 +1180,7 @@ router.post('/topics/:id/avatar', async (req, res) => {
   const buf = Buffer.from(data, 'base64');
   if (!isImgBuf(buf)) return res.status(400).json({ error: 'Not an image' });
   fs.writeFileSync(path.join(AVATAR_DIR, `chat_${sub.id}.jpg`), buf);
+  await broadcast(sub.id, { type: 'avatar_updated', user_id: 0 });
   res.json({ ok: true });
 });
 

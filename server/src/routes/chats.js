@@ -4,7 +4,7 @@ const path2 = require('path');
 const fs = require('fs');
 const dal = require('../dal');
 const { authMiddleware, adminMiddleware, staffMiddleware } = require('../auth');
-const { sendTo } = require('../ws');
+const { sendTo, broadcast } = require('../ws');
 const unreadCounts = require('../unread');
 const announcements = require('../announcements');
 const { logAudit } = require('../audit');
@@ -478,6 +478,7 @@ router.post('/:id/avatar', authMiddleware, async (req, res) => {
     const { isImageBuffer } = require('./users');
     if (!isImageBuffer(buf)) return res.status(400).json({ error: 'Not an image' });
     fs.writeFileSync(path2.join(AVATAR_DIR, `chat_${chat.id}.jpg`), buf);
+    await broadcast(chat.id, { type: 'avatar_updated', user_id: 0 });   // новое фото участники видят сразу
     await fedgroups.afterRename(chat);   // гости получают новую аватарку группы
     res.json({ ok: true, url: `/api/chats/${req.params.id}/avatar` });
   } catch (e) {
