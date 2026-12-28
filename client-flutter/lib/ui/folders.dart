@@ -78,7 +78,7 @@ class SideRail extends StatelessWidget {
               color: t.accent,
               badge: account.unreadIn((_) => true),
               onTap: () => account.selectSpace(null),
-              child: Ic(_allSpacesIcon, size: 22, color: t.accent),
+              child: Ic(_allSpacesIcon, size: 24, color: t.accent),
             ),
             for (final (i, s) in account.spaces.indexed)
               _RailButton(
@@ -103,7 +103,7 @@ class SideRail extends StatelessWidget {
               color: t.accent,
               badge: account.unreadIn((c) => account.folders.any((f) => account.folderChats(f).contains(c.id))),
               onTap: () => account.selectFolder(null),
-              child: Ic(folderIcons['chat']!, size: 22, color: t.accent),
+              child: Ic(folderIcons['chat']!, size: 24, color: t.accent),
             ),
             for (final f in account.folders)
               _RailButton(
@@ -115,7 +115,7 @@ class SideRail extends StatelessWidget {
                 badge: account.unreadIn((c) => account.folderChats(f).contains(c.id)),
                 onTap: () => account.selectFolder((f['id'] as num).toInt()),
                 onMenu: (at) => showFolderMenu(context, account, f, at),
-                child: Ic(folderIcon(f), size: 22, color: Color(folderColor(f))),
+                child: Ic(folderIcon(f), size: 24, color: Color(folderColor(f))),
               ),
           ],
         ];

@@ -745,7 +745,7 @@ class _TabBar extends StatelessWidget {
         builder: (context, _) => Stack(clipBehavior: Clip.none, children: [
           icon,
           if (Updater.current?.badge == true)
-            const Positioned(left: 17, top: -1.5, child: SizedBox(width: 7, height: 7, child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFFEF4444), shape: BoxShape.circle)))),
+            const Positioned(left: 20, top: -1.5, child: SizedBox(width: 7, height: 7, child: DecoratedBox(decoration: BoxDecoration(color: Color(0xFFEF4444), shape: BoxShape.circle)))),
         ]),
       );
 
@@ -761,9 +761,9 @@ class _TabBar extends StatelessWidget {
               return SizedBox(
                 height: 52,
                 child: Column(children: [
-                  const SizedBox(height: 8),
-                  if (value == SideTab.settings) _badged(Ic(icon, size: 21, color: color)) else Ic(icon, size: 21, color: color),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 6),
+                  if (value == SideTab.settings) _badged(Ic(icon, size: 24, color: color)) else Ic(icon, size: 24, color: color),
+                  const SizedBox(height: 2),
                   Text(label, style: uiText(11, 500, color, line: 12), textScaler: TextScaler.noScaling),
                 ]),
               );

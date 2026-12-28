@@ -1,4 +1,7 @@
 // Значки из разметки нынешнего клиента (Lucide), контуры без изменений.
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -129,8 +132,10 @@ class AppIcon {
   static const warning = AppIcon('<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>', stroke: 1.8);
   static const external = AppIcon('<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/>');
 
-  String get svg =>
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="$box" fill="none" stroke="#000" stroke-width="$stroke" stroke-linecap="round" stroke-linejoin="round">$body</svg>';
+  String get svg => svgWith(stroke);
+
+  String svgWith(double width) =>
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="$box" fill="none" stroke="#000" stroke-width="$width" stroke-linecap="round" stroke-linejoin="round">$body</svg>';
 }
 
 class Ic extends StatelessWidget {
@@ -142,6 +147,136 @@ class Ic extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) =>
-      SvgPicture.string(icon.svg, width: size, height: height ?? size, colorFilter: ColorFilter.mode(color, BlendMode.srcIn));
+  Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    // На плотном экране вектор и так чёткий. На обычном рисуем сами: см. _RenderCrispIcon
+    if (dpr >= 2) return SvgPicture.string(icon.svg, width: size, height: height ?? size, colorFilter: ColorFilter.mode(color, BlendMode.srcIn));
+    return _CrispIcon(icon, Size(size, height ?? size), color, dpr);
+  }
+}
+
+/// Линия не тоньше этой (в точках интерфейса): иначе на 1080p она расплывается в серую.
+/// Мелким значкам меньше: 2 точки превращают их в пятно.
+double minLine(double side) => side >= 18 ? 2 : (side >= 14 ? 1.5 : 0);
+
+class _CrispIcon extends LeafRenderObjectWidget {
+  const _CrispIcon(this.icon, this.box, this.color, this.dpr);
+
+  final AppIcon icon;
+  final Size box;
+  final Color color;
+  final double dpr;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderCrispIcon(icon, box, color, dpr);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderCrispIcon renderObject) => renderObject.update(icon, box, color, dpr);
+}
+
+typedef _Shape = (AppIcon, int, int, double);
+
+/// Готовые значки (чёрные, красятся при выводе): один на значок и размер в пикселях.
+final _shapes = <_Shape, ui.Image>{};
+final _loading = <_Shape, Future<void>>{};
+
+/// Рисуем вчетверо крупнее и дважды уменьшаем вдвое: каждый пиксель — среднее по 16 точкам.
+Future<void> _render(_Shape shape) async {
+  final (icon, width, height, stroke) = shape;
+  final info = await vg.loadPicture(SvgStringLoader(icon.svgWith(stroke)), null);
+  ui.Image draw(int k, void Function(Canvas) paint) {
+    final recorder = ui.PictureRecorder();
+    paint(Canvas(recorder));
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(width * k, height * k);
+    picture.dispose();
+    return image;
+  }
+
+  var image = draw(4, (canvas) {
+    final scale = math.min(width * 4 / info.size.width, height * 4 / info.size.height);
+    canvas.translate((width * 4 - info.size.width * scale) / 2, (height * 4 - info.size.height * scale) / 2);
+    canvas.scale(scale);
+    canvas.drawPicture(info.picture);
+  });
+  for (final k in [2, 1]) {
+    final large = image;
+    image = draw(k, (canvas) => canvas.drawImageRect(large, Offset.zero & Size(large.width * 1.0, large.height * 1.0),
+        Offset.zero & Size(width * k * 1.0, height * k * 1.0), Paint()..filterQuality = FilterQuality.low));
+    large.dispose();
+  }
+  info.picture.dispose();
+  // Размеры приходят из вёрстки: кэш не должен расти без конца
+  if (_shapes.length >= 600) {
+    for (final old in _shapes.values) {
+      old.dispose();
+    }
+    _shapes.clear();
+  }
+  _shapes[shape] = image;
+}
+
+/// Значок на обычном экране: ровно по пикселям, с мягкими краями и линией не тоньше [minLine].
+class _RenderCrispIcon extends RenderBox {
+  _RenderCrispIcon(this._icon, this._box, this._color, this._dpr);
+
+  AppIcon _icon;
+  Size _box;
+  Color _color;
+  double _dpr;
+
+  void update(AppIcon icon, Size box, Color color, double dpr) {
+    if (icon == _icon && box == _box && color == _color && dpr == _dpr) return;
+    if (box != _box) markNeedsLayout();
+    _icon = icon;
+    _box = box;
+    _color = color;
+    _dpr = dpr;
+    markNeedsPaint();
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => _box.width;
+  @override
+  double computeMaxIntrinsicWidth(double height) => _box.width;
+  @override
+  double computeMinIntrinsicHeight(double width) => _box.height;
+  @override
+  double computeMaxIntrinsicHeight(double width) => _box.height;
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.constrain(_box);
+  @override
+  void performLayout() => size = constraints.constrain(_box);
+  @override
+  bool hitTestSelf(Offset position) => true;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final width = (size.width * _dpr).round(), height = (size.height * _dpr).round();
+    if (width <= 0 || height <= 0) return;
+    final view = _icon.box.split(' ');
+    final scale = math.min(size.width / double.parse(view[2]), size.height / double.parse(view[3]));
+    final stroke = math.max(_icon.stroke, minLine(math.max(size.width, size.height)) / scale);
+    final shape = (_icon, width, height, stroke);
+    final image = _shapes[shape];
+    if (image == null) {
+      // Тело в скобках: remove возвращает это же ожидание, и вернуть его значило бы ждать самого себя
+      (_loading[shape] ??= _render(shape).whenComplete(() {
+        _loading.remove(shape);
+      })).then((_) {
+        if (attached) markNeedsPaint();
+      });
+      return;
+    }
+    var at = offset;
+    // Повёрнутый или растянутый (анимация) значок не двигаем
+    final m = getTransformTo(null).storage;
+    if (m[0] == 1 && m[5] == 1 && m[1] == 0 && m[4] == 0) {
+      double snap(double v) => (v * _dpr).roundToDouble() / _dpr - v;
+      at += Offset(snap(m[12]), snap(m[13]));
+    }
+    context.canvas.drawImageRect(image, Offset.zero & Size(width * 1.0, height * 1.0), at & Size(width / _dpr, height / _dpr), Paint()
+      ..filterQuality = FilterQuality.low
+      ..colorFilter = ColorFilter.mode(_color, BlendMode.srcIn));
+  }
 }
