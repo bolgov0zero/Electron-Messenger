@@ -23,6 +23,7 @@ import '../dialogs.dart';
 import '../nav.dart';
 import 'appearance_pane.dart';
 import 'calls_pane.dart';
+import 'data_pane.dart';
 import 'kit.dart';
 
 class SettingsPane extends StatelessWidget {
@@ -44,6 +45,7 @@ class SettingsPane extends StatelessWidget {
       SettingsSection.modules => ModulesPane(account: account),
       SettingsSection.calls => CallsPane(account: account),
       SettingsSection.folders => FoldersPane(account: account),
+      SettingsSection.data => const DataPane(),
       SettingsSection.update => const UpdatePane(),
     };
     return Column(key: ValueKey(section), crossAxisAlignment: CrossAxisAlignment.stretch, children: [

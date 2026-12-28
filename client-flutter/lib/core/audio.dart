@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
+import 'media_cache.dart';
+import 'media_stream.dart';
 
 /// Один на приложение.
 var voicePlayer = VoicePlayer();
@@ -79,7 +81,11 @@ class VoicePlayer extends ChangeNotifier {
       current = url;
       position = from ?? Duration.zero;
       notifyListeners();
-      await player.open(Media(url, start: from), play: true);
+      final address = Uri.tryParse(url);
+      final source = address != null && address.scheme.startsWith('http') ? await mediaStreams.playable(address, MediaKind.audio) : url;
+      // Пока готовили, включили другое
+      if (current != url) return;
+      await player.open(Media(source, start: from), play: true);
     } else {
       await player.seek(from!);
       await player.play();

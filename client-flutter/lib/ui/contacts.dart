@@ -54,8 +54,6 @@ class PersonAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     final id = (person['id'] as num?)?.toInt() ?? 0;
-    var status = dot ? account.presence[id] : null;
-    if (status == 'offline') status = null;
     return SizedBox(
       width: size,
       height: size,
@@ -67,7 +65,13 @@ class PersonAvatar extends StatelessWidget {
           color: avatarColorName(id, person['tag'] as String?),
           url: account.avatarUrl('users', id),
         ),
-        if (status != null) PresenceMark(status: status, mobile: account.presenceMobile.contains(id), halo: halo ?? t.sideBg, size: markSize, ring: markRing),
+        if (dot)
+          ListenableBuilder(listenable: account.activity, builder: (context, _) {
+            final status = account.presence[id];
+            return status == null || status == 'offline'
+                ? const SizedBox.shrink()
+                : PresenceMark(status: status, mobile: account.presenceMobile.contains(id), halo: halo ?? t.sideBg, size: markSize, ring: markRing);
+          }),
       ]),
     );
   }

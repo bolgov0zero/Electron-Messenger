@@ -8,7 +8,9 @@ import '../core/account_session.dart';
 import '../core/downloads.dart';
 import '../core/flag.dart';
 import '../core/format.dart';
+import '../core/media_cache.dart';
 import '../platform/open_url.dart';
+import 'cached_image.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
@@ -145,7 +147,7 @@ class _MediaTabState extends State<MediaTab> {
             child: ColoredBox(
               color: t.hover,
               child: Stack(fit: StackFit.expand, children: [
-                if (url != null) Image.network('$url', fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox()),
+                if (url != null) Image(image: CachedImage('$url', video ? MediaKind.video : MediaKind.photo, MediaTier.small), fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox()),
                 if (video)
                   const Positioned(
                     left: 5,

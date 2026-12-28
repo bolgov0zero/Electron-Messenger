@@ -1156,10 +1156,8 @@ class _Header extends StatelessWidget {
   final bool searching;
   final VoidCallback? onSearch;
 
-  @override
-  Widget build(BuildContext context) {
-    final t = Tokens.of(context);
-    final me = account.userId;
+  // Подпись под названием: «печатает», «в сети» — меняется чаще всего остального в шапке
+  Widget _subtitle(Tokens t, int me) {
     final sub = uiText(12.5, 400, t.text2, line: 15);
     final typing = account.typing[chat.id]?.keys.toList();
     final Widget subtitle;
@@ -1192,6 +1190,14 @@ class _Header extends StatelessWidget {
                       : lastSeenText(account.lastSeen[peerId]);
       subtitle = Text(text, style: sub, textScaler: TextScaler.noScaling);
     }
+    return subtitle;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final me = account.userId;
+    final subtitle = ListenableBuilder(listenable: account.activity, builder: (context, _) => _subtitle(t, me));
     return DecoratedBox(
       decoration: BoxDecoration(color: t.sideBg, boxShadow: t.headerShadow),
       child: Padding(
@@ -1282,22 +1288,25 @@ class _Typing extends StatelessWidget {
   final double bottom;
 
   @override
-  Widget build(BuildContext context) {
-    final t = Tokens.of(context);
-    final names = account.typing[chat.id]?.keys.toList();
-    if (names == null) return const SizedBox.shrink();
-    return Positioned(
-      left: 18,
-      bottom: bottom + 8,
-      child: Container(
-        height: 28,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(color: t.chip, borderRadius: BorderRadius.circular(10)),
-        child: Center(
-          widthFactor: 1,
-          child: Text(typingLabel(names, withName: true, voice: account.typingVoice[chat.id] ?? const {}), style: uiText(12, 400, t.muted, line: 16), textScaler: TextScaler.noScaling),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: account.activity,
+        builder: (context, _) {
+          final t = Tokens.of(context);
+          final names = account.typing[chat.id]?.keys.toList();
+          if (names == null) return const SizedBox.shrink();
+          return Positioned(
+            left: 18,
+            bottom: bottom + 8,
+            child: Container(
+              height: 28,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(color: t.chip, borderRadius: BorderRadius.circular(10)),
+              child: Center(
+                widthFactor: 1,
+                child: Text(typingLabel(names, withName: true, voice: account.typingVoice[chat.id] ?? const {}), style: uiText(12, 400, t.muted, line: 16), textScaler: TextScaler.noScaling),
+              ),
+            ),
+          );
+        },
+      );
 }

@@ -288,7 +288,12 @@ class _SidebarState extends State<Sidebar> {
         ] else if (tab == SideTab.contacts) ...[
           _field(t, _people, 'Поиск контактов...', (_) => setState(() {}), () => setState(_people.clear)),
           Expanded(
-            child: ScrollGutter(builder: (context, gutter) => ListView(padding: EdgeInsets.only(left: 8, right: 8 + gutter), children: _contacts(t))),
+            // Люди разложены по присутствию — список следит и за ним
+            child: ListenableBuilder(
+              listenable: account.activity,
+              builder: (context, _) =>
+                  ScrollGutter(builder: (context, gutter) => ListView(padding: EdgeInsets.only(left: 8, right: 8 + gutter), children: _contacts(t))),
+            ),
           ),
         ] else ...[
           if (room != null) _roomHeader(t, room) else ...[_searchField(t), Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 8), child: _segments(t))],

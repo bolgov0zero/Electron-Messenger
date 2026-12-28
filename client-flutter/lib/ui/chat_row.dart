@@ -35,7 +35,6 @@ class ChatRow extends StatelessWidget {
     final status = mine ? message['status'] : null;
     final preview = uiText(13, 400, t.text2, line: 17);
     final active = selected ?? account.conversation?.chatId == chat.id;
-    final typing = account.typing[chat.id]?.keys.toList();
     final draft = active ? null : account.drafts[chat.id];
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -77,7 +76,9 @@ class ChatRow extends StatelessWidget {
                 child: Row(children: [
                   Expanded(
                     // «печатает…» и черновик вытесняют последнее сообщение
-                    child: typing != null
+                    child: ListenableBuilder(listenable: account.activity, builder: (context, _) {
+                      final typing = account.typing[chat.id]?.keys.toList();
+                      return typing != null
                         ? Line(typingLabel(typing, withName: chat.type != 'direct', voice: account.typingVoice[chat.id] ?? const {}), preview.copyWith(color: t.accentInk))
                         // Черновик секретного чата в списке не показывается
                         : draft != null && !chat.secret
@@ -88,7 +89,8 @@ class ChatRow extends StatelessWidget {
                         : Transform.translate(
                             offset: const Offset(0, 1),
                             child: Line(previewText(message), preview, prefix: mine ? 'Вы: ' : null, prefixStyle: preview),
-                          ),
+                          );
+                    }),
                   ),
                   // «Вас упомянули» — отдельным значком перед счётчиком
                   rowBadge(mentions > 0 ? '@' : null),
@@ -200,8 +202,6 @@ class ChatAvatar extends StatelessWidget {
     final peer = chat.peer(myId);
     final peerId = (peer?['id'] as num?)?.toInt();
     final url = peerId != null ? account.avatarUrl('users', peerId) : account.avatarUrl('chats', chat.id);
-    var status = peerId != null && !chat.system ? account.presence[peerId] : null;
-    if (status == 'offline') status = null;
     // chatAvatarClass(): комната всегда оранжевая, группа всегда зелёная
     final color = chat.type == 'room'
         ? 'orange'
@@ -225,8 +225,13 @@ class ChatAvatar extends StatelessWidget {
           url: url,
           icon: room ? Ic(AppIcon.house, size: fontSize * 1.15, color: Colors.white) : null,
         ),
-        if (dot && status != null)
-          PresenceMark(status: status, mobile: account.presenceMobile.contains(peerId), halo: t.sideBg.withValues(alpha: .85)),
+        if (dot && peerId != null && !chat.system)
+          ListenableBuilder(listenable: account.activity, builder: (context, _) {
+            final status = account.presence[peerId];
+            return status == null || status == 'offline'
+                ? const SizedBox.shrink()
+                : PresenceMark(status: status, mobile: account.presenceMobile.contains(peerId), halo: t.sideBg.withValues(alpha: .85));
+          }),
       ]),
     );
   }

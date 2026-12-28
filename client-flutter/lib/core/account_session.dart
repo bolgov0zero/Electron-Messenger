@@ -13,6 +13,7 @@ import 'calls.dart';
 import 'chat_cache.dart';
 import 'conversation.dart';
 import 'flag.dart';
+import 'media_cache.dart';
 import 'models.dart';
 import 'outbox.dart';
 import 'recording.dart';
@@ -26,6 +27,10 @@ import 'ha.dart';
 import 'gif.dart';
 
 enum Phase { loading, signedOut, passwordChange, signedIn }
+
+class Activity extends ChangeNotifier {
+  void stir() => notifyListeners();
+}
 
 /// Бета-сборка: стоит на канале беты и помечает свой номер.
 const clientBeta = bool.fromEnvironment('BETA');
@@ -144,6 +149,10 @@ class AccountSession extends ChangeNotifier {
   /// Собеседник ввёл код и ждёт подтверждения: окно показывает тот, кто слушает.
   Stream<SecretRedeemed> get secretRequests => _secretRequests.stream;
   final _secretRequests = StreamController<SecretRedeemed>.broadcast();
+  /// Меняется от «печатает», «в сети» и «был(а) в сети». Это приходит постоянно, поэтому перерисовывает не весь экран,
+  /// а только те места, что это показывают. Всё остальное сообщает сама запись.
+  final activity = Activity();
+
   /// Кто сейчас печатает: чат → имена.
   final typing = <int, Map<String, Timer>>{};
   /// Кто из них записывает голосовое.
@@ -514,7 +523,7 @@ class AccountSession extends ChangeNotifier {
       for (final e in r.map.entries)
         if (e.value is Map && (e.value as Map)['last_seen'] is num) int.parse(e.key): ((e.value as Map)['last_seen'] as num).toInt(),
     };
-    _notify();
+    _stirred();
   }
 
   /// Название сервера и пространства могли поменять уже после входа.
@@ -1297,7 +1306,11 @@ class AccountSession extends ChangeNotifier {
 
   set listFilter(String value) => setPreference('chatFilter', value);
 
-  Map<String, dynamic> get _preferences {
+  // Спрашивают на каждую строку списка при каждой перерисовке: с диска читаем один раз
+  Map<String, dynamic>? _saved;
+  Map<String, dynamic> get _preferences => _saved ??= _readPreferences();
+
+  Map<String, dynamic> _readPreferences() {
     try {
       return jsonDecode(_uiFile.readAsStringSync()) as Map<String, dynamic>;
     } catch (_) {
@@ -1309,9 +1322,10 @@ class AccountSession extends ChangeNotifier {
   Object? preference(String name) => _preferences[name];
 
   void setPreference(String name, Object? value) {
+    final next = _saved = {..._preferences, name: value};
     try {
       cache.dir.createSync(recursive: true);
-      _uiFile.writeAsStringSync(jsonEncode({..._preferences, name: value}));
+      _uiFile.writeAsStringSync(jsonEncode(next));
     } catch (_) {
       // не записалось — выбор не запомнится, работе это не мешает
     }
@@ -1443,13 +1457,13 @@ class AccountSession extends ChangeNotifier {
     names[name] = Timer(const Duration(seconds: 5), () => _stopTyping(chat, name));
     final voice = typingVoice.putIfAbsent(chat, () => {});
     flag(event['voice']) ? voice.add(name) : voice.remove(name);
-    _notify();
+    _stirred();
   }
 
   void _stopTyping(int chat, String name) {
     typing[chat]?.remove(name)?.cancel();
     if (typing[chat]?.isEmpty ?? false) typing.remove(chat);
-    _notify();
+    _stirred();
   }
 
   set viewing(bool value) {
@@ -1540,7 +1554,7 @@ class AccountSession extends ChangeNotifier {
       final chat = (event['chat_id'] as num?)?.toInt();
       if (chat != null) {
         online[chat] = (online: (event['online'] as num).toInt(), total: (event['total'] as num).toInt());
-        _notify();
+        _stirred();
       }
     } else if (type == 'send_rejected') {
       final chat = (event['chat_id'] as num?)?.toInt();
@@ -1609,7 +1623,7 @@ class AccountSession extends ChangeNotifier {
         presence[id] = status;
         status == 'online' && flag(event['mobile']) ? presenceMobile.add(id) : presenceMobile.remove(id);
         if (event['last_seen'] is num) lastSeen[id] = (event['last_seen'] as num).toInt();
-        _notify();
+        _stirred();
       }
     } else if (const ['user_created', 'user_updated', 'contacts_changed', 'directory_changed', 'presence_refresh'].contains(type)) {
       unawaited(loadPeople());
@@ -1726,6 +1740,8 @@ class AccountSession extends ChangeNotifier {
     await store.delete('device_key');
     await store.delete('session');
     cache.clear();
+    // Явный выход убирает и скачанное с этого сервера: компьютер может перейти другому человеку
+    if (intentional) media.forgetServer(server.file(''));
     // Явный выход снимает и профиль с диска, иначе следующий запуск вошёл бы снова
     if (intentional) await ha?.clear();
     if (intentional) onLeft?.call();
@@ -1742,6 +1758,10 @@ class AccountSession extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  void _stirred() {
+    if (!_disposed) activity.stir();
+  }
+
   @override
   void dispose() {
     _muteTimer?.cancel();
@@ -1752,6 +1772,7 @@ class AccountSession extends ChangeNotifier {
     _reload?.cancel();
     _status?.cancel();
     _away?.cancel();
+    activity.dispose();
     _events.close();
     _notices.close();
     _secretRequests.close();

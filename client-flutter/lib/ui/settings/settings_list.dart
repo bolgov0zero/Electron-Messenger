@@ -5,12 +5,14 @@ import '../../core/flag.dart';
 import '../../core/update.dart';
 import '../../core/account_session.dart';
 import '../../core/appearance.dart';
+import '../../core/media_cache.dart';
 import '../design/motion.dart';
 import '../design/controls.dart';
 import '../design/emoji.dart';
 import '../design/icons.dart';
 import '../design/tokens.dart';
 import '../nav.dart';
+import 'data_pane.dart';
 import 'kit.dart';
 
 const _icons = {
@@ -21,6 +23,7 @@ const _icons = {
   SettingsSection.modules: AppIcon.puzzle,
   SettingsSection.calls: AppIcon.phone,
   SettingsSection.folders: AppIcon.folder,
+  SettingsSection.data: AppIcon.csData,
   SettingsSection.update: AppIcon.csUpdate,
 };
 
@@ -53,6 +56,8 @@ class SettingsList extends StatelessWidget {
         return kinds.isEmpty ? 'выключены' : kinds;
       case SettingsSection.folders:
         return account.folders.isEmpty ? 'папки чатов' : '${account.folders.length} ${_plural(account.folders.length, 'папка', 'папки', 'папок')}';
+      case SettingsSection.data:
+        return media.total == 0 ? 'кэш пуст' : 'кэш: ${sizeText(media.total)}';
       case SettingsSection.update:
         final release = Updater.current?.available;
         return release != null ? 'есть версия ${release.version}' : 'версия $clientVersion';
@@ -60,7 +65,8 @@ class SettingsList extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(listenable: Updater.current ?? const AlwaysStoppedAnimation(0), builder: (context, _) => _list(context));
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: Listenable.merge([Updater.current, media]), builder: (context, _) => _list(context));
 
   Widget _list(BuildContext context) {
     final t = Tokens.of(context);

@@ -74,6 +74,19 @@ String _windowsTimeZone() {
   }
 }
 
+/// Папка кэша медиа. Отдельно от данных: на Windows она не должна уезжать с перемещаемым профилем домена,
+/// а на macOS и Linux система вправе чистить её сама.
+Directory appCacheDir() {
+  final env = Platform.environment;
+  final sep = Platform.pathSeparator;
+  final override = env['CHAT_DATA_DIR'];
+  if (override != null && override.isNotEmpty) return Directory('$override${sep}media');
+  if (Platform.isWindows) return Directory('${env['LOCALAPPDATA']}\\Electron Messenger\\media');
+  if (Platform.isMacOS) return Directory('${env['HOME']}/Library/Caches/com.corpchat.electronMessenger/media');
+  final cache = env['XDG_CACHE_HOME'];
+  return Directory('${cache == null || cache.isEmpty ? '${env['HOME']}/.cache' : cache}/electron-messenger/media');
+}
+
 /// Папка данных клиента. Своя, отдельно от папки клиента на Electron: тот продолжает работать рядом.
 Directory appDataDir() {
   final env = Platform.environment;

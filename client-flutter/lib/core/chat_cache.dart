@@ -14,6 +14,7 @@ class ChatCache {
   File get _file => File('${dir.path}${Platform.pathSeparator}chats.json');
 
   List<Chat> load({required String server, required int userId}) {
+    _writeList();
     try {
       final json = jsonDecode(_file.readAsStringSync()) as Map<String, dynamic>;
       // Кэш другого входа не показывается
@@ -24,7 +25,23 @@ class ChatCache {
     }
   }
 
+  Timer? _listWrite;
+  ({List<Chat> chats, String server, int userId})? _list;
+
+  /// Список меняется на каждое сообщение и прочтение — на диск не чаще раза в секунду: запись ждёт сброса на носитель
+  /// и идёт в потоке окна.
   void save(List<Chat> chats, {required String server, required int userId}) {
+    _list = (chats: chats, server: server, userId: userId);
+    _listWrite ??= Timer(const Duration(seconds: 1), _writeList);
+  }
+
+  void _writeList() {
+    _listWrite?.cancel();
+    _listWrite = null;
+    final pending = _list;
+    if (pending == null) return;
+    _list = null;
+    final (:chats, :server, :userId) = pending;
     try {
       dir.createSync(recursive: true);
       final temp = File('${_file.path}.tmp');
@@ -82,6 +99,7 @@ class ChatCache {
 
   /// Записать отложенное сейчас.
   void flush() {
+    _writeList();
     _tailWrite?.cancel();
     _tailWrite = null;
     final all = _tailMemory;
@@ -96,6 +114,9 @@ class ChatCache {
   }
 
   void clear() {
+    _listWrite?.cancel();
+    _listWrite = null;
+    _list = null;
     _tailWrite?.cancel();
     _tailWrite = null;
     _tailMemory = null;

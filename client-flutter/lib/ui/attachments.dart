@@ -11,8 +11,10 @@ import '../core/account_session.dart';
 import '../core/attachment.dart';
 import '../core/audio.dart';
 import '../core/downloads.dart';
+import '../core/media_cache.dart';
 import '../core/secret_chats.dart';
 import '../platform/open_url.dart';
+import 'cached_image.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart' show Line;
 import 'design/icons.dart';
@@ -200,7 +202,12 @@ class _MediaBlockState extends State<MediaBlock> {
 
 /// Картинка вложения: обычная — по адресу, из секретного чата — после расшифровки.
 ImageProvider attImage(AccountSession account, Att a, Uri url) =>
-    a.encrypted ? SecretImage(account.secrets, a.secretChat, url, a.fiv) : NetworkImage('$url');
+    a.encrypted
+        ? SecretImage(account.secrets, a.secretChat, url, a.fiv)
+        // У видео по этому адресу лежит только кадр-превью
+        : a.isVideo
+            ? CachedImage('$url', MediaKind.video, MediaTier.small)
+            : CachedImage('$url', a.mime.contains('gif') ? MediaKind.gif : MediaKind.photo);
 
 class SecretImage extends ImageProvider<SecretImage> {
   SecretImage(this.secrets, this.chatId, this.url, this.fiv);
@@ -514,7 +521,7 @@ class GifBlock extends StatelessWidget {
       color: t.hover,
       child: Stack(fit: StackFit.expand, children: [
         if (url != null && url.scheme == 'https')
-          Image.network('$url', fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => off)
+          Image(image: CachedImage('$url', MediaKind.gif), fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => off)
         else
           off,
         Positioned(

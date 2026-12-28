@@ -16,6 +16,7 @@ import 'calls/tones.dart';
 import 'core/audio.dart';
 import 'core/calls.dart';
 import 'core/downloads.dart';
+import 'core/media_cache.dart';
 import 'platform/app_shell.dart';
 import 'platform/single_instance.dart';
 import 'core/chat_cache.dart';
@@ -167,6 +168,7 @@ Future<void> main(List<String> args) async {
   MediaKit.ensureInitialized();
   final sep = Platform.pathSeparator;
   downloads = Downloads(File('${dir.path}${sep}downloads.json'));
+  media = MediaCache(appCacheDir());
   voicePlayer = VoicePlayer(File('${dir.path}${sep}voice.json'));
   Calls.surface = CallHost(log: diag.call);
   Calls.tones = PlayerTones(dir);

@@ -15,12 +15,14 @@ import '../core/account_session.dart';
 import '../core/conversation.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
+import '../core/media_cache.dart';
 import '../core/outbox.dart';
 import '../core/recording.dart';
 import '../core/rich_text.dart';
 import '../core/secret_chats.dart';
 import '../core/uploads.dart';
 import 'attach_strip.dart';
+import 'cached_image.dart';
 import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
@@ -826,7 +828,7 @@ class ComposerState extends State<Composer> {
             borderRadius: BorderRadius.circular(10),
             child: ColoredBox(
               color: t.hover,
-              child: Image.network(image.toString(), width: 36, height: 36, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox(width: 36, height: 36)),
+              child: Image(image: CachedImage(image.toString(), MediaKind.other, MediaTier.small), width: 36, height: 36, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox(width: 36, height: 36)),
             ),
           ),
           const SizedBox(width: 10),

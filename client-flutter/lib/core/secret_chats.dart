@@ -105,6 +105,7 @@ class SecretChats extends ChangeNotifier {
   final _bad = <String>{};
   final _busy = <String>{};
   final _files = <String, Future<Uint8List?>>{};
+  final _sizes = <String, int>{};
 
   String? _name;
   Future<void>? _loading;
@@ -258,13 +259,35 @@ class SecretChats extends ChangeNotifier {
     return key == null ? null : decryptSecretFile(key, bytes, fiv);
   }
 
-  /// Скачать и расшифровать вложение; расшифрованное остаётся в памяти до выхода.
+  /// Сколько расшифрованного держать в памяти; на диск оно не пишется.
+  static const filesInMemory = 128 * 1024 * 1024;
+
+  /// Скачать и расшифровать вложение; расшифрованное остаётся в памяти, пока не вытеснят более свежие.
   Future<Uint8List?> attachment(int chatId, Uri url, String fiv) {
     final key = '$url';
-    return _files[key] ??= _fetch(chatId, url, fiv).then((bytes) {
-      if (bytes == null) _files.remove(key);
+    final kept = _files.remove(key);
+    if (kept != null) return _files[key] = kept; // в конец очереди: открыт только что
+    return _files[key] = _fetch(chatId, url, fiv).then((bytes) {
+      if (bytes == null) {
+        _files.remove(key);
+      } else {
+        keep(key, bytes.length);
+      }
       return bytes;
     });
+  }
+
+  /// Учесть размер расшифрованного и выбросить самое давнее сверх предела.
+  @visibleForTesting
+  void keep(String key, int length) {
+    _sizes[key] = length;
+    var total = _sizes.entries.where((e) => _files.containsKey(e.key)).fold(0, (n, e) => n + e.value);
+    for (final old in [..._files.keys]) {
+      if (total <= filesInMemory) break;
+      if (old == key || !_sizes.containsKey(old)) continue;
+      _files.remove(old);
+      total -= _sizes.remove(old)!;
+    }
   }
 
   Future<Uint8List?> _fetch(int chatId, Uri url, String fiv) async {
@@ -311,6 +334,7 @@ class SecretChats extends ChangeNotifier {
     _plain.clear();
     _byId.clear();
     _files.clear();
+    _sizes.clear();
     _hidden.add(chatId);
     await _persist();
     _changed();
@@ -452,6 +476,7 @@ class SecretChats extends ChangeNotifier {
     _plain.clear();
     _byId.clear();
     _files.clear();
+    _sizes.clear();
     _bad.clear();
     _busy.clear();
     _name = null;

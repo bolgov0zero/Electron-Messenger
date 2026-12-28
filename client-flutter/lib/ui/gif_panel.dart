@@ -4,6 +4,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/gif.dart';
+import '../core/media_cache.dart';
+import 'cached_image.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
@@ -143,7 +145,7 @@ class _GifPanelState extends State<GifPanel> {
             aspectRatio: _ratio(item),
             child: ColoredBox(
               color: t.surf2,
-              child: Image.network(item.preview!.url, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+              child: Image(image: CachedImage(item.preview!.url, MediaKind.gif, MediaTier.passing), fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
             ),
           ),
         ),

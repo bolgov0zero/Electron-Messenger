@@ -12,6 +12,7 @@ import '../core/account_session.dart';
 import '../core/accounts.dart';
 import '../core/appearance.dart';
 import '../core/format.dart';
+import '../core/media_cache.dart';
 import '../core/socket.dart';
 import 'sound.dart';
 import 'video_prep.dart';
@@ -143,6 +144,8 @@ class AppShell with WidgetsBindingObserver {
 
   Future<void> quit() async {
     _blink?.cancel();
+    // Опись кэша пишется с задержкой: без этого скачанное за последние секунды пропало бы
+    media.flush();
     await shellCall('quit');
   }
 

@@ -15,8 +15,10 @@ import '../core/conversation.dart';
 import '../core/flag.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
+import '../core/media_cache.dart';
 import '../core/outbox.dart';
 import 'attachments.dart';
+import 'cached_image.dart';
 import 'chat_row.dart' show Ticks;
 import 'design/avatar.dart';
 import 'design/controls.dart';
@@ -1358,7 +1360,7 @@ class _LinkCard extends StatelessWidget {
                 aspectRatio: 16 / 9,
                 child: ColoredBox(
                   color: t.hover,
-                  child: Image.network(image.toString(),
+                  child: Image(image: CachedImage(image.toString(), MediaKind.other, MediaTier.small),
                       fit: BoxFit.cover, filterQuality: FilterQuality.medium, gaplessPlayback: true, errorBuilder: (_, _, _) => const SizedBox.shrink()),
                 ),
               ),
@@ -1416,6 +1418,27 @@ class _RichText extends StatefulWidget {
 }
 
 class _RichTextState extends State<_RichText> {
+  // Правый клик вызывает меню. Система при этом выделяет слово под указателем, и оно оставалось после закрытия меню
+  final _area = GlobalKey<SelectionAreaState>();
+  var _menuClick = false;
+  String? _marked;
+
+  void _pointer(PointerDownEvent e) => _menuClick = e.buttons == kSecondaryMouseButton ||
+      (e.buttons == kPrimaryMouseButton && defaultTargetPlatform == TargetPlatform.macOS && HardwareKeyboard.instance.isControlPressed);
+
+  void _select(String? text) {
+    // То, что человек выделил сам, правый клик по нему не трогает: для «Цитировать» оно уже передано в меню
+    if (_menuClick && (text ?? '').isNotEmpty && text != _marked) {
+      _menuClick = false;
+      scheduleMicrotask(() {
+        if (mounted) _area.currentState?.selectableRegion.clearSelection();
+      });
+      return;
+    }
+    _marked = text;
+    widget.onSelection(text);
+  }
+
   final _links = <TapGestureRecognizer>[];
   final _revealed = <int>{};
   /// Секреты, над которыми пыль как раз гаснет.
@@ -1502,15 +1525,19 @@ class _RichTextState extends State<_RichText> {
       }
     }
     if (widget.reserve > 0) spans.add(WidgetSpan(child: SizedBox(width: widget.reserve, height: 1)));
-    return SelectionArea(
-      onSelectionChanged: (content) => widget.onSelection(content?.plainText),
-      contextMenuBuilder: (context, state) => const SizedBox.shrink(),
-      child: ExactLines(
-        line: widget.style.fontSize! * widget.style.height!,
-        child: Text.rich(
-          TextSpan(children: spans),
-          strutStyle: StrutStyle.fromTextStyle(widget.style, forceStrutHeight: true),
-          textScaler: TextScaler.noScaling,
+    return Listener(
+      onPointerDown: _pointer,
+      child: SelectionArea(
+        key: _area,
+        onSelectionChanged: (content) => _select(content?.plainText),
+        contextMenuBuilder: (context, state) => const SizedBox.shrink(),
+        child: ExactLines(
+          line: widget.style.fontSize! * widget.style.height!,
+          child: Text.rich(
+            TextSpan(children: spans),
+            strutStyle: StrutStyle.fromTextStyle(widget.style, forceStrutHeight: true),
+            textScaler: TextScaler.noScaling,
+          ),
         ),
       ),
     );

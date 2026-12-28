@@ -1,6 +1,8 @@
 // Аватарка: фото, если есть, иначе буквы на градиенте (.av и .av-… в style.css).
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/media_cache.dart';
+import '../cached_image.dart';
 import 'tokens.dart';
 
 const _colors = {
@@ -64,7 +66,7 @@ class Avatar extends StatelessWidget {
           decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [from, to])),
           child: url == null
               ? text
-              : Image.network(url.toString(), fit: BoxFit.cover, filterQuality: FilterQuality.medium, gaplessPlayback: true, errorBuilder: (_, _, _) => text),
+              : Image(image: CachedImage(url.toString(), MediaKind.other, MediaTier.small), fit: BoxFit.cover, filterQuality: FilterQuality.medium, gaplessPlayback: true, errorBuilder: (_, _, _) => text),
         ),
       ),
     );

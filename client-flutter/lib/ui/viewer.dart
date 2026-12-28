@@ -9,6 +9,9 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../core/downloads.dart';
+import '../core/media_cache.dart';
+import '../core/media_stream.dart';
+import 'cached_image.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
@@ -108,10 +111,18 @@ class _ViewerState extends State<_Viewer> {
         player = _player = Player();
         _video = VideoController(player);
       }
-      unawaited(player.open(Media('${_item.url}')));
+      unawaited(_openVideo(player, _item.url));
     } else {
       unawaited(_player?.stop());
     }
+  }
+
+  // Из кэша, а чего там нет — качается один раз и заодно сохраняется
+  Future<void> _openVideo(Player player, Uri url) async {
+    final source = await mediaStreams.playable(url, MediaKind.video);
+    // Пока готовили, пролистали дальше или закрыли просмотр
+    if (!mounted || _item.url != url) return;
+    await player.open(Media(source));
   }
 
   void _go(int index) {
@@ -210,7 +221,7 @@ class _ViewerState extends State<_Viewer> {
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(12),
                         // Крупное фото вписывается в окно, мелкое не растягивается
-                        child: Image(image: item.image ?? NetworkImage('${item.url}'),
+                        child: Image(image: item.image ?? CachedImage('${item.url}', item.name.toLowerCase().endsWith('.gif') ? MediaKind.gif : MediaKind.photo),
                             fit: BoxFit.scaleDown,
                             gaplessPlayback: true,
                             filterQuality: FilterQuality.medium,
@@ -332,7 +343,7 @@ class _ViewerState extends State<_Viewer> {
                                   child: items[i].thumb == null
                                       ? const SizedBox.expand()
                                       : Image(
-                                          image: ResizeImage(items[i].image ?? NetworkImage('${items[i].thumb}'), width: 100),
+                                          image: ResizeImage(items[i].image ?? CachedImage('${items[i].thumb}', items[i].video ? MediaKind.video : MediaKind.photo, MediaTier.small), width: 100),
                                           fit: BoxFit.cover,
                                           errorBuilder: (_, _, _) => const SizedBox()),
                                 ),

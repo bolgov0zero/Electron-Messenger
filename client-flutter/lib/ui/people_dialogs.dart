@@ -591,7 +591,7 @@ class _ProfileState extends State<_Profile> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(listenable: account, builder: (context, _) => _window(context));
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Listenable.merge([account, account.activity]), builder: (context, _) => _window(context));
 
   Widget _window(BuildContext context) {
     final t = Tokens.of(context);
@@ -759,7 +759,7 @@ class _GroupState extends State<_Group> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(listenable: account, builder: (context, _) => _window(context));
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Listenable.merge([account, account.activity]), builder: (context, _) => _window(context));
 
   Widget _window(BuildContext context) {
     final t = Tokens.of(context);
