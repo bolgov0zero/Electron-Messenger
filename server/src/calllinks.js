@@ -190,7 +190,8 @@ function guardedRooms() {
     allow: async (kind, id) => {
       if (kind === 'u') return !c.banned.has(id) && !!(await dal.get('SELECT 1 AS x FROM users WHERE id = ? AND COALESCE(banned, 0) = 0', id));
       const g = await dal.get('SELECT status FROM call_link_guests WHERE id = ? AND link_id = ?', id, c.linkId);
-      return !!g && g.status !== 'kicked' && g.status !== 'rejected';
+      // Только впущенный в этот звонок: после его конца статус «idle», и по прежнему токену в следующий не войти
+      return !!g && g.status === 'in';
     },
   }));
 }

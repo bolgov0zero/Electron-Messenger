@@ -37,7 +37,7 @@ router.post('/open', async (req, res) => {
   if (typeof token !== 'string' || !token || token.length > 100) return res.status(400).json({ code: 'not_found', error: TEXT.not_found });
   const r = await guest.open(token, name, device_key);
   if (r.status !== 200) { if (r.code !== 'name_required') fail(req); return reply(res, r); }
-  const jwt = signGuestToken({ id: r.user.id, username: r.user.username, display_name: r.user.display_name, is_admin: false, guest: true }, guest.TOKEN_TTL);
+  const jwt = signGuestToken({ id: r.user.id, username: r.user.username, display_name: r.user.display_name, is_admin: false, guest: true, dh: guest.tokenMark(r.device_key) }, guest.TOKEN_TTL);
   const chat = await dal.get('SELECT id, name, type FROM chats WHERE id = ?', r.link.chat_id);
   res.json({ token: jwt, device_key: r.device_key, expires_at: r.expires_at, user: { id: r.user.id, display_name: r.user.display_name, tag: r.user.tag, is_guest: true }, chat });
 });

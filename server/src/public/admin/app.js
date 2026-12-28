@@ -6841,12 +6841,12 @@ function fmSide(d, route) {
   if (!n.self) {
     f.push(`<div class="fm-f"><span>Канал</span><span>${n.direct ? 'напрямую' : route.ids.length ? 'через ' + (route.ids.length - 2) + ' ' + uxPlural(route.ids.length - 2, 'сервер', 'сервера', 'серверов') + ', шифруется сквозным' : '—'}</span></div>`);
     if (route.ids.length && !n.direct) f.push(`<div class="fm-f"><span>Маршрут</span><span>${names.map(esc).join(' → ')}</span></div>`);
-    f.push(`<div class="fm-f"><span>Ключ</span><span class="${n.verified ? 'ok' : 'warn'}">${n.direct ? 'проверен при подключении' : n.verified ? 'проверен вами' : 'не проверен'}</span></div>`);
+    f.push(`<div class="fm-f"><span>Ключ</span><span class="${n.verified ? 'ok' : 'warn'}">${n.direct ? 'проверен при подключении' : n.changed ? 'изменился' : n.verified ? 'проверен вами' : 'не проверен'}</span></div>`);
   }
   const memb = n.spaces.length ? `<div class="fm-sp"><span>В общих пространствах</span>${n.spaces.map(s => { const sp = d.spaces.find(x => x.uid === s.uid); return `<div><i style="background:${FM_COL[spIdx[s.uid] % FM_COL.length]}"></i><b>${esc(sp?.name || s.uid)}</b><span style="color:var(--c-text2)">${sp && sp.host === n.id ? 'хозяин · ' : ''}${s.people} ${fdPlural(s.people)}</span></div>`; }).join('')}</div>` : '';
   box.innerHTML = `<div class="card"><div class="fm-sh"><b>${esc(n.name)}</b><code>${esc(n.id)}</code></div>${f.join('')}${memb}${n.fp ? `<div class="fm-f"><span>Отпечаток</span><span class="fd-mono" style="font-size:11.5px">${esc(n.fp)}</span></div>` : ''}
-    ${!n.self && !n.verified ? `<div class="fm-ac"><button class="btn btn-ghost btn-sm" data-on-click="fmVerify" data-a-click="${esc(JSON.stringify([`${esc(n.id)}`]))}">Сверить отпечаток</button></div>` : ''}</div>
-    ${!n.self && !n.direct && !n.verified ? '<div class="fd-hint" style="padding:0 4px">Ключ получен через хозяина пространства. Сверьте отпечаток с администратором этого сервера по телефону или лично: тогда промежуточные серверы не смогут подменить ключ.</div>' : ''}`;
+    ${!n.self && (!n.verified || n.changed) ? `<div class="fm-ac"><button class="btn btn-ghost btn-sm" data-on-click="fmVerify" data-a-click="${esc(JSON.stringify([`${esc(n.id)}`]))}">Сверить отпечаток</button></div>` : ''}</div>
+    ${!n.self && !n.direct && n.changed ? '<div class="fd-hint" style="padding:0 4px">Хозяин пространства прислал другой ключ этого сервера. Связь идёт по прежнему, пока вы не сверите новый отпечаток с администратором этого сервера.</div>' : !n.self && !n.direct && !n.verified ? '<div class="fd-hint" style="padding:0 4px">Ключ получен через хозяина пространства. Сверьте отпечаток с администратором этого сервера по телефону или лично: тогда промежуточные серверы не смогут подменить ключ.</div>' : ''}`;
 }
 function fmVerify(id) {
   const n = FM.data?.nodes.find(x => x.id === id); if (!n) return;
@@ -6855,7 +6855,7 @@ function fmVerify(id) {
     `${fdCancel}<button class="btn ux-solid" id="fm-go" disabled data-on-click="fmVerifyDo" data-a-click="${esc(JSON.stringify([`${esc(id)}`]))}">Отметить проверенным</button>`);
 }
 async function fmVerifyDo(id) {
-  const r = await api('POST', '/api/admin/federation/verify', { instance: id });
+  const r = await api('POST', '/api/admin/federation/verify', { instance: id, fp: FM.data?.nodes.find(x => x.id === id)?.fp });
   closeModal('modal-fed');
   if (!r || r.error) { toast(esc(r?.error || 'Не удалось'), 'error'); return; }
   toast('Ключ отмечен как проверенный', 'success');

@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../platform/file_origin.dart';
+
 /// Один на приложение: одинаковые вложения разных записей — один файл.
 var downloads = Downloads();
 
@@ -59,6 +61,8 @@ class Downloads extends ChangeNotifier {
     while (clean.startsWith('.')) {
       clean = clean.substring(1);
     }
+    // Точки и пробелы на конце Windows отбрасывает сама: «x.exe.» стал бы «x.exe» уже после проверки типа
+    clean = clean.replaceFirst(RegExp(r'[. ]+$'), '');
     if (clean.length > 180) clean = clean.substring(clean.length - 180);
     return clean.isEmpty ? 'file' : clean;
   }
@@ -86,6 +90,7 @@ class Downloads extends ChangeNotifier {
       await dir.create(recursive: true);
       target = _free(dir, safeName(name));
       await target.writeAsBytes(bytes, flush: true);
+      await markDownloaded(target.path);
       _done['$url'] = target.path;
       _save();
       notifyListeners();
@@ -120,6 +125,7 @@ class Downloads extends ChangeNotifier {
         await sink.close();
       }
       await part.rename(target.path);
+      await markDownloaded(target.path);
       _done[key] = target.path;
       _save();
       return target.path;

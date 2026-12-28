@@ -87,4 +87,31 @@ void main() {
     expect(socket.nextDelay, const Duration(milliseconds: 50));
     socket.close();
   });
+
+  test('токен идёт в заголовке; прежнему серверу, который его там не видит, — в адресе', () async {
+    for (final old in [false, true]) {
+      final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final seen = <(String?, String?)>[];
+      http.listen((request) async {
+        final header = request.headers.value('authorization'), query = request.uri.queryParameters['token'];
+        seen.add((header, query));
+        final ws = await WebSocketTransformer.upgrade(request);
+        if (query == null && (old || header == null)) await ws.close(WebSocketStatus.policyViolation, 'Unauthorized');
+      });
+      var rejected = 0;
+      final socket = ChatSocket(
+        url: () => Uri.parse('ws://127.0.0.1:${http.port}/ws?inst=x'),
+        token: () => 'abc',
+        onEvent: (_) {},
+        onRejected: () => rejected++,
+        retryStep: const Duration(milliseconds: 20),
+      )..connect();
+      await until(() => seen.length == (old ? 2 : 1) && socket.state == LinkState.online);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(seen, old ? [('Bearer abc', null), (null, 'abc')] : [('Bearer abc', null)]);
+      expect(rejected, 0);
+      socket.close();
+      await http.close(force: true);
+    }
+  });
 }

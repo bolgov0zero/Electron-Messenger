@@ -71,7 +71,8 @@ router.post('/login', async (req, res) => {
   const user = await dal.get('SELECT * FROM users WHERE username = ?', username);
   const DUMMY = '$2a$10$8GTrx7Ijg45GUwk0Lbv7veM.oiMv3W3Mxt8DuTEPxfsu5RCOnj6i.';   // пароль не подойдёт никогда
   const passOk = bcrypt.compareSync(String(password), user ? user.password_hash : DUMMY);
-  if (!user || !passOk)
+  // Боты, люди других серверов и гости по паролю не входят, даже если пароль им когда-то задали
+  if (!user || !passOk || require('../spaces').noLogin(user.is_bot))
     return res.status(401).json({ error: 'Invalid credentials' });
   // Заблокированный отсекается здесь, а не позже: раньше вход «удавался»,
   // а дальше каждый запрос падал с 401 — человек видел сломанное приложение
@@ -218,7 +219,7 @@ router.post('/totp/confirm', async (req, res) => {
   catch { return res.status(401).json({ error: 'Истёк или недействителен, войдите заново' }); }
   const user = await dal.get('SELECT * FROM users WHERE id = ?', payload.id);
   if (!user || !user.totp_pending_secret) return res.status(400).json({ error: 'Сначала запросите секрет' });
-  if (!totp.verifyTotp(user.totp_pending_secret, req.body.code))
+  if (!totp.useTotp(user.id, user.totp_pending_secret, req.body.code))
     return res.status(401).json({ error: 'Неверный код' });
   await dal.run('UPDATE users SET totp_secret = ?, totp_pending_secret = NULL WHERE id = ?', user.totp_pending_secret, user.id);
   logAudit({ user: { id: user.id }, ip: req.ip }, 'security', 'Настройка 2FA', user.display_name);
@@ -234,7 +235,7 @@ router.post('/totp/verify', async (req, res) => {
   catch { return res.status(401).json({ error: 'Истёк или недействителен, войдите заново' }); }
   const user = await dal.get('SELECT * FROM users WHERE id = ?', payload.id);
   if (!user || !user.totp_secret) return res.status(400).json({ error: '2FA не настроена' });
-  if (!totp.verifyTotp(user.totp_secret, req.body.code))
+  if (!totp.useTotp(user.id, user.totp_secret, req.body.code))
     return res.status(401).json({ error: 'Неверный код' });
   const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, pv: user.pw_version || 0, mfa: true });
   res.json({ token, user: { id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, is_manager: !user.is_admin && !!user.is_manager, tag: user.tag || null, must_change_password: !!user.must_change_password, can_announce: !!user.can_announce, can_call_links: !!(user.is_admin || user.can_call_links), ...(await wsInfo(user.id)) } });

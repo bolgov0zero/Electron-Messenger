@@ -38,6 +38,18 @@ void main() {
     final domain = ServerAddress.parse('chat.example.com');
     expect(domain.api('/x').toString(), 'https://chat.example.com/api/x');
     expect(domain.socket('t').scheme, 'wss');
+    expect(local.socket().queryParameters.containsKey('token'), isFalse);
+  });
+
+  test('явный https не теряется, порт 443 — тоже https', () {
+    final custom = ServerAddress.parse('https://chat.example.com:8443/');
+    expect(custom.value, 'https://chat.example.com:8443');
+    expect(custom.api('/x').toString(), 'https://chat.example.com:8443/api/x');
+    expect(custom.socket().toString(), startsWith('wss://chat.example.com:8443/ws?inst='));
+    expect(ServerAddress.parse(custom.value), custom);
+    expect(ServerAddress.parse('chat.example.com:443').secure, isTrue);
+    expect(ServerAddress.parse('HTTPS://chat.example.com').value, 'chat.example.com');
+    expect(ServerAddress.parse('10.0.0.5:3000').secure, isFalse);
   });
 
   test('название чата', () {

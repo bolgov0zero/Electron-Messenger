@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:electron_messenger/core/attachment.dart';
 import 'package:electron_messenger/core/downloads.dart';
+import 'package:electron_messenger/platform/open_url.dart';
 import 'package:electron_messenger/ui/attachments.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -27,6 +28,8 @@ void main() {
     expect(Downloads.safeName(r'C:\Windows\a:b?.txt'), 'a_b_.txt');
     expect(Downloads.safeName('..'), 'file');
     expect(Downloads.safeName(''), 'file');
+    // Точки и пробелы на конце убираются: иначе Windows превратила бы «x.exe.» в программу
+    expect(Downloads.safeName('invoice.exe. . '), 'invoice.exe');
   });
 
   test('скачивание: в папку, повторное имя — с номером, список переживает перезапуск', () async {
@@ -78,5 +81,14 @@ void main() {
     expect(heights.length, 38);
     expect(heights.every((h) => h >= 2 && h <= 26), isTrue);
     expect(VoiceMessage.heights(const []).length, 38);
+  });
+
+  test('сразу открываются только безопасные типы', () {
+    for (final name in ['фото.JPG', 'отчёт.pdf', 'clip.mp4', 'voice.m4a', 'таблица.xlsx', 'архив.zip', r'C:\Users\a\Downloads\notes.txt']) {
+      expect(openableFile(name), isTrue, reason: name);
+    }
+    for (final name in ['a.exe', 'a.exe.', 'a.exe ', 'a.hta', 'a.js', 'a.jse', 'a.wsh', 'a.url', 'a.reg', 'a.cpl', 'a.scf', 'a.lnk', 'a.html', 'a.svg', 'a.docm', 'a.terminal', 'a.desktop', 'без расширения', '.pdf', 'a.pdf.exe']) {
+      expect(openableFile(name), isFalse, reason: name);
+    }
   });
 }

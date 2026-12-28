@@ -462,6 +462,9 @@ async function onRelay(hopSess, f) {
   }
   const peer = await peerByInstance(from);
   if (!peer || !peer.virt || peer.status !== 'active') return;
+  // Кадр от дальнего сервера принимаем только через соседа из общего с ним пространства: остальные не вправе его пересылать
+  const hopInst = (await dal.get('SELECT instance_id FROM fed_peers WHERE id = ?', hopSess.peerId))?.instance_id;
+  if (!hopInst || !(await spacesMod().mayRelay(from, hopInst))) return;
   if (f.hs && typeof f.hs === 'object') return await onVirtualHs(peer, f.hs);
   const vs = sessions.get(peer.id);
   if (typeof f.d !== 'string') return;
@@ -670,9 +673,13 @@ async function handleReq(peer, sess, f) {
     const m = await dal.get('SELECT m.*, c.type FROM messages m JOIN chats c ON c.id = m.chat_id WHERE m.fed_uid = ? AND m.deleted = 0', String(f.uid || ''));
     const sender = m && (await dal.get('SELECT id, is_bot FROM users WHERE id = ?', m.sender_id));
     // Отдаём только то, что мы сами отправили этому серверу; в группах — любое вложение чата, к которому сервер причастен
+    // В своей группе — только написанное после вступления первого человека этого сервера, как и при досылке истории:
+    // номера сообщений идут подряд, и без этого более раннее вложение можно было бы запросить перебором
     const grp = m && (m.type === 'group' || m.type === 'room') && await (async () => {
       const c = await dal.get('SELECT fed_instance FROM chats WHERE id = ?', m.chat_id);
-      return c.fed_instance ? c.fed_instance === peer.instance_id : (await chatWithPeer(m.chat_id, peer));
+      if (c.fed_instance) return c.fed_instance === peer.instance_id;
+      const since = await groups().joinedSince(m.chat_id, peer);
+      return since != null && m.sent_at >= since;
     })();
     if (!m || !sender || !(grp || (m.type === 'direct' && sender.is_bot !== spaces.FED && (await chatWithPeer(m.chat_id, peer))))) return await fail('not_found');
     // fwd — просят вложение пересланного сообщения, оно лежит в forward_data

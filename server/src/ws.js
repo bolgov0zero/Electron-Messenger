@@ -350,6 +350,27 @@ async function setRemoteStatus(userId, status, lastSeen, mobile) {
   (await spaces.presenceViewers(userId)).forEach(id => getConn(id).forEach(w => { if (w.readyState === 1) w.send(payload); }));
 }
 
+// Токен соединения: заголовок Authorization (приложение), подпротокол «bearer, <токен>» (браузер: заголовки ему не даны),
+// в адресе — только у прежних клиентов
+function wsToken(req, url) {
+  const auth = String(req.headers.authorization || '');
+  if (auth.startsWith('Bearer ')) return auth.slice(7);
+  const offered = String(req.headers['sec-websocket-protocol'] || '').split(',').map(x => x.trim());
+  return offered[0] === 'bearer' && offered[1] ? offered[1] : url.searchParams.get('token');
+}
+
+// Очередь на ключ: возвращает функцию, освобождающую место следующему
+const dmQueues = new Map();
+async function dmLock(key) {
+  const prev = dmQueues.get(key) || Promise.resolve();
+  let release;
+  const mine = new Promise(r => { release = r; });
+  const tail = prev.then(() => mine);
+  dmQueues.set(key, tail);
+  await prev;
+  return () => { release(); if (dmQueues.get(key) === tail) dmQueues.delete(key); };
+}
+
 function setup(server) {
   // maxPayload: вложения ходят через /api/upload, по WS — только текст и метаданные.
   // Без лимита один клиент может прислать фрейм на сотни МБ (дефолт ws — 100 MiB).
@@ -386,7 +407,7 @@ function setup(server) {
       handler = raw => { Promise.resolve(fn(raw)).catch(e => console.warn('[WS] обработчик:', e && e.message)); };
       queue.splice(0).forEach(handler);
     };
-    wsAuth(url.searchParams.get('token')).then(user => user.must_change_password ? ws.close(1008, 'must_change_password') : attachConn(ws, req, user, setHandler), () => ws.close(1008, 'Unauthorized'))
+    wsAuth(wsToken(req, url)).then(user => user.must_change_password ? ws.close(1008, 'must_change_password') : attachConn(ws, req, user, setHandler), () => ws.close(1008, 'Unauthorized'))
       .catch(e => { console.warn('[WS] подключение:', e && e.message); try { ws.close(1011, 'error'); } catch {} });
   });
 
@@ -432,11 +453,18 @@ function setup(server) {
     async function handle(data) {
 
       // Реакции и закрепы расходятся всему чату, а реакция ещё и шлёт уведомление: потоку есть предел
-      if (data.type === 'react' || data.type === 'pin_message' || data.type === 'unpin_message' || data.type === 'resend_message') {
+      if (data.type === 'react' || data.type === 'pin_message' || data.type === 'unpin_message' || data.type === 'resend_message' || data.type === 'edit_message') {
         const t = Date.now();
         ws._actTimes = (ws._actTimes || []).filter(x => t - x < 10_000);
         if (ws._actTimes.length >= 40) return;
         ws._actTimes.push(t);
+      }
+      // Статус расходится всем, кто видит человека: свой предел, с большим запасом против обычной смены
+      if (data.type === 'set_status') {
+        const t = Date.now();
+        ws._statusTimes = (ws._statusTimes || []).filter(x => t - x < 10_000);
+        if (ws._statusTimes.length >= 30) return;
+        ws._statusTimes.push(t);
       }
 
       // Гость: короткий список событий (запрет по умолчанию); порог истории применяется ниже, где читаются сообщения
@@ -473,6 +501,7 @@ function setup(server) {
           return;
         }
         if (sendKey) sending.add(sendKey);
+        let unlock = null;
         try {
         const chatRow = await dal.get('SELECT c.is_secret, c.read_only, (SELECT p.read_only FROM chats p WHERE p.id = c.parent_id) AS parent_read_only FROM chats c WHERE c.id = ?', chat_id);
         // Комната «только для чтения» (и её темы) — писать может только вебхук; реакции остаются
@@ -484,6 +513,8 @@ function setup(server) {
         // Личный чат: если один из двоих заблокировал другого, сообщение не доставляется
         const dm = await dal.get("SELECT cm.user_id FROM chats c JOIN chat_members cm ON cm.chat_id = c.id WHERE c.id = ? AND c.type = 'direct' AND cm.user_id != ?", chat_id, user.id);
         if (dm) {
+          // Проверка предела «без ответа» и его увеличение идут по очереди: иначе сообщения с нескольких соединений проскакивают разом
+          unlock = await dmLock(user.id + ':' + dm.user_id);
           if ((await spaces.isService(dm.user_id))) { reject('service'); return; }
           if ((await spaces.isBlocked(dm.user_id, user.id))) { reject('blocked'); return; }
           if ((await spaces.isBlocked(user.id, dm.user_id))) { reject('you_blocked'); return; }
@@ -583,6 +614,7 @@ function setup(server) {
             sendTo(dm.user_id, { type: 'chat_limit', chat_id, dm_limit: (await spaces.limitFor(dm.user_id, user.id)) });
           }
         }
+        if (unlock) { unlock(); unlock = null; }
         if (sendKey) {
           recentSends.set(sendKey, { id: msgId, t: Date.now() });
           if (recentSends.size > 2000) { const old = Date.now() - 900_000; for (const [k, v] of recentSends) if (v.t < old) recentSends.delete(k); }
@@ -593,7 +625,10 @@ function setup(server) {
         if (dm && (await spaces.isFed(dm.user_id))) await fed().onLocalMessage(msgId);
         // Группа с участниками или хозяином на другом сервере
         if (!dm && !isSecret) await fed().onGroupMessage(msgId);
-        } finally { if (sendKey) sending.delete(sendKey); }
+        } finally {
+          if (unlock) unlock();
+          if (sendKey) sending.delete(sendKey);
+        }
       }
 
       // «Повторить» у сообщения, которое не принял сервер собеседника: отправляется то же самое
@@ -803,7 +838,8 @@ function setup(server) {
       }
 
       if (data.type === 'typing') {
-        const { chat_id } = data;
+        const chat_id = Number(data.chat_id);   // только номер: строку любой длины в памяти не держим
+        if (!Number.isSafeInteger(chat_id) || chat_id <= 0) return;
         // Троттлинг: не чаще раза в 2 сек на чат, иначе каждый keystroke уходит всем участникам
         const now = Date.now();
         if (!ws._typingAt || ws._typingAt.size > 500) ws._typingAt = new Map();   // номера чатов присылает клиент

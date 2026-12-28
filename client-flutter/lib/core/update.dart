@@ -356,7 +356,7 @@ class Updater extends ChangeNotifier {
         }
       }
 
-      final file = File('${Directory.systemTemp.path}${Platform.pathSeparator}electron-update$_assetSuffix');
+      final file = File('${(await _freshFolder()).path}${Platform.pathSeparator}electron-update$_assetSuffix');
       log('Обновление: начата загрузка установочного файла');
       await _download(url, file, onProgress);
       final digest = await sha256.bind(file.openRead()).first;
@@ -385,6 +385,27 @@ class Updater extends ChangeNotifier {
     } finally {
       _busy = false;
     }
+  }
+
+  /// Новая папка под установщик: по заранее известному имени в общей /tmp другой пользователь мог бы подложить свой файл
+  /// и подменить его после проверки суммы. Папки прошлых обновлений убираются.
+  static Future<Directory> _freshFolder() async {
+    try {
+      await for (final old in Directory.systemTemp.list(followLinks: false)) {
+        if (old is! Directory || !old.path.split(Platform.pathSeparator).last.startsWith('electron-update-')) continue;
+        try {
+          await old.delete(recursive: true);
+        } on FileSystemException {
+          // чужая или занята
+        }
+      }
+    } on FileSystemException {
+      // уборка не обязательна
+    }
+    final folder = await Directory.systemTemp.createTemp('electron-update-');
+    // Писать может только хозяин; читать нужно и установщику apt, который работает от своей учётной записи
+    if (Platform.isLinux) await Process.run('/bin/chmod', ['755', folder.path]);
+    return folder;
   }
 
   // Три попытки: сеть хранилища релизов иногда обрывает соединение

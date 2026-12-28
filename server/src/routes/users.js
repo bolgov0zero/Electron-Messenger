@@ -121,11 +121,12 @@ async function parseWsIds(body, fallback) {
 }
 
 // Менеджер действует только над обычными пользователями: админа он не видит вовсе (404),
-// другого менеджера видит, но не трогает (403). Для админа проверка всегда пропускает.
+// другого менеджера видит, но не трогает (403). Служебных и чужих учётных записей (is_bot: боты, люди других серверов,
+// гости) для него тоже нет: задав такой пароль, можно было бы войти и читать их переписку. Для админа проверка всегда пропускает.
 async function managerBlocked(req, res, id) {
   if (!req.user.is_manager) return false;
-  const u = await dal.get('SELECT is_admin, is_manager FROM users WHERE id = ?', Number(id));
-  if (!u || u.is_admin) { res.status(404).json({ error: 'Not found' }); return true; }
+  const u = await dal.get('SELECT is_admin, is_manager, is_bot FROM users WHERE id = ?', Number(id));
+  if (!u || u.is_admin || u.is_bot) { res.status(404).json({ error: 'Not found' }); return true; }
   if (u.is_manager) { res.status(403).json({ error: 'Недоступно менеджеру' }); return true; }
   return false;
 }
@@ -244,6 +245,9 @@ router.patch('/:id/password', authMiddleware, staffMiddleware, async (req, res) 
   if (!password) return res.status(400).json({ error: 'Missing password' });
   if (String(password).length < MIN_PASSWORD_LEN)
     return res.status(400).json({ error: `Пароль должен быть не короче ${MIN_PASSWORD_LEN} символов` });
+  // Ботам, людям других серверов и гостям пароль не нужен никому: под этими записями не входят
+  if (spaces.noLogin((await dal.get('SELECT is_bot FROM users WHERE id = ?', Number(req.params.id)))?.is_bot))
+    return res.status(400).json({ error: 'У этой учётной записи нет пароля' });
   // Старые токены и открытые соединения закрываются: пароль меняют и тогда, когда его узнал кто-то другой
   await dal.run('UPDATE users SET password_hash = ?, pw_version = COALESCE(pw_version, 0) + 1, pw_keep = NULL WHERE id = ?', bcrypt.hashSync(password, 10), req.params.id);
   await require('../devices').wipe(Number(req.params.id));   // ключи устройств выданы под старый пароль

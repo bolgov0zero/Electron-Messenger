@@ -70,6 +70,17 @@ async function mayRelay(from, to) {
   return (await someAsync((await sharedSpaces()), async w => (await isActiveIn(w.fed_uid, myId)) && (await isActiveIn(w.fed_uid, from)) && (await isActiveIn(w.fed_uid, to))));
 }
 
+// Ключ дальнего сервера приходит через хозяина пространства, и проверить его нечем. Поэтому принятый однажды ключ
+// запоминается (settings, fedpin:<сервер>) и чужим словом не заменяется, даже если сервер убрали и добавили снова.
+// Сменить его может только администратор: сверив новый отпечаток (verifyKey)
+const pinOf = async (inst, cur) => (await getS('fedpin:' + inst)) || cur?.pub || '';
+const offeredKeys = async inst => (await dal.all("SELECT DISTINCT pub FROM fed_space_servers WHERE instance_id = ? AND state = 'active'", String(inst))).map(r => r.pub);
+// Ключ, который администратору надо видеть: новый, если пространство предлагает не тот, что запомнен
+async function shownKey(inst) {
+  const offered = await offeredKeys(inst), pin = await pinOf(inst, await F().peerByInstance(inst));
+  return { pub: offered.find(p => pin && p !== pin) || offered[0] || '', changed: !!pin && offered.some(p => p !== pin) };
+}
+
 // Сквозные записи в fed_peers: по одной на сервер из наших пространств, с которым нет прямого соединения
 async function syncVirtual() {
   invalidate();
@@ -82,10 +93,15 @@ async function syncVirtual() {
     list.forEach(n => { if (n.instance_id !== myId && !want.has(n.instance_id)) want.set(n.instance_id, n); });
   }
   for (const [inst, n] of want) {
-    if ((await F().realPeerByInstance(inst))) continue;
+    const real = await F().realPeerByInstance(inst);
+    if (real) { if ((await getS('fedpin:' + inst)) !== real.pub) await setS('fedpin:' + inst, real.pub); continue; }
     const cur = await F().peerByInstance(inst);
-    if (!cur) await dal.run("INSERT INTO fed_peers (instance_id, name, url, pub, role, status, virt) VALUES (?, ?, NULL, ?, 'out', 'active', 1)", inst, n.name, n.pub);
-    else if (cur.pub !== n.pub) { await F().endVirtual(cur.id, true); await dal.run('UPDATE fed_peers SET pub = ?, name = ? WHERE id = ?', n.pub, n.name, cur.id); }
+    const pin = await pinOf(inst, cur), checked = (await dal.get('SELECT pub FROM fed_key_checks WHERE instance_id = ?', inst))?.pub;
+    const pub = checked && (await offeredKeys(inst)).includes(checked) ? checked : pin || n.pub;
+    if (pub !== (await getS('fedpin:' + inst))) await setS('fedpin:' + inst, pub);
+    if (pub !== n.pub) console.warn(`[Fed] пространства: ключ сервера ${inst} не совпадает с запомненным, новый не принят до сверки отпечатка`);
+    if (!cur) await dal.run("INSERT INTO fed_peers (instance_id, name, url, pub, role, status, virt) VALUES (?, ?, NULL, ?, 'out', 'active', 1)", inst, n.name, pub);
+    else if (cur.pub !== pub) { await F().endVirtual(cur.id, true); await dal.run('UPDATE fed_peers SET pub = ?, name = ? WHERE id = ?', pub, n.name, cur.id); }
     else if (cur.name !== n.name) await dal.run('UPDATE fed_peers SET name = ? WHERE id = ?', n.name, cur.id);
   }
   for (const p of (await dal.all('SELECT * FROM fed_peers WHERE virt = 1'))) {
@@ -282,6 +298,8 @@ async function recvAsk(peer, ev) {
   if (!w || w.fed_host !== (await me()).id || !(await isActiveIn(uid, peer.instance_id))) return;
   const t = ev.target || {}, id = String(t.id || '');
   if (!ID_RE.test(id) || !F().validPub(t.pub) || (await node(uid, id)) || id === (await me()).id) return;
+  const direct = await F().realPeerByInstance(id);
+  if (direct && direct.pub !== t.pub) return;   // ключ своего соседа знаем сами
   if ((await dal.get('SELECT 1 FROM fed_space_asks WHERE space_uid = ? AND target = ?', uid, id))) return;
   await dal.run('INSERT INTO fed_space_asks (space_uid, proposer, target, target_name, target_pub) VALUES (?, ?, ?, ?, ?)', uid, peer.instance_id, id, str(t.name, 60) || id, t.pub);
 }
@@ -320,7 +338,8 @@ async function recvJoined(peer, ev) {
   if (!w || w.fed_host !== (await me()).id || !(await isActiveIn(uid, peer.instance_id))) return;
   const id = String(nd.id || '');
   const ask = await dal.get('SELECT * FROM fed_space_asks WHERE space_uid = ? AND proposer = ? AND target = ? AND approved = 1', uid, peer.instance_id, id);
-  if (!ask || nd.p !== peer.instance_id || !F().validPub(nd.pub) || (await node(uid, id))?.state === 'active') return;
+  // Ключ вступившего должен быть тем самым, на который администратор давал согласие
+  if (!ask || nd.p !== peer.instance_id || !F().validPub(nd.pub) || nd.pub !== ask.target_pub || (await node(uid, id))?.state === 'active') return;
   const before = new Set((await activeNodes(uid)).map(x => x.instance_id));
   await dal.run("INSERT OR REPLACE INTO fed_space_servers (space_uid, instance_id, name, pub, parent, state) VALUES (?, ?, ?, ?, ?, 'active')", uid, id, str(nd.name, 60) || id, nd.pub, peer.instance_id);
   await dal.run('DELETE FROM fed_space_asks WHERE id = ?', ask.id);
@@ -633,6 +652,7 @@ async function mapData() {
       const cnt = n.instance_id === myId ? (await localMembers(w.id)).length
         : (await dal.get(`SELECT COUNT(*) c FROM user_workspaces m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND u.is_bot = 2 AND u.fed_instance = ?`, w.id, n.instance_id)).c;
       const nd = addNode(n.instance_id, n.name, n.pub);
+      if (!nd.self && !nd.direct) { const k = await shownKey(n.instance_id); if (k.pub) Object.assign(nd, { pub: k.pub, fp: F().fingerprint(k.pub), changed: k.changed }); }
       nd.spaces.push({ uid, people: cnt });
       sp.servers.push(n.instance_id);
       sp.people += cnt;
@@ -671,10 +691,13 @@ async function mapData() {
   }
   return { configured: true, me: myId, nodes: [...byNode.values()], edges: [...edges.values()], spaces: spaceList };
 }
-async function verifyKey(inst) {
-  const n = await dal.get("SELECT pub FROM fed_space_servers WHERE instance_id = ? LIMIT 1", String(inst));
-  if (!n) return { error: 'Сервер не найден' };
-  await dal.run('INSERT OR REPLACE INTO fed_key_checks (instance_id, pub) VALUES (?, ?)', String(inst), n.pub);
+// fp — отпечаток, который администратор сверял: если за это время ключ сменился, отметка не ставится
+async function verifyKey(inst, fp) {
+  const { pub } = await shownKey(String(inst));
+  if (!pub) return { error: 'Сервер не найден' };
+  if (fp && F().fingerprint(pub) !== fp) return { error: 'Ключ сервера изменился: откройте карту заново и сверьте отпечаток' };
+  await dal.run('INSERT OR REPLACE INTO fed_key_checks (instance_id, pub) VALUES (?, ?)', String(inst), pub);
+  await syncVirtual();
   return { ok: true };
 }
 

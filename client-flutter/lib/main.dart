@@ -32,6 +32,7 @@ import 'platform/key_vault.dart';
 import 'platform/system_info.dart';
 import 'smoke.dart';
 import 'ui/app.dart';
+import 'ui/dialogs.dart';
 import 'ui/design/emoji.dart';
 import 'ui/design/motion.dart';
 
@@ -195,6 +196,10 @@ Future<void> main(List<String> args) async {
   // Пока снимается экран для сверки, мышь не действует: окно проверки появляется поверх работы человека
   final capturing = smokeEnabled && Platform.environment.containsKey('CHAT_SMOKE_SHOT') && !Platform.environment.containsKey('CHAT_SMOKE_MOUSE');
   runApp(RepaintBoundary(key: shot, child: capturing ? AbsorbPointer(child: app) : app));
+  shell.confirmCall = () async {
+    final context = appNavigator.currentContext;
+    return context != null && await confirmDialog(context, 'Войти в звонок по ссылке? Включатся камера и микрофон.', ok: 'Войти', danger: false);
+  };
   await shell.start(accounts);
   // Повторный запуск показывает окно; со ссылкой electron-messenger:// — ещё и открывает звонок
   String? linkIn(List<String> args) => args.where((a) => a.startsWith('electron-messenger://')).firstOrNull;

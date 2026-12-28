@@ -9,6 +9,7 @@ enum LinkState { offline, connecting, online }
 class ChatSocket {
   ChatSocket({
     required this.url,
+    this.token,
     required this.onEvent,
     required this.onRejected,
     this.onState,
@@ -19,6 +20,9 @@ class ChatSocket {
 
   /// Каждый раз заново: токен мог смениться.
   final Uri Function() url;
+  final String Function()? token;
+  /// Сервер прежней версии читает токен только из адреса: узнаём это по отказу на заголовок.
+  var _inAddress = false;
   final void Function(Map<String, dynamic> event) onEvent;
   final void Function() onRejected;
   final void Function(LinkState state)? onState;
@@ -52,7 +56,11 @@ class ChatSocket {
     _set(LinkState.connecting);
     final WebSocket socket;
     try {
-      socket = await WebSocket.connect(url().toString()).timeout(const Duration(seconds: 15));
+      var target = url();
+      final key = token?.call();
+      if (key != null && _inAddress) target = target.replace(queryParameters: {'token': key, ...target.queryParameters});
+      socket = await WebSocket.connect(target.toString(), headers: key == null || _inAddress ? null : {'Authorization': 'Bearer $key'})
+          .timeout(const Duration(seconds: 15));
     } catch (_) {
       if (generation == _generation && !_closed) _later();
       return;
@@ -84,6 +92,11 @@ class ChatSocket {
       onError: (_) {},
       onDone: () {
         lastCode = socket.closeCode;
+        if (generation == _generation && !_closed && token != null && !_inAddress && socket.closeCode == WebSocketStatus.policyViolation && socket.closeReason == 'Unauthorized') {
+          _inAddress = true;
+          _open();
+          return;
+        }
         _lost(generation, socket.closeCode);
       },
       cancelOnError: false,

@@ -66,7 +66,10 @@ const _avatarCache = new Map();
 let _fetchController = new AbortController();
 
 // ── UTILS ──
-function saveDrafts() { try { localStorage.setItem('chat_drafts', JSON.stringify(S.drafts)); } catch {} }
+// Черновики секретных чатов живут только в памяти: на диск открытый текст не пишется
+function saveDrafts() {
+  try { localStorage.setItem('chat_drafts', JSON.stringify(Object.fromEntries(Object.entries(S.drafts).filter(([id]) => !S.secretChatIds?.has(Number(id)))))); } catch {}
+}
 // Склонение существительного при числе: 1 участник / 2 участника / 5 участников
 function plural(n, one, few, many) {
   const a = Math.abs(n) % 100, b = a % 10;
@@ -718,7 +721,7 @@ function logout(intentional = false) {
   window.DeviceKey && DeviceKey.logout(S.server);   // ключ этого устройства удаляется здесь и на сервере
   clearInterval(_refreshTimer);
   // Сохранённые для запуска без связи чаты, переписки и очередь неотправленного стираем: они принадлежат этому входу
-  try { Object.keys(localStorage).filter(k => k.startsWith('cache_') || k.startsWith('outbox_')).forEach(k => localStorage.removeItem(k)); _outbox.length = 0; _outLoaded = false; _tailMem = null; clearTimeout(_tailT); } catch {}
+  try { Object.keys(localStorage).filter(k => k.startsWith('cache_') || k.startsWith('outbox_') || k === 'chat_drafts').forEach(k => localStorage.removeItem(k)); S.drafts = {}; _outbox.length = 0; _outLoaded = false; _tailMem = null; clearTimeout(_tailT); } catch {}
   _fetchController.abort();
   _chatAbort.abort();
   _openRun++; _loadingChatId = null; _loadingMore = null; _loadBuf = [];
@@ -1787,6 +1790,7 @@ async function loadChats() {
   if (loadReq !== _loadChatsReq) return;   // пока шёл запрос, начался более новый: старый ответ не применяем
   if (!Array.isArray(all)) { chatsFromCache(); return; }
   S.secretChatIds = new Set(all.filter(c => c.is_secret).map(c => c.id));
+  saveDrafts();   // стирает с диска черновики секретных чатов, сохранённые прежними версиями
   const chats = all.filter(c => !(c.is_secret && SC.isHidden(c.id)));
   S.chats = chats;
   cacheChats(chats);
@@ -2556,7 +2560,7 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
   const addContactBtn = peerId && !isSysChat(chat) && needsContact(peerId) ? `<button class="addc-btn" id="ch-add-contact" data-on-click="addContactFromChat" data-a-click="${esc(JSON.stringify([peerId]))}"><svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.1" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg><span>Добавить контакт</span></button>` : '';
   const peerDot = peerId && !isSysChat(chat) ? presenceDot(peerId) : '';
   S.activeInvite = !!chat.invite;
-  const sub = (isTopic || isRoom || isGroup) ? groupSubHtml(chat) : (isSysChat(chat) ? 'Служебные уведомления' : peerId ? peerSubText(peerId) : 'Личный чат');
+  const sub = (isTopic || isRoom || isGroup) ? groupSubHtml(chat) : (isSysChat(chat) ? 'Служебные уведомления' : peerId ? esc(peerSubText(peerId)) : 'Личный чат');
   const nameClickable = (!chat.invite && (isGroup || (isRoom && !isTopic))) ? `role="button" tabindex="0" style="cursor:pointer" data-on-click="openGroupInfo" data-a-click="${esc(JSON.stringify([chatId]))}"` : (peerId && !isSysChat(chat) ? `role="button" tabindex="0" style="cursor:pointer" data-on-click="openProfile" data-a-click="${esc(JSON.stringify([peerId]))}"` : '');
 
   setChatMainContent(`
@@ -5008,7 +5012,9 @@ const _outbox = [];
 let _outLoaded = false;
 const _outKey = () => `outbox_${S.server}_${S.user?.id}`;
 function _outSave() {
-  try { localStorage.setItem(_outKey(), JSON.stringify(_outbox.map(({ cid, chatId, payload, temp, rejected }) => ({ cid, chatId, payload, temp, rejected })))); } catch {}
+  // Секретное сообщение (у него есть iv): открытый текст и цитата на диск не идут, после перезагрузки текст расшифровывается из payload
+  const bare = (payload, temp) => (payload.iv ? { ...temp, text: '', reply_text: null, reply_quote: null } : temp);
+  try { localStorage.setItem(_outKey(), JSON.stringify(_outbox.map(({ cid, chatId, payload, temp, rejected }) => ({ cid, chatId, payload, temp: bare(payload, temp), rejected })))); } catch {}
 }
 function outboxLoad() {
   if (_outLoaded || !S.user) return;
@@ -5097,7 +5103,22 @@ function outboxPostpone(cid, ms) {
 // При открытии чата возвращаем в него неотправленное
 function outboxShowFor(chatId) {
   outboxLoad();
-  _outbox.filter(x => x.chatId === chatId && !document.querySelector(`.irc-msg[data-cid="${x.cid}"]`)).forEach(it => { appendMsg(it.temp); setOutState(it, it.temp._state); });
+  const items = _outbox.filter(x => x.chatId === chatId);
+  const show = () => items.filter(x => _outbox.includes(x) && !document.querySelector(`.irc-msg[data-cid="${x.cid}"]`)).forEach(it => { appendMsg(it.temp); setOutState(it, it.temp._state); });
+  // Восстановленное после перезагрузки секретное сообщение сначала расшифровывается
+  const locked = items.filter(x => x.payload.iv && !S.scDecrypted.has(x.temp.id));
+  if (!locked.length) return show();
+  (async () => {
+    const key = SC.keyOf(chatId);
+    for (const it of locked) {
+      const plain = key ? await SC.decryptText(key, it.payload.text, it.payload.iv) : null;
+      if (plain === null) continue;
+      const p = SC.parsePayload(plain);
+      S.scDecrypted.set(it.temp.id, p.t);
+      if (p.a) S.scAtt.set(it.temp.id, p.a);
+    }
+    if (S.activeChatId === chatId) show();
+  })();
 }
 
 // ── ГОЛОСОВЫЕ ──
@@ -6436,7 +6457,7 @@ function connectWS() {
   if (prev && prev.readyState <= 1) { try { prev.close(); } catch {} }
   // Метка этой открытой страницы: по ней сервер узнаёт переподключение после обрыва и не завершает звонок
   connectWS.inst ||= Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-  const ws = new WebSocket(`${wsProto()}://${S.server}/ws?token=${S.token}&inst=${connectWS.inst}`);
+  const ws = new WebSocket(`${wsProto()}://${S.server}/ws?inst=${connectWS.inst}`, ['bearer', S.token]);   // не в адресе: он попадает в журналы прокси
   S.ws = ws;
 
   ws.onmessage = async e => {

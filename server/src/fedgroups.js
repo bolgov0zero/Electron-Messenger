@@ -322,7 +322,9 @@ async function localMsg(chat, uid) { return await dal.get('SELECT * FROM message
 async function mayChange(peer, home, msg) {
   const s = await dal.get('SELECT is_bot, fed_instance FROM users WHERE id = ?', msg.sender_id);
   if (!s || s.is_bot !== 2) return false;
-  return home ? s.fed_instance === peer.instance_id : true;
+  if (!home) return true;
+  // У хозяина вышедший или убранный из чата свои старые сообщения уже не меняет — как и свой человек
+  return s.fed_instance === peer.instance_id && !!(await dal.get('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?', msg.chat_id, msg.sender_id));
 }
 async function relay(chat, exceptPeerId, ev) {
   for (const p of (await hostedPeers(chat.id)).filter(p => p.id !== exceptPeerId)) (await F().enqueue(p.id, ev)) ;
@@ -555,6 +557,8 @@ async function syncTopics(peer, room, topics) {
       if (!c) {
         const r = await dal.run("INSERT INTO chats (type, name, parent_id, position, fed_instance, fed_chat_id) VALUES ('room', ?, ?, ?, ?, ?)", name, room.id, pos, peer.instance_id, tid);
         c = await chatById(r.lastInsertRowid);
+      } else if (c.type !== 'room' || !c.parent_id) {
+        continue;   // под этим номером у нас самостоятельная группа или комната: темой она не становится
       } else if (c.name !== name || c.position !== pos || c.parent_id !== room.id) {
         await dal.run('UPDATE chats SET name = ?, position = ?, parent_id = ? WHERE id = ?', name, pos, room.id, c.id);
       }
@@ -848,14 +852,18 @@ async function resyncChat(peer, chat) {
     if (!r?.more || !evs.length) return;
   }
 }
+// С какого времени чат виден серверу peer: вступление первого из его людей; null — никого из них в чате нет
+async function joinedSince(chatId, peer) {
+  return (await dal.get('SELECT MIN(cm.joined_at) AS j FROM chat_members cm JOIN users s ON s.id = cm.user_id WHERE cm.chat_id = ? AND s.is_bot = 2 AND s.fed_instance = ?', chatId, peer.instance_id))?.j ?? null;
+}
 async function reqHist(peer, f) {
   const chat = await chatById(Math.floor(Number(f.gid)));
   if (!chat || chat.fed_instance || !isGroupType(chat.type)) throw new Error('gone');
   // Только то, что написано с момента вступления первого человека этого сервера
-  const mj = await dal.get('SELECT MIN(cm.joined_at) AS j FROM chat_members cm JOIN users s ON s.id = cm.user_id WHERE cm.chat_id = ? AND s.is_bot = 2 AND s.fed_instance = ?', chat.id, peer.instance_id);
-  if (!mj || mj.j == null) throw new Error('gone');
+  const since = await joinedSince(chat.id, peer);
+  if (since == null) throw new Error('gone');
   const after = Math.max(0, Math.floor(Number(f.after)) || 0), limit = Math.min(100, Math.max(1, Math.floor(Number(f.limit)) || 100));
-  const rows = await dal.all('SELECT * FROM messages WHERE chat_id = ? AND id > ? AND deleted = 0 AND sent_at >= ? ORDER BY id LIMIT ?', chat.id, after, mj.j, limit + 1);
+  const rows = await dal.all('SELECT * FROM messages WHERE chat_id = ? AND id > ? AND deleted = 0 AND sent_at >= ? ORDER BY id LIMIT ?', chat.id, after, since, limit + 1);
   const events = (await Promise.all(rows.slice(0, limit).map(async m => { const ev = await msgEvent(m, { h: (await F().identity()).id, gid: chat.id }); if (ev) ev.seq = m.id; return ev; }))).filter(Boolean);
   return { events, more: rows.length > limit };
 }
@@ -933,5 +941,5 @@ module.exports = {
   invite, cancelInvite, removeRemote, afterRename, dropAll, leaveMirror, accept, decline, dropMirrorIfEmpty, sendState,
   onMessage, onEdit, onDelete, onReact, onTyping, onPin, onStatus, treeIds, chatAvatarFile, handle, handleReq, sendCaps, onLink,
   watch, unwatch, onUserStatus, touch, membersChanged,
-  pendingFor, inviteInfo,
+  pendingFor, inviteInfo, joinedSince,
 };

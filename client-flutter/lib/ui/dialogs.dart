@@ -34,7 +34,7 @@ Future<T?> showModal<T>(BuildContext context, Widget Function(BuildContext conte
 BoxDecoration modalCard(Tokens t) => _card(t);
 
 /// «Подтверждение»: true — человек согласился.
-Future<bool> confirmDialog(BuildContext context, String text, {String ok = 'Удалить'}) async {
+Future<bool> confirmDialog(BuildContext context, String text, {String ok = 'Удалить', bool danger = true}) async {
   final result = await _modal<bool>(context, (context) {
     final t = Tokens.of(context);
     Widget button(String label, Color background, Color color, bool value) => Hover(
@@ -65,7 +65,7 @@ Future<bool> confirmDialog(BuildContext context, String text, {String ok = 'Уд
           child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
             button('Отмена', Color.lerp(t.sideBg, t.text.withValues(alpha: 1), .08)!, t.text, false),
             const SizedBox(width: 8),
-            button(ok, t.danger, Colors.white, true),
+            button(ok, danger ? t.danger : t.accent, Colors.white, true),
           ]),
         ),
       ]),

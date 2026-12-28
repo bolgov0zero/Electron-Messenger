@@ -137,8 +137,8 @@ router.use(async (req, res, next) => {
   // Менеджер действует только над обычными пользователями: админа он не видит вовсе, другого менеджера видит, но не трогает
   const t = req.path.match(/^\/users\/([^/]+)\//);
   if (t) {
-    const u = await dal.get('SELECT is_admin, is_manager FROM users WHERE id = ?', Number(t[1]));
-    if (!u || u.is_admin) return res.status(404).json({ error: 'Not found' });
+    const u = await dal.get('SELECT is_admin, is_manager, is_bot FROM users WHERE id = ?', Number(t[1]));
+    if (!u || u.is_admin || u.is_bot) return res.status(404).json({ error: 'Not found' });
     if (u.is_manager) return res.status(403).json({ error: 'Недоступно менеджеру' });
   }
   // Приглашать людей с других серверов менеджеру нельзя
@@ -334,6 +334,8 @@ router.delete('/chats/:id/members/:userId', async (req, res) => {
     return res.json({ ok: true });
   }
   const remaining = await dal.all('SELECT user_id FROM chat_members WHERE chat_id = ? AND user_id != ?', chatId, kickedId);
+  // Убранный из чата бот лишается и вебхука, иначе он писал бы сюда дальше
+  await dal.run('DELETE FROM webhooks WHERE user_id = ? AND (chat_id = ? OR chat_id IN (SELECT id FROM chats WHERE parent_id = ?))', kickedId, chatId, chatId);
   const del = 'DELETE FROM chat_members WHERE chat_id = ? AND user_id = ?';
   await dal.run(del, chatId, kickedId);
   for (const s of (await dal.all('SELECT id FROM chats WHERE parent_id = ?', chatId))

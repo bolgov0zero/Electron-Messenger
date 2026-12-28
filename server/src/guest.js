@@ -127,7 +127,8 @@ async function open(token, name, dk) {
       if (!key || a.length !== b.length || !crypto.timingSafeEqual(a, b)) return { status: 403, code: 'other_device' };
     } else {
       key = crypto.randomBytes(24).toString('hex');
-      await dal.run('UPDATE guest_links SET device_hash = ? WHERE id = ? AND device_hash IS NULL', sha(key), row.id);
+      const taken = await dal.run('UPDATE guest_links SET device_hash = ? WHERE id = ? AND device_hash IS NULL', sha(key), row.id);
+      if (!taken.changes) return { status: 403, code: 'other_device' };   // второй вход успел раньше
     }
     await dal.run('UPDATE guest_links SET last_used_at = ? WHERE id = ?', t, row.id);
     const u = await dal.get('SELECT id, username, display_name, tag FROM users WHERE id = ?', row.guest_user_id);
@@ -220,10 +221,17 @@ async function extend(linkId, chatId, addSec) {
   return { expires_at: exp };
 }
 // Разрешить вход с нового устройства: следующий, кто откроет ссылку, станет её владельцем
+// Прежнее устройство теряет доступ сразу: токен помечен его ключом (см. tokenMark), соединения закрываются
 async function resetDevice(linkId, chatId) {
   const r = await dal.run('UPDATE guest_links SET device_hash = NULL WHERE id = ? AND chat_id = ? AND guest_user_id IS NOT NULL AND ended_at IS NULL AND revoked_at IS NULL', linkId, chatId);
+  if (r.changes > 0) {
+    const g = await dal.get('SELECT guest_user_id FROM guest_links WHERE id = ?', linkId);
+    if (g) try { require('./ws').kick(g.guest_user_id); } catch {}
+  }
   return r.changes > 0;
 }
+// Метка устройства в токене гостя: начало хеша его ключа
+const tokenMark = deviceKey => sha(deviceKey).slice(0, 16);
 
 // Закрыть всё, у чего вышел срок. Раз в полминуты и при старте (в том числе то, что истекло, пока сервер не работал)
 async function expireDue() {
@@ -232,11 +240,15 @@ async function expireDue() {
   for (const r of rows) { try { await end(r, false); } catch (e) { console.warn('[Гость] закрытие ссылки:', e.message); } }
 }
 let timer = null;
+// Возвращает загрузку действующих гостей: сервер ждёт её до приёма запросов, иначе гость увидел бы историю до вступления.
+// Не загрузилось — сервер не стартует
 function startScheduler() {
-  load().then(expireDue).catch(e => console.warn('[Гость] запуск:', e.message));
+  const loaded = load();
+  loaded.then(expireDue).catch(e => console.warn('[Гость] запуск:', e.message));
   if (timer) clearInterval(timer);
   timer = setInterval(() => expireDue().catch(e => console.warn('[Гость] срок:', e.message)), Number(process.env.GUEST_TICK_MS) || 30_000);
   timer.unref();
+  return loaded;
 }
 
 // Что гость может вызывать по HTTP: всё остальное закрыто (запрет по умолчанию)
@@ -253,4 +265,4 @@ const httpAllowed = req => { const p = req.originalUrl.split('?')[0]; return ALL
 // Что гость может присылать по WebSocket
 const WS_ALLOW = new Set(['message', 'edit_message', 'delete_message', 'react', 'typing', 'read', 'delivered', 'ping', 'set_status', 'client_info']);
 
-module.exports = { hasTopics, IS_GUEST, TOKEN_TTL, load, isGuest, floorOf, chatOf, forRecipient, sanitizeRows, hideQuote, checkChat, create, list, peek, open, revoke, extend, resetDevice, end, expireDue, startScheduler, httpAllowed, WS_ALLOW, cleanName };
+module.exports = { hasTopics, IS_GUEST, TOKEN_TTL, load, isGuest, floorOf, chatOf, forRecipient, sanitizeRows, hideQuote, checkChat, create, list, peek, open, revoke, extend, resetDevice, tokenMark, end, expireDue, startScheduler, httpAllowed, WS_ALLOW, cleanName };

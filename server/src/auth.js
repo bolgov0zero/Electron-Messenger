@@ -59,10 +59,14 @@ async function resolveUser(token) {
   if (!user) throw new AuthError(payload.guest ? 'guest_expired' : 'user_not_found');   // гостя по окончании срока удаляют целиком
   // Гость (is_bot = 3): доступ только пока действует его ссылка; о закрытии клиент узнаёт по коду guest_expired
   if (user.is_bot === 3) {
-    const g = await dal.get('SELECT chat_id, expires_at, revoked_at, ended_at FROM guest_links WHERE guest_user_id = ?', user.id);
+    const g = await dal.get('SELECT chat_id, expires_at, revoked_at, ended_at, device_hash FROM guest_links WHERE guest_user_id = ?', user.id);
     if (!g || g.revoked_at || g.ended_at || g.expires_at <= Math.floor(Date.now() / 1000)) throw new AuthError('guest_expired');
+    // Привязку сбросили или ссылку занял другой: токен прежнего устройства не действует (у токенов прежних версий метки нет)
+    if (!g.device_hash || (payload.dh && !g.device_hash.startsWith(payload.dh))) throw new AuthError('guest_expired');
     return { ...user, is_admin: false, must_change_password: false, is_guest: true, guest_chat_id: g.chat_id };
   }
+  // Токен, выданный боту или человеку другого сервера (раньше им можно было задать пароль и войти), не действует
+  if (require('./spaces').noLogin(user.is_bot)) throw new AuthError('user_not_found');
   if (user.banned) throw new AuthError('banned');
   // iat в секундах, как и отметка. Сравнение нестрогое: токен, выданный в ту же
   // секунду, что и отзыв, тоже считаем отозванным — иначе он проскочит

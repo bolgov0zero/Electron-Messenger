@@ -477,7 +477,8 @@ class AccountSession extends ChangeNotifier {
   void _connect() {
     _socket?.close();
     final socket = ChatSocket(
-      url: () => _server.socket(session!.token),
+      url: () => _server.socket(),
+      token: () => session!.token,
       onEvent: _onEvent,
       onRejected: () {
         log?.call('сервер закрыл соединение: вход недействителен');
@@ -717,7 +718,11 @@ class AccountSession extends ChangeNotifier {
 
   void saveDrafts() {
     try {
-      _draftsFile?.writeAsStringSync(jsonEncode({for (final e in drafts.entries) '${e.key}': e.value}));
+      // Черновики секретных чатов живут только в памяти: на диск открытый текст не пишется
+      _draftsFile?.writeAsStringSync(jsonEncode({
+        for (final e in drafts.entries)
+          if (!(findChat(e.key)?.secret ?? false)) '${e.key}': e.value
+      }));
     } on FileSystemException {
       // диск недоступен: черновики останутся только до выхода из приложения
     }

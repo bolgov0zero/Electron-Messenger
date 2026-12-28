@@ -50,9 +50,21 @@ function verifyTotp(secretBase32, code, window = 1, timeStep = 30, digits = 6) {
   if (!/^\d{6}$/.test(clean)) return false;
   const counter = Math.floor(Date.now() / 1000 / timeStep);
   for (let i = -window; i <= window; i++) {
-    if (hotp(secretBase32, counter + i, digits) === clean) return true;
+    if (hotp(secretBase32, counter + i, digits) === clean) return counter + i;
   }
   return false;
+}
+
+// Один код — один вход: принятый шаг запоминается, и тот же (или более ранний) код второй раз не годится.
+// Память процесса: после перезапуска окно всё равно не длиннее полутора минут
+const usedSteps = new Map();   // человек и секрет → последний принятый шаг
+function useTotp(userId, secretBase32, code) {
+  const step = verifyTotp(secretBase32, code);
+  if (step === false) return false;
+  const key = userId + ':' + secretBase32;
+  if (step <= (usedSteps.get(key) ?? 0)) return false;
+  usedSteps.set(key, step);
+  return true;
 }
 
 function otpauthUrl(secretBase32, accountLabel, issuer = 'Electron Admin') {
@@ -60,4 +72,4 @@ function otpauthUrl(secretBase32, accountLabel, issuer = 'Electron Admin') {
   return `otpauth://totp/${label}?secret=${secretBase32}&issuer=${encodeURIComponent(issuer)}&digits=6&period=30`;
 }
 
-module.exports = { generateSecret, verifyTotp, otpauthUrl };
+module.exports = { generateSecret, verifyTotp, useTotp, otpauthUrl };

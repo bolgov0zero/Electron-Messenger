@@ -52,8 +52,18 @@ const storage = multer.diskStorage({
   },
 });
 
-// Permissive limit — real limits are validated after upload
-const upload = multer({ storage, limits: { fileSize: 500 * 1024 * 1024 } });
+// Приём обрывается на наибольшем из разрешённых размеров (не меньше 5 МБ — предел голосового сообщения, плюс метка шифра):
+// точный предел по типу файла проверяется после загрузки
+async function receive(req, res, next) {
+  const s = await getUploadSettings();
+  const maxMb = Math.max(5, ...[s.image, s.video, s.file].map(c => c.maxSizeMb || 0));
+  multer({ storage, limits: { fileSize: maxMb * 1024 * 1024 + 1024, files: 1 } }).single('file')(req, res, err => {
+    if (!err) return next();
+    if (req._uploadPath) fs.unlink(req._uploadPath, () => {});
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: `Файл превышает лимит ${maxMb} МБ` });
+    next(err);
+  });
+}
 
 async function startCleanupJob() {
   const run = async () => {
@@ -243,7 +253,7 @@ router.post('/',
     });
     next();
   },
-  upload.single('file'),
+  receive,
   async (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'Файл не принят' });
     if (req._aborted) return; // отменили прямо на стыке загрузки/обработки — close уже подчистил файл

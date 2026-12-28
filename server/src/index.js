@@ -51,7 +51,7 @@ app.use((req, res, next) => {
 });
 // Защитные заголовки страниц (админка, веб-клиент, мобильный клиент, страница гостя): их нельзя встроить в чужой сайт, а скрипты,
 // внешние адреса и подключения ограничены. Политика мягкая: inline-скрипты и стили разрешены, потому что клиенты на них построены
-const PAGE_PATH = /^\/(admin|chat|m|g)(\/|$)/;
+const PAGE_PATH = /^\/(admin|chat|m|g|k)(\/|$)/;
 app.use(async (req, res, next) => {
   if (!PAGE_PATH.test(req.path)) return next();
   const host = String(req.headers.host || '').replace(/[^\w.:\-\[\]]/g, '');
@@ -321,6 +321,7 @@ monitor.setOnlineProvider(require('./ws').onlineUserCount);
 monitor.start();
 if (require('./dal').pg) boot.push(() => { require('./pgmon').start(); });
 
+require('./installlog').clean();
 const PORT = process.env.PORT || 3000;
 dal.init().then(() => require('./auth').init()).then(async () => { for (const task of boot) await task(); }).then(() => server.listen(PORT, () => {
   console.log(`Electron server running on http://0.0.0.0:${PORT}`);

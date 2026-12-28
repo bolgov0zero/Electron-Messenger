@@ -20,8 +20,9 @@ async function handleWebhook(req, res) {
   const rawText = req.method === 'GET' ? req.query.text : req.body?.text;
   if (!rawText) return res.status(400).json({ ok: false, error: 'missing text' });
 
+  // Заблокированный бот не пишет
   const wh = await dal.get(`
-    SELECT w.id, w.user_id, w.chat_id FROM webhooks w WHERE w.token = ?
+    SELECT w.id, w.user_id, w.chat_id FROM webhooks w JOIN users u ON u.id = w.user_id WHERE w.token = ? AND COALESCE(u.banned, 0) = 0
   `, token);
   if (!wh) return res.status(404).json({ ok: false, error: 'invalid token' });
 

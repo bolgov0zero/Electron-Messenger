@@ -11,6 +11,9 @@ import 'home_page.dart';
 import 'login_page.dart';
 import 'password_page.dart';
 
+/// Для окон, которые открывает не интерфейс, а система (ссылка на звонок).
+final appNavigator = GlobalKey<NavigatorState>();
+
 class ChatApp extends StatefulWidget {
   const ChatApp({super.key, required this.accounts, this.themeMode = ThemeMode.system});
 
@@ -63,6 +66,7 @@ class _ChatAppState extends State<ChatApp> {
       );
 
   Widget _app() => MaterialApp(
+        navigatorKey: appNavigator,
         title: 'Electron',
         debugShowCheckedModeBanner: false,
         theme: _theme(Brightness.light, Tokens.withAccent(false, appearance.accent)),

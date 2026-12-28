@@ -327,6 +327,8 @@ router.post('/:id/members', authMiddleware, async (req, res) => {
   // В группу добавляют только тех, кого видишь; в комнату любого добавляет администратор
   if (!(await spaces.canSee(req.user.id, userId))) return res.status(403).json({ error: 'Этот человек вам недоступен' });
   if ((await spaces.isFed(userId))) {
+    // Приглашать людей с других серверов менеджеру нельзя — как и в панели администрирования
+    if (req.user.is_manager) return res.status(403).json({ error: 'Недоступно менеджеру' });
     // Человек с другого сервера: только приглашение, он сам решает, вступать ли
     if (chat.parent_id) return res.status(400).json({ error: 'Приглашают в комнату, а не в тему' });
     const r = await fedgroups.invite(chat, req.user.id, (await dal.get('SELECT * FROM users WHERE id = ?', userId)));
@@ -375,6 +377,8 @@ router.delete('/:id/members/:userId', authMiddleware, async (req, res) => {
     return res.json({ ok: true });
   }
   const members = await dal.all('SELECT user_id FROM chat_members WHERE chat_id = ? AND user_id != ?', chatId, kickedId);
+  // Убранный из чата бот лишается и вебхука, иначе он писал бы сюда дальше
+  await dal.run('DELETE FROM webhooks WHERE user_id = ? AND (chat_id = ? OR chat_id IN (SELECT id FROM chats WHERE parent_id = ?))', kickedId, chatId, chatId);
   const topics = await dal.all('SELECT id FROM chats WHERE parent_id = ?', chatId);
   const del = 'DELETE FROM chat_members WHERE chat_id = ? AND user_id = ?';
   await dal.tx(() => (async () => {

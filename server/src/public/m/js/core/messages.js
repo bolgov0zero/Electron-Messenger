@@ -216,7 +216,7 @@ B.msgs = {
   // поэтому сервер не создаёт дубль, если первое сообщение всё-таки дошло
   outbox: [],
   _obSave: function () {
-    try { localStorage.setItem('m.outbox', JSON.stringify(B.msgs.outbox.map(function (x) { return { cid: x.cid, chatId: x.chatId, payload: x.payload, temp: x.temp, rejected: x.rejected }; }))); } catch (e) {}
+    try { localStorage.setItem('m.outbox', JSON.stringify(B.msgs.outbox.filter(function (x) { return !(x.payload && x.payload.iv); }).map(function (x) { return { cid: x.cid, chatId: x.chatId, payload: x.payload, temp: x.temp, rejected: x.rejected }; }))); } catch (e) {}
   },
   _obLoad: function () {
     try {

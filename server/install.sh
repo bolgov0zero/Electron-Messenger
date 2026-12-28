@@ -375,7 +375,7 @@ run_pg_setup() {
   local line rc
   rm -f "$STATE_DIR/pg.err" "$STATE_DIR/pg.json"
   bash "$APP_DIR/pg-setup.sh" 2>&1 | while IFS= read -r line; do
-    echo "$line"
+    case "$line" in @RESULT\|*) ;; *) echo "$line" ;; esac   # в @RESULT пароль базы: в журнал он не идёт
     case "$line" in
       @RESULT\|*) echo "${line#@RESULT|}" > "$STATE_DIR/pg.json" ;;
       @ERROR\|*)  echo "${line#@ERROR|}" > "$STATE_DIR/pg.err" ;;
@@ -751,7 +751,8 @@ print_pg_summary() {
 }
 
 main() {
-  : > "$LOG" 2>/dev/null || LOG=/dev/null
+  # Журнал читает только root: в него попадает вывод всех команд
+  ( umask 077; : > "$LOG" ) 2>/dev/null && chmod 600 "$LOG" 2>/dev/null || LOG=/dev/null
   echo "Electron: установка $(date '+%F %T')" >> "$LOG"
   STATE_DIR="$(mktemp -d)"
 

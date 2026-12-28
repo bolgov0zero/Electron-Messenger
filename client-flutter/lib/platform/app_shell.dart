@@ -41,6 +41,8 @@ class AppShell with WidgetsBindingObserver {
 
   Accounts? _accounts;
   Accounts? get accounts => _accounts;
+  /// Спросить человека, входить ли в звонок по внешней ссылке; не задано — не входить.
+  Future<bool> Function()? confirmCall;
   final _alerts = <int, (AccountSession, int?)>{};
   /// Номер уведомления не должен повторяться после перезапуска: macOS считает уведомление с номером того, что ещё
   /// лежит в центре уведомлений, его обновлением и баннер не показывает. Windows и Linux держат номер в 32 битах.
@@ -134,6 +136,8 @@ class AppShell with WidgetsBindingObserver {
     if (session == null || session.phase != Phase.signedIn) return;
     final token = callLinkToken(target, session.siteUrl);
     if (token == null) return session.notice('Эта ссылка с другого сервера. Войдите на нужный сервер и откройте её снова');
+    // Ссылку мог открыть любой сайт, а звонок включает камеру и микрофон
+    if (!(await confirmCall?.call() ?? false)) return;
     await session.calls.joinLink(token);
   }
 

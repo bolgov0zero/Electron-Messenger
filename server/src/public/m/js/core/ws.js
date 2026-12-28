@@ -28,7 +28,7 @@ B.ws = {
     var S = B.S; if (!S.token) return;
     var prev = S.ws;
     if (prev && prev.readyState <= 1) { try { prev.close(); } catch (e) {} }
-    var ws = new WebSocket(B.wsProto() + '://' + S.server + '/ws?token=' + S.token + '&inst=' + B.wsInst);
+    var ws = new WebSocket(B.wsProto() + '://' + S.server + '/ws?inst=' + B.wsInst, ['bearer', S.token]);   // токен не в адресе: он попадает в журналы прокси
     S.ws = ws;
     ws.onopen = function () { S.wsFails = 0; B.conn.update(); B.bus.emit('ws:state'); if (B.msgs && B.msgs.chatId) B.msgs.watch(B.find(B.msgs.chatId)); };
     ws.onmessage = function (e) {

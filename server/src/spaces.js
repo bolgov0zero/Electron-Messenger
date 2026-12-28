@@ -50,6 +50,8 @@ async function setWorkspaces(userId, ids) {
 // Человек с другого сервера
 const FED = 2;
 const GUEST = 3;   // users.is_bot у гостя по ссылке
+// Под этими записями по паролю и по обычной сессии не входят: боты (1) и люди других серверов (2). Гость (3) входит только по ссылке
+const noLogin = isBot => isBot === 1 || isBot === FED || isBot === GUEST;
 // Служебный администратор: только панель администрирования. В чате его нет: не виден, писать и звонить ему нельзя, сам войти не может.
 // Списки людей отбирают по is_bot (0 — человек), поэтому отдельного признака не нужно. Подробности — в service.js
 const SERVICE = 4;
@@ -244,4 +246,4 @@ const directChatIds = async (a, b) => (await dal.all(`SELECT c.id FROM chats c
   JOIN chat_members m2 ON m2.chat_id = c.id AND m2.user_id = ?
   WHERE c.type = 'direct'`, a, b)).map(r => r.id);
 
-module.exports = { SERVICE, isService, FED, isFed, recipientCount, mutualContact, canSeePresence, presenceViewers, presenceIds, DM_LIMIT, limitApplies, limitUsed, limitFor, limitBump, limitReset, directChatIds, DEFAULT_WS, wsOf, wsIdsOf, sharedIds, shares, setWorkspaces, usersInSpaces, isAdminUser, isStaffUser, canSee, viewersOf, knownByOf, isBlocked, listFor, visibleIds, afterMove };
+module.exports = { noLogin, SERVICE, isService, FED, isFed, recipientCount, mutualContact, canSeePresence, presenceViewers, presenceIds, DM_LIMIT, limitApplies, limitUsed, limitFor, limitBump, limitReset, directChatIds, DEFAULT_WS, wsOf, wsIdsOf, sharedIds, shares, setWorkspaces, usersInSpaces, isAdminUser, isStaffUser, canSee, viewersOf, knownByOf, isBlocked, listFor, visibleIds, afterMove };

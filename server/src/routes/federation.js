@@ -23,7 +23,7 @@ admin.get('/', async (req, res) => res.json((await view())));
 // Карта серверов и общих пространств
 admin.get('/map', async (req, res) => res.json((await fsp.mapData())));
 admin.post('/verify', async (req, res) => {
-  const r = await fsp.verifyKey(req.body?.instance);
+  const r = await fsp.verifyKey(req.body?.instance, req.body?.fp);
   if (r.error) return res.status(404).json(r);
   logAudit(req, 'security', 'Федерация: ключ сервера сверен', String(req.body.instance).slice(0, 40));
   res.json(r);
