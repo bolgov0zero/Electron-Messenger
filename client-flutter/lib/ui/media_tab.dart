@@ -38,18 +38,49 @@ class _MediaTabState extends State<MediaTab> {
   var _loading = true, _busy = false, _more = false, _failed = false;
   int? _cursor;
 
+  StreamSubscription<Map<String, dynamic>>? _events;
+  /// Пока страница шла, в чате что-то изменилось.
+  var _outdated = false;
+
   @override
   void initState() {
     super.initState();
     unawaited(_load());
+    _events = widget.account.events.listen(_changed);
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    unawaited(_events?.cancel());
+    super.dispose();
+  }
+
+  // Пока окно открыто, в чате прислали, удалили или стёрли: список берётся заново
+  void _changed(Map<String, dynamic> event) {
+    final message = event['message'];
+    final chat = ((message is Map ? message['chat_id'] : event['chat_id']) as num?)?.toInt();
+    if (chat != widget.chatId || !const ['message', 'message_edited', 'message_deleted', 'chat_cleared'].contains(event['type'])) return;
+    // Обычное сообщение без вложения и ссылки список не меняет
+    if (event['type'] == 'message' && message is Map && message['attachment'] == null && !'${message['text']}'.contains('://')) return;
+    if (_busy) {
+      _outdated = true;
+      return;
+    }
+    _cursor = null;
+    unawaited(_load(fresh: true));
+  }
+
+  Future<void> _load({bool fresh = false}) async {
     if (_busy) return;
     _busy = true;
     final page = await widget.account.chatMedia(widget.chatId, widget.kind, before: _cursor);
     _busy = false;
     if (!mounted) return;
+    if (_outdated) {
+      _outdated = false;
+      _cursor = null;
+      return _load(fresh: true);
+    }
     setState(() {
       _loading = false;
       if (page == null) {
@@ -57,6 +88,7 @@ class _MediaTabState extends State<MediaTab> {
         _more = false;
         return;
       }
+      if (fresh) _items.clear();
       _items.addAll((page['items'] as List? ?? const []).cast<Map<String, dynamic>>());
       _more = flag(page['more']);
       _cursor = (page['cursor'] as num?)?.toInt();

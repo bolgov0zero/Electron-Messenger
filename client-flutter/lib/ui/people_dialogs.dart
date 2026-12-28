@@ -326,8 +326,11 @@ class _NewChatState extends State<_NewChat> {
     if (id != null) widget.account.openChat(id);
   }
 
+  // Список людей обновляется, пока окно открыто
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: widget.account, builder: (context, _) => _window(context));
+
+  Widget _window(BuildContext context) {
     final t = Tokens.of(context);
     if (_step == _Step.kind) {
       return WindowCard(

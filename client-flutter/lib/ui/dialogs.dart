@@ -147,14 +147,10 @@ class _ForwardPicker extends StatefulWidget {
 
 class _ForwardPickerState extends State<_ForwardPicker> {
   final _search = TextEditingController();
-  List<Map<String, dynamic>> _users = const [];
-
   @override
   void initState() {
     super.initState();
-    widget.account.loadUsers().then((users) {
-      if (mounted) setState(() => _users = users);
-    });
+    unawaited(widget.account.loadPeople());
   }
 
   @override
@@ -163,8 +159,11 @@ class _ForwardPickerState extends State<_ForwardPicker> {
     super.dispose();
   }
 
+  // Чаты и люди обновляются, пока окно открыто
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: widget.account, builder: (context, _) => _window(context));
+
+  Widget _window(BuildContext context) {
     final t = Tokens.of(context);
     final account = widget.account, me = account.userId;
     final q = _search.text.trim().toLowerCase();
@@ -172,7 +171,7 @@ class _ForwardPickerState extends State<_ForwardPicker> {
     final chats = [for (final c in account.chats) if (!c.secret && (q.isEmpty || c.title(me).toLowerCase().contains(q))) c];
     final direct = {for (final c in account.chats) if (c.type == 'direct' && !c.secret) (c.peer(me)?['id'] as num?)?.toInt()};
     final users = [
-      for (final u in _users)
+      for (final u in account.people)
         if ((u['id'] as num).toInt() != me &&
             u['rel'] != 'chat' &&
             !direct.contains((u['id'] as num).toInt()) &&

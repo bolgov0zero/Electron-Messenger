@@ -535,6 +535,8 @@ class AccountSession extends ChangeNotifier {
       ...s.user,
       for (final key in const ['server_name', 'server_id', 'workspaces', 'workspace_id', 'workspace_name'])
         if (r.map.containsKey(key)) key: r.map[key],
+      for (final key in const ['display_name', 'tag', 'is_admin', 'is_manager'])
+        if (r.map.containsKey(key)) key: r.map[key],
     };
     if (jsonEncode(next) == jsonEncode(s.user)) return;
     session = s.copyWith(user: next);
@@ -547,10 +549,12 @@ class AccountSession extends ChangeNotifier {
     if (!r.ok) return;
     final versions = r.map['v'] as Map<String, dynamic>? ?? const {};
     int version(String key) => (versions[key] as num?)?.toInt() ?? 0;
-    avatars = {
+    final next = {
       for (final id in (r.map['u'] as List? ?? const [])) 'u$id': version('u$id'),
       for (final id in (r.map['c'] as List? ?? const [])) 'c$id': version('c$id'),
     };
+    if (mapEquals(next, avatars)) return;
+    avatars = next;
     _notify();
   }
 
@@ -1044,7 +1048,10 @@ class AccountSession extends ChangeNotifier {
     return null;
   }
 
+  DateTime? _prefsAt;
+
   Future<void> loadPushPrefs() async {
+    _prefsAt = DateTime.now();
     final r = await request('GET', '/push/prefs');
     if (!r.ok) return;
     pushPrefs = r.map;
@@ -1475,6 +1482,9 @@ class AccountSession extends ChangeNotifier {
       _sendStatus();
       _socket?.retryNow();
       conversation?.looked();
+      // Тихие часы и показ текста могли поменять на телефоне
+      final asked = _prefsAt;
+      if (session != null && asked != null && DateTime.now().difference(asked) > const Duration(seconds: 30)) unawaited(loadPushPrefs());
     } else {
       _away = Timer(awayDelay, _sendStatus);
     }
@@ -1586,6 +1596,9 @@ class AccountSession extends ChangeNotifier {
     }
     if (type.startsWith('call_')) calls.onEvent(event);
     conversation?.apply(event);
+    _keepTail(type, event);
+    if (_listPending > 0 && const ['message', 'status_update', 'status_range', 'chat_limit'].contains(type)) _listStale = true;
+    if (type == 'status_update' || type == 'status_range') _markList(event);
     if (type == 'message') {
       final message = event['message'] as Map<String, dynamic>?;
       if (message == null) return;
@@ -1627,8 +1640,13 @@ class AccountSession extends ChangeNotifier {
         _stirred();
       }
     } else if (const ['user_created', 'user_updated', 'contacts_changed', 'directory_changed', 'presence_refresh'].contains(type)) {
+      if (type == 'user_updated') _renamed(event);
       unawaited(loadPeople());
       unawaited(loadSpaces());
+      // Как refreshDirectory в app.js: у нового в списке людей должны сразу быть точка «в сети» и фото
+      unawaited(loadMe());
+      unawaited(_loadPresence());
+      unawaited(_loadAvatars());
       _reloadSoon();
     } else if (type == 'force_update') {
       onForceUpdate?.call(event['downloadUrl'] as String?);
@@ -1653,23 +1671,111 @@ class AccountSession extends ChangeNotifier {
     _events.add(event);
   }
 
+  // ── События, которые меняют не только открытую переписку ──
+
+  /// Своё имя или тег сменили на другом устройстве или в админке.
+  void _renamed(Map<String, dynamic> event) {
+    final s = session;
+    if (s == null || (event['user_id'] as num?)?.toInt() != s.userId) return;
+    session = s.copyWith(user: {
+      ...s.user,
+      if (event['display_name'] is String) 'display_name': event['display_name'],
+      if (event.containsKey('tag')) 'tag': event['tag'],
+    });
+    unawaited(_saveSession());
+    _notify();
+  }
+
+  // Отметки, уже учтённые в списке: то же событие второй раз счётчик не растит
+  final _listMarks = <String>{};
+
+  /// «Доставлено» и «прочитано» — в галочку строки списка и темы (status_update и status_range в app.js).
+  void _markList(Map<String, dynamic> event) {
+    final single = event['message'];
+    final chatId = ((single is Map ? single['chat_id'] : event['chat_id']) as num?)?.toInt();
+    Chat mark(Chat chat) {
+      final last = chat.lastMessage, status = last?['status'];
+      if (chat.id != chatId || last == null) return chat;
+      final id = (last['id'] as num?)?.toInt() ?? 0;
+      if (single is Map) {
+        if (single['id'] != last['id'] || single['status'] == null) return chat;
+        return chat.copy({'last_message': {...last, 'status': single['status']}});
+      }
+      final from = (event['min_id'] as num?)?.toInt() ?? 0, to = (event['max_id'] as num?)?.toInt() ?? 0;
+      if (status is! Map<String, dynamic> || id < from || id > to || (last['sender_id'] as num?)?.toInt() != userId) return chat;
+      if (!_listMarks.add('${event['kind']}:${event['reader_id']}:$id')) return chat;
+      return chat.copy({'last_message': {...last, 'status': Conversation.bumpedStatus(status, event['kind'] == 'read')}});
+    }
+
+    var changed = false;
+    List<Chat> all(List<Chat> list) => [
+          for (final chat in list)
+            () {
+              final next = mark(chat);
+              changed |= !identical(next, chat);
+              return next;
+            }(),
+        ];
+    chats = all(chats);
+    for (final room in topics.keys.toList()) {
+      topics[room] = all(topics[room]!);
+    }
+    if (!changed) return;
+    _saveCache();
+    _notify();
+  }
+
+  /// Сохранённые хвосты чатов, которые сейчас не открыты, не должны отставать: их показывают до ответа сервера.
+  void _keepTail(String type, Map<String, dynamic> event) {
+    final s = session;
+    final message = event['message'];
+    final chatId = ((message is Map ? message['chat_id'] : event['chat_id']) as num?)?.toInt();
+    if (s == null || chatId == null || conversation?.chatId == chatId) return;
+    switch (type) {
+      case 'message':
+        if (message is Map<String, dynamic>) cache.pushTail(chatId, message, server: s.server, userId: s.userId);
+      case 'message_edited':
+        if (message is Map<String, dynamic>) cache.patchTail(chatId, message['id'], message, server: s.server, userId: s.userId);
+      case 'message_deleted':
+        cache.patchTail(chatId, event['message_id'], const {'deleted': 1, 'text': '', 'attachment': null}, server: s.server, userId: s.userId);
+      case 'status_update':
+        if (message is Map && message['status'] != null) cache.patchTail(chatId, message['id'], {'status': message['status']}, server: s.server, userId: s.userId);
+    }
+  }
+
   // Несколько событий подряд не должны перечитывать список столько же раз
   void _reloadSoon() {
     _reload?.cancel();
     _reload = Timer(const Duration(milliseconds: 300), () => unawaited(loadChats()));
   }
 
+  var _listRequest = 0, _listPending = 0;
+  /// Пока список шёл с сервера, пришло то, что его меняет: ответ мог этого ещё не знать.
+  var _listStale = false;
+
   Future<void> loadChats() async {
-    final r = await request('GET', '/chats');
+    final asked = ++_listRequest;
+    _listPending++;
+    _listStale = false;
+    // Фото группы и комнаты меняют без отдельного события (loadChats в app.js перечитывал их всегда)
+    unawaited(_loadAvatars());
+    final ApiResult r;
+    try {
+      r = await request('GET', '/chats');
+    } finally {
+      _listPending--;
+    }
     final data = r.data;
     final s = session;
-    if (!r.ok || data is! List || s == null) return;
+    // Начат более новый запрос — этот ответ уже не нужен
+    if (!r.ok || data is! List || s == null || asked != _listRequest) return;
     await secrets.open(s.userId);
     if (session == null) return;
     chats = [for (final c in data.cast<Map<String, dynamic>>()) if (!(Chat(c).secret && secrets.hidden(Chat(c).id))) Chat(c)];
     _saveCache();
     _watchMutes();
     _notify();
+    if (_listStale) _reloadSoon();
     // Комнаты, которой больше нет, не остаётся и на экране
     if (activeRoom != null && !chats.any((c) => c.id == activeRoom)) leaveRoom();
     topics.removeWhere((id, _) => !chats.any((c) => c.id == id && c.hasTopics));
@@ -1723,6 +1829,7 @@ class AccountSession extends ChangeNotifier {
     calls.reset();
     places.clear();
     topics.clear();
+    _listMarks.clear();
     activeRoom = null;
     blocked = {};
     blockedPeople = [];

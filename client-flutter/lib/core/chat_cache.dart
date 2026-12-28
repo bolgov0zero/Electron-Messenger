@@ -92,6 +92,21 @@ class ChatCache {
     _tailWrite ??= Timer(const Duration(milliseconds: 1500), flush);
   }
 
+  /// Новое сообщение чата, который сейчас не открыт: в сохранённый хвост (tailPush в app.js).
+  void pushTail(int chatId, Map<String, dynamic> message, {required String server, required int userId}) {
+    final kept = tail(chatId, server: server, userId: userId);
+    if (kept == null || kept.any((m) => m['id'] == message['id'])) return;
+    saveTail(chatId, [...kept, message], server: server, userId: userId);
+  }
+
+  /// Правка, удаление или новая отметка сообщения в сохранённом хвосте (tailPatch): иначе при открытии чата
+  /// мелькало бы то, чего уже нет.
+  void patchTail(int chatId, Object? id, Map<String, dynamic> changes, {required String server, required int userId}) {
+    final kept = tail(chatId, server: server, userId: userId);
+    if (kept == null || !kept.any((m) => m['id'] == id)) return;
+    saveTail(chatId, [for (final m in kept) m['id'] == id ? {...m, ...changes} : m], server: server, userId: userId);
+  }
+
   /// Забыть сохранённый хвост чата (историю стёрли).
   void dropTail(int chatId, {required String server, required int userId}) {
     if ((_readTails(server, userId)['chats'] as Map<String, dynamic>).remove('$chatId') != null) flush();

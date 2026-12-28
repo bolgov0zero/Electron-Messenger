@@ -205,6 +205,8 @@ class Conversation extends ChangeNotifier {
   var _loadingOlder = false, _loadingNewer = false;
   /// Растёт, когда показанный кусок истории заменён или урезан: ответ на запрос, отправленный раньше, уже не о нём.
   var _window = 0;
+  /// Идёт начальная загрузка, и пришло ли за это время изменение.
+  var _loadingPage = false, _missed = false;
   var _readSent = 0;
   var _disposed = false;
 
@@ -260,7 +262,10 @@ class Conversation extends ChangeNotifier {
   Future<void> load() async {
     final place = restore;
     final window = _window;
+    _loadingPage = true;
+    _missed = false;
     final page = await _fetch(place == null ? '&anchor=unread' : '&around=${place.id}');
+    _loadingPage = false;
     if (_disposed || window != _window) return;
     loading = false;
     if (page != null) {
@@ -271,6 +276,8 @@ class Conversation extends ChangeNotifier {
       _saveTail();
     }
     _changed();
+    // Пока страница шла, что-то поменялось (прочитали, исправили, удалили): в ней это могло ещё не отразиться
+    if (_missed && page != null && _raw.isNotEmpty) await _resync();
   }
 
   /// «Повторить» после неудачной загрузки.
@@ -335,6 +342,7 @@ class Conversation extends ChangeNotifier {
     for (var page = 0; page < 3; page++) {
       final r = await account.request('GET', '/messages/chat/$chatId?limit=200&after=$after');
       if (_disposed || window != _window || !r.ok) return;
+      if (r.map['pins'] is List) _pins = (r.map['pins'] as List).cast<Map<String, dynamic>>();
       final fresh = [for (final m in (r.map['messages'] as List? ?? const []).cast<Map<String, dynamic>>()) Message(m)];
       if (fresh.isEmpty) return;
       final byId = {for (final m in fresh) m.id: m};
@@ -345,7 +353,10 @@ class Conversation extends ChangeNotifier {
     }
   }
 
+  static const _changes = {'message_edited', 'message_deleted', 'forward_count', 'reaction_update', 'pins_updated', 'status_update', 'status_range', 'user_updated'};
+
   void apply(Map<String, dynamic> event) {
+    if (_loadingPage && _changes.contains(event['type'])) _missed = true;
     switch (event['type']) {
       case 'message':
         final m = Message(event['message'] as Map<String, dynamic>);
@@ -355,10 +366,31 @@ class Conversation extends ChangeNotifier {
       case 'message_edited':
         final m = Message(event['message'] as Map<String, dynamic>);
         if (m.chatId != chatId) return;
-        _raw = [for (final x in _raw) x.id == m.id ? x.merge(m.json) : x];
+        // Вместе с сообщением меняется и цитата в ответах на него (выбранный фрагмент остаётся как был)
+        _raw = [
+          for (final x in _raw)
+            x.id == m.id ? x.merge(m.json) : (x.replyTo == m.id ? x.merge({'reply_text': m.text}) : x)
+        ];
       case 'message_deleted':
         final id = (event['message_id'] as num?)?.toInt();
-        _raw = [for (final x in _raw) x.id == id ? x.merge({'deleted': 1, 'text': '', 'attachment': null}) : x];
+        _raw = [
+          for (final x in _raw)
+            x.id == id ? x.merge({'deleted': 1, 'text': '', 'attachment': null}) : (id != null && x.replyTo == id ? x.merge({'reply_deleted': 1}) : x)
+        ];
+      // Переименовали человека или сменили тег: подписи в открытой переписке
+      case 'user_updated':
+        final user = (event['user_id'] as num?)?.toInt(), name = event['display_name'] as String?;
+        if (user == null) return;
+        _raw = [
+          for (final x in _raw)
+            x.senderId != user && (x.json['reply_sender_id'] as num?)?.toInt() != user
+                ? x
+                : x.merge({
+                    if (x.senderId == user && name != null) 'sender_name': name,
+                    if (x.senderId == user && event.containsKey('tag')) 'sender_tag': event['tag'],
+                    if ((x.json['reply_sender_id'] as num?)?.toInt() == user && name != null) 'reply_sender_name': name,
+                  })
+        ];
       // Администратор стёр историю чата
       case 'chat_cleared':
         if ((event['chat_id'] as num?)?.toInt() != chatId) return;
@@ -404,13 +436,14 @@ class Conversation extends ChangeNotifier {
     _raw = [
       for (final m in _raw)
         if (m.id >= from && m.id <= to && m.senderId == account.userId && m.status != null && _applied.add('$kind:$reader:${m.id}'))
-          m.merge({'status': _bumped(m.status!, kind == 'read')})
+          m.merge({'status': bumpedStatus(m.status!, kind == 'read')})
         else
           m,
     ];
   }
 
-  static Map<String, dynamic> _bumped(Map<String, dynamic> status, bool read) {
+  /// Один читатель или получатель отметил сообщение: счётчики растут, но не больше числа получателей.
+  static Map<String, dynamic> bumpedStatus(Map<String, dynamic> status, bool read) {
     int n(String k) => (status[k] as num?)?.toInt() ?? 0;
     final total = n('total');
     final readCount = read ? (n('read') + 1).clamp(0, total) : n('read');

@@ -108,7 +108,6 @@ class Uploads extends ChangeNotifier {
     'video': (maxMb: 50, extensions: const ['mp4', 'mov', 'webm']),
     'file': (maxMb: 50, extensions: const []),
   };
-  var _loaded = false;
   var _next = 0;
 
   bool get empty => items.isEmpty;
@@ -168,11 +167,10 @@ class Uploads extends ChangeNotifier {
     }
   }
 
+  // Каждый раз заново: администратор меняет ограничения, а события об этом нет
   Future<void> _load() async {
-    if (_loaded) return;
     final r = await request('GET', '/upload/settings');
     if (!r.ok) return;
-    _loaded = true;
     UploadRule rule(String key) {
       final map = r.map[key] as Map<String, dynamic>? ?? const {};
       return (maxMb: (map['maxSizeMb'] as num?)?.toInt() ?? _rules[key]!.maxMb, extensions: (map['extensions'] as List?)?.cast<String>() ?? _rules[key]!.extensions);
@@ -385,7 +383,6 @@ class Uploads extends ChangeNotifier {
     }
     items.clear();
     sealedFor = null;
-    _loaded = false;
     notifyListeners();
   }
 }

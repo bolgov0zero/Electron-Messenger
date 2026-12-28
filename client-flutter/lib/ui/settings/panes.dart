@@ -105,6 +105,19 @@ class _ProfilePaneState extends State<ProfilePane> {
 
   AccountSession get account => widget.account;
 
+  /// Имя, что стоит в поле без правок человека.
+  late var _known = account.session?.displayName ?? '';
+
+  // Имя сменили на другом устройстве или в админке: нетронутое поле следует за ним, иначе «Сохранить» вернуло бы старое
+  @override
+  void didUpdateWidget(ProfilePane old) {
+    super.didUpdateWidget(old);
+    final current = account.session?.displayName ?? '';
+    if (current == _known) return;
+    if (_name.text == _known) _name.text = current;
+    _known = current;
+  }
+
   @override
   void dispose() {
     _name.dispose();
@@ -557,6 +570,8 @@ class _AppGroupState extends State<_AppGroup> {
   @override
   void initState() {
     super.initState();
+    // Уведомления могли настроить на телефоне
+    unawaited(widget.account.loadPushPrefs());
     unawaited(AppShell.current?.autostart().then((on) {
       if (mounted) setState(() => _autostart = on);
     }));

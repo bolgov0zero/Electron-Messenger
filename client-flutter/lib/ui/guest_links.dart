@@ -50,15 +50,22 @@ class _GuestLinksState extends State<_GuestLinks> {
   Timer? _tick, _revokeOff, _copiedOff;
   final _urlField = TextEditingController();
 
+  StreamSubscription<Map<String, dynamic>>? _events;
+
   @override
   void initState() {
     super.initState();
     unawaited(_load());
+    // Гость вошёл или вышел: сервер сообщает это участникам как «список чатов изменился»
+    _events = widget.account.events.listen((event) {
+      if (event['type'] == 'reload_chats') unawaited(_load());
+    });
     _tick = Timer.periodic(const Duration(seconds: 5), (_) => setState(() {}));
   }
 
   @override
   void dispose() {
+    unawaited(_events?.cancel());
     _tick?.cancel();
     _revokeOff?.cancel();
     _copiedOff?.cancel();
