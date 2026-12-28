@@ -3,7 +3,7 @@
 //   CHAT_SMOKE_SECONDS — через сколько секунд сохранить снимок (CHAT_SMOKE_SHOT) и выйти
 //   CHAT_SMOKE_THEME=light|dark — тема независимо от системной; снимок всегда с двойной плотностью
 //   CHAT_SMOKE_DO=menu:номер|reply:номер|edit:номер|forward:номер|delete:номер|jump:номер — действие в открытом чате
-//                |pop|drawer|reactions:номер|mention|search:слово|linkask|lprev|hover:x:y — панели и окна
+//                |pop|reactions:номер|mention|search:слово|linkask|lprev|hover:x:y — панели и окна
 //                |upmenu|upmenuon|fmtbar|fmttext|fmtprev|fmtempty|fmtplain|fmtlink|fmtstate|fmtspell|inmenu — форматирование
 //                |room:номер|topic:комната:тема|find:слово|filter:имя|ctx:номер|ctxmute:номер — список слева
 //                |tab:имя|settings:раздел — вкладки и настройки

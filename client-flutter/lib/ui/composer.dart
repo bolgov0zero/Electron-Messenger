@@ -27,6 +27,7 @@ import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
+import 'design/motion.dart';
 import 'design/tokens.dart';
 import 'chat_states.dart';
 import 'dialogs.dart';
@@ -46,23 +47,8 @@ String messageSnippet(Message message) {
   return mime.startsWith('image/') ? '📷 Фото' : (mime.startsWith('video/') ? '🎬 Видео' : '📎 ${a['name'] ?? 'Файл'}');
 }
 
-/// Боковая панель смайлов: живёт рядом с перепиской и вставляет в поле открытого чата.
-class EmojiDrawer extends ChangeNotifier {
-  var open = false;
-  void Function(String emoji)? insert;
-  /// Отправить выбранную GIF в открытый чат.
-  void Function(Map<String, dynamic> attachment)? sendGif;
-
-  void toggle() => set(!open);
-  void set(bool value) {
-    if (open == value) return;
-    open = value;
-    notifyListeners();
-  }
-}
-
 class Composer extends StatefulWidget {
-  const Composer({super.key, required this.account, required this.chatId, this.conversation, this.members = const [], this.mentions = const {}, this.drawer, this.note});
+  const Composer({super.key, required this.account, required this.chatId, this.conversation, this.members = const [], this.mentions = const {}, this.note});
 
   /// Подсказка над полем: сколько сообщений без ответа уже отправлено.
   final String? note;
@@ -74,7 +60,6 @@ class Composer extends StatefulWidget {
   final List<Map<String, dynamic>> members;
   /// Имя или логин участника → цвет подсветки: для превью.
   final Map<String, String> mentions;
-  final EmojiDrawer? drawer;
 
   @override
   State<Composer> createState() => ComposerState();
@@ -85,7 +70,7 @@ class ComposerState extends State<Composer> {
   var _markup = '';
 
   // Меню «+», панель форматирования и превью; в другой чат не переходят
-  final _upMenu = OverlayPortalController();
+  final _upMenu = PopPortal();
   final _plus = LayerLink();
   var _formatting = false, _previewing = false;
   // Две строки и больше: отступы поля меньше
@@ -114,11 +99,9 @@ class ComposerState extends State<Composer> {
   });
 
   final _pill = LayerLink();
-  final _popup = OverlayPortalController();
-  final _mentions = OverlayPortalController();
-  Timer? _openTimer, _closeTimer;
+  final _popup = PopPortal();
+  final _mentions = PopPortal();
   final _popupSearch = FocusNode();
-  var _overPopup = false, _overButton = false;
 
   // Карточка набранной ссылки (Fmt.linkWatch)
   String? _lastUrl, _dismissedUrl;
@@ -139,8 +122,6 @@ class ComposerState extends State<Composer> {
     _doc.focus();
     conversation?.addListener(_modeChanged);
     widget.account.uploads.addListener(_uploaded);
-    widget.drawer?.insert = insert;
-    widget.drawer?.sendGif = sendGif;
     _voice.addListener(_voiceChanged);
     _lifecycle;
     HardwareKeyboard.instance.addHandler(_escape);
@@ -164,12 +145,11 @@ class ComposerState extends State<Composer> {
     _voice.dispose();
     _voicePing?.cancel();
     _hintTimer?.cancel();
-    if (widget.drawer?.insert == insert) widget.drawer?.insert = null;
-    if (widget.drawer?.sendGif == sendGif) widget.drawer?.sendGif = null;
-    _openTimer?.cancel();
-    _closeTimer?.cancel();
     _previewTimer?.cancel();
     _popupSearch.dispose();
+    _popup.dispose();
+    _mentions.dispose();
+    _upMenu.dispose();
     _doc.dispose();
     super.dispose();
   }
@@ -397,10 +377,6 @@ class ComposerState extends State<Composer> {
       _doc.focus();
       return true;
     }
-    if (widget.drawer?.open ?? false) {
-      widget.drawer!.set(false);
-      return true;
-    }
     return false;
   }
 
@@ -489,33 +465,11 @@ class ComposerState extends State<Composer> {
 
   // ── Панель смайлов ──
 
-  void _hoverButton(bool over) {
-    _overButton = over;
-    _openTimer?.cancel();
-    if (over) {
-      _closeTimer?.cancel();
-      if (_popup.isShowing || (widget.drawer?.open ?? false)) return;
-      _openTimer = Timer(const Duration(milliseconds: 140), () {
-        if (mounted) setState(_popup.show);
-      });
-    } else {
-      _closeSoon();
-    }
-  }
-
-  // Панель живёт, пока указатель над кнопкой или над ней, либо пока в её поиске стоит курсор
-  void _closeSoon() {
-    _closeTimer?.cancel();
-    _closeTimer = Timer(const Duration(milliseconds: 300), () {
-      if (!mounted || _overButton || _overPopup || _popupSearch.hasFocus || !_popup.isShowing) return;
-      setState(_popup.hide);
-    });
-  }
-
+  // Только по щелчку: наведение на значок ничего не открывает
   void _clickSmile() {
-    _openTimer?.cancel();
-    if (_popup.isShowing) setState(_popup.hide);
-    widget.drawer?.toggle();
+    final open = !_popup.isShowing;
+    setState(_popup.toggle);
+    if (!open) _doc.focus();
   }
 
   // Начали отвечать, пересылать или править — поле получает фокус, а при правке и текст сообщения
@@ -736,7 +690,9 @@ class ComposerState extends State<Composer> {
           targetAnchor: Alignment.bottomLeft,
           followerAnchor: Alignment.bottomLeft,
           offset: const Offset(0, -64),
-          child: TapRegion(
+          child: _upMenu.wrap(
+            origin: Alignment.bottomLeft,
+            TapRegion(
             groupId: _upMenu,
             onTapOutside: (_) => setState(_upMenu.hide),
             child: UpMenu(
@@ -752,6 +708,7 @@ class ComposerState extends State<Composer> {
                 });
                 if (_formatting) _doc.focus();
               },
+            ),
             ),
           ),
         ),
@@ -848,6 +805,8 @@ class ComposerState extends State<Composer> {
   Widget _mentionList(BuildContext context) {
     final t = Tokens.of(context);
     final width = min(280.0, _pill.leaderSize?.width ?? 280);
+    // Своя копия: пока список догасает, набранное уже могло его опустошить
+    final suggested = _suggested;
     return Positioned(
       width: width,
       child: CompositedTransformFollower(
@@ -855,7 +814,10 @@ class ComposerState extends State<Composer> {
         targetAnchor: Alignment.topLeft,
         followerAnchor: Alignment.bottomLeft,
         offset: const Offset(0, -6),
-        child: Material(
+        child: _mentions.wrap(
+          origin: Alignment.bottomLeft,
+          shift: const Offset(0, 4),
+          Material(
           type: MaterialType.transparency,
           child: Container(
             constraints: const BoxConstraints(maxHeight: 264),
@@ -865,9 +827,9 @@ class ComposerState extends State<Composer> {
               shrinkWrap: true,
               padding: EdgeInsets.zero,
               itemExtent: 44,
-              itemCount: _suggested.length,
+              itemCount: suggested.length,
               itemBuilder: (context, i) {
-                final m = _suggested[i];
+                final m = suggested[i];
                 final id = (m['id'] as num?)?.toInt() ?? 0;
                 return Hover(
                   onTap: () => _take(m),
@@ -895,6 +857,7 @@ class ComposerState extends State<Composer> {
               },
             ),
           ),
+          ),
         ),
       ),
     );
@@ -913,45 +876,25 @@ class ComposerState extends State<Composer> {
         followerAnchor: Alignment.bottomRight,
         // Правый край кнопки — в 62 точках от края ряда; панель на 4 точки правее
         offset: const Offset(-58, -8),
-        child: TapRegion(
-          onTapOutside: (_) {
-            if (!_overButton && _popup.isShowing) setState(_popup.hide);
-          },
-          child: MouseRegion(
-            onEnter: (_) {
-              _overPopup = true;
-              _closeTimer?.cancel();
+        child: _popup.wrap(
+          origin: Alignment.bottomRight,
+          shift: const Offset(0, 6),
+          TapRegion(
+            groupId: _popup,
+            onTapOutside: (_) {
+              if (_popup.isShowing) setState(_popup.hide);
             },
-            onExit: (_) {
-              _overPopup = false;
-              _closeSoon();
-            },
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: 1),
-              duration: const Duration(milliseconds: 160),
-              curve: const Cubic(.22, 1, .36, 1),
-              builder: (context, v, child) => Opacity(
-                opacity: v,
-                child: Transform.translate(offset: Offset(0, 6 * (1 - v)), child: Transform.scale(scale: .94 + .06 * v, alignment: Alignment.bottomRight, child: child)),
-              ),
-              child: Material(
-                type: MaterialType.transparency,
-                child: Container(
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(22), boxShadow: t.popShadow),
-                  child: EmojiPicker(
-                    account: widget.account,
-                    searchFocus: _popupSearch,
-                    onPick: insert,
-                    gif: _gifAllowed ? widget.account.gif : null,
-                    onGif: sendGif,
-                    onDock: widget.drawer == null
-                        ? null
-                        : () {
-                            setState(_popup.hide);
-                            widget.drawer!.set(true);
-                          },
-                  ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: Container(
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(22), boxShadow: t.popShadow),
+                child: EmojiPicker(
+                  account: widget.account,
+                  searchFocus: _popupSearch,
+                  onPick: insert,
+                  gif: _gifAllowed ? widget.account.gif : null,
+                  onGif: sendGif,
                 ),
               ),
             ),
@@ -1014,10 +957,10 @@ class ComposerState extends State<Composer> {
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
       decoration: BoxDecoration(color: t.sideBg, boxShadow: t.barShadowUp),
       child: OverlayPortal(
-        controller: _mentions,
+        controller: _mentions.controller,
         overlayChildBuilder: _mentionList,
         child: OverlayPortal(
-          controller: _popup,
+          controller: _popup.controller,
           overlayChildBuilder: _emojiPopup,
           child: CompositedTransformTarget(
             link: _pill,
@@ -1029,7 +972,7 @@ class ComposerState extends State<Composer> {
             opacity: !_voice.active ? 1 : (_voice.locked ? .35 : 0),
             duration: const Duration(milliseconds: 250),
             child: OverlayPortal(
-          controller: _upMenu,
+          controller: _upMenu.controller,
           overlayChildBuilder: _upMenuOverlay,
           child: CompositedTransformTarget(
             link: _plus,
@@ -1094,10 +1037,10 @@ class ComposerState extends State<Composer> {
                 ),
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
-                  child: MouseRegion(
+                  // Щелчок по значку не считается щелчком мимо панели
+                  child: TapRegion(
                     key: const ValueKey('smile-button'),
-                    onEnter: (_) => _hoverButton(true),
-                    onExit: (_) => _hoverButton(false),
+                    groupId: _popup,
                     child: IconBtn(quiet: true, icon: (color) => Ic(AppIcon.smile, size: 18, color: color), onTap: _clickSmile),
                   ),
                 ),

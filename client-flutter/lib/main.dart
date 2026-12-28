@@ -33,13 +33,14 @@ import 'platform/system_info.dart';
 import 'smoke.dart';
 import 'ui/app.dart';
 import 'ui/design/emoji.dart';
+import 'ui/design/motion.dart';
 
 // Держит замок, пока приложение живёт. Именно список: переменную, которую никто не читает, релизная сборка
 // выбрасывает — файл закрывался сборщиком мусора, замок снимался и запускалась вторая копия
 final _held = <RandomAccessFile>[];
 
 Future<void> main(List<String> args) async {
-  WidgetsFlutterBinding.ensureInitialized();
+  AppBinding.ensure();
   // Окна звонка запускают тот же main: у них свои связь и память, ни замка, ни учётных записей им не нужно
   switch (await subWindowKind()) {
     case callWindowKind:

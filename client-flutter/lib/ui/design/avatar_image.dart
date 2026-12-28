@@ -1,6 +1,6 @@
 // Аватарка, готовая к выводу пиксель в пиксель: фото уменьшено усреднением до нужного размера (или вместо него
-// градиент с буквами), край и тёмная рамка посчитаны по точкам. Уменьшать 256×256 в 5 раз и резать круг при
-// выводе выходит мыльно и ступеньками.
+// градиент с буквами), край посчитан по точкам. Уменьшать 256×256 в 5 раз и резать круг при выводе выходит
+// мыльно и ступеньками. Обводки по краю нет: с ней он выглядит размытым.
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -10,9 +10,6 @@ import 'package:flutter/painting.dart';
 
 import '../../core/media_cache.dart';
 import 'tokens.dart';
-
-/// Рамка по краю, толщиной в точку интерфейса.
-const avatarRing = Color(0x59000000);
 
 const _fine = 4;
 
@@ -62,7 +59,7 @@ class AvatarImage extends ImageProvider<AvatarImage> {
       (rgba, width, height) = (data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), source.width, source.height);
       source.dispose();
     }
-    final pixels = avatarPixels(rgba, width, height, side: side, radius: radius, ring: dpr, from: from, to: to);
+    final pixels = avatarPixels(rgba, width, height, side: side, radius: radius, from: from, to: to);
     if (address == null && letters.isNotEmpty) centerInk(pixels, side, await _letters(), side * _fine);
     final done = Completer<ui.Image>();
     ui.decodeImageFromPixels(pixels, side, side, ui.PixelFormat.rgba8888, done.complete);
@@ -100,10 +97,10 @@ class AvatarImage extends ImageProvider<AvatarImage> {
   int get hashCode => Object.hash(url, letters, fontSize, side, radius, dpr, from, to);
 }
 
-/// Середина картинки [rgba] (как BoxFit.cover), уменьшенная до [side]×[side]: круг или скруглённый квадрат
-/// с рамкой шириной [ring] пикселей. Цвета на выходе умножены на прозрачность.
+/// Середина картинки [rgba] (как BoxFit.cover), уменьшенная до [side]×[side]: круг или скруглённый квадрат.
+/// Цвета на выходе умножены на прозрачность.
 Uint8List avatarPixels(Uint8List rgba, int width, int height,
-    {required int side, required double radius, required double ring, required Color from, required Color to}) {
+    {required int side, required double radius, required Color from, required Color to}) {
   final short = math.min(width, height);
   final left = (width - short) / 2, top = (height - short) / 2, step = short / side;
   final out = Uint8List(side * side * 4);
@@ -121,20 +118,16 @@ Uint8List avatarPixels(Uint8List rgba, int width, int height,
     for (var x = 0; x < side; x++) {
       final center = edge(x + .5, y + .5);
       if (center > 1) continue; // целиком снаружи
-      var cover = 1.0, rim = 0.0;
-      if (center > -ring - 1) {
-        var inside = 0, onRing = 0;
+      var cover = 1.0;
+      if (center > -1) {
+        var inside = 0;
         for (var j = 0; j < k; j++) {
           for (var i = 0; i < k; i++) {
-            final d = edge(x + (i + .5) / k, y + (j + .5) / k);
-            if (d > 0) continue;
-            inside++;
-            if (d > -ring) onRing++;
+            if (edge(x + (i + .5) / k, y + (j + .5) / k) <= 0) inside++;
           }
         }
         if (inside == 0) continue;
         cover = inside / (k * k);
-        rim = onRing / inside;
       }
       // Среднее по всем пикселям источника под этим пикселем, с долями по краям
       final x0 = left + x * step, x1 = x0 + step;
@@ -153,8 +146,7 @@ Uint8List avatarPixels(Uint8List rgba, int width, int height,
         }
       }
       final t = (x + y + 1) / (2 * side), solid = alpha / area;
-      final shade = 1 - rim * avatarRing.a;
-      int channel(double sum, double a, double b) => ((sum / area + 255 * (a + (b - a) * t) * (1 - solid)) * shade * cover).round().clamp(0, 255);
+      int channel(double sum, double a, double b) => ((sum / area + 255 * (a + (b - a) * t) * (1 - solid)) * cover).round().clamp(0, 255);
       final at = (y * side + x) * 4;
       out[at] = channel(red, from.r, to.r);
       out[at + 1] = channel(green, from.g, to.g);

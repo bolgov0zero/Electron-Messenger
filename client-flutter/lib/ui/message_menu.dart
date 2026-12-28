@@ -81,7 +81,7 @@ class MessageMenuState extends State<MessageMenu> with TickerProviderStateMixin 
   static const _minWidth = 192.0, _capsuleWidth = 293.0, _capsuleHeight = 46.0, _gap = 6.0, _pickerWidth = 312.0, _pickerHeight = 352.0;
 
   late final _open = AnimationController(vsync: this, duration: const Duration(milliseconds: 400))..forward();
-  late final _close = AnimationController(vsync: this, duration: const Duration(milliseconds: 380));
+  late final _close = AnimationController(vsync: this, duration: const Duration(milliseconds: 200));
   var _closing = false;
   // Капсула развёрнута в полную панель смайлов
   var _expanded = false;
@@ -140,14 +140,14 @@ class MessageMenuState extends State<MessageMenu> with TickerProviderStateMixin 
       animation: Listenable.merge([_open, _close]),
       builder: (context, _) {
         final open = _open.value, close = _close.value;
-        // Затемнение: .25 с появление, .35 с уход
-        final double scrim = _closing ? 1 - (close * 380 / 350).clamp(0.0, 1.0) : (open * 400 / 250).clamp(0.0, 1.0);
+        // Затемнение: .25 с появление; уход быстрее — всё закрытие за .2 с
+        final double scrim = _closing ? 1 - close : (open * 400 / 250).clamp(0.0, 1.0);
         final move = const Cubic(.32, .72, 0, 1).transform(_closing ? close : min(open * 400 / 380, 1.0));
         final offset = _closing ? -shift * move : -shift * (1 - move);
         final pop = _closing
-            ? 1 - .4 * Curves.easeIn.transform(min(close * 380 / 220, 1.0))
+            ? 1 - .4 * Curves.easeIn.transform(min(close * 200 / 140, 1.0))
             : .6 + .4 * const Cubic(.22, 1, .36, 1).transform(open);
-        final double fade = _closing ? 1 - (close * 380 / 220).clamp(0.0, 1.0) : (open * 400 / 200).clamp(0.0, 1.0);
+        final double fade = _closing ? 1 - (close * 200 / 140).clamp(0.0, 1.0) : (open * 400 / 200).clamp(0.0, 1.0);
         final base = t.dark ? const Color(0x80000000) : const Color(0x52281C10);
 
         Widget popped(Widget child, Alignment origin) =>

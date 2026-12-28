@@ -148,26 +148,28 @@ B.nav = {
     hideKb();
     var top = this.stack.pop(), under = this.top().el;
     top.el.classList.remove('drag'); under.classList.remove('drag'); void top.el.offsetWidth;
-    if (top.el.classList.contains('tm-fade')) top.el.style.opacity = '0'; else top.el.style.transform = 'translateX(100%)';
+    // Уведённый пальцем экран доезжает до конца, остальные «проступающие» гаснут на месте
+    if (top.el.classList.contains('tm-fade') && !top.el.style.transform) top.el.style.opacity = '0'; else top.el.style.transform = 'translateX(100%)';
     under.style.transform = ''; under.classList.remove('under', 'tm-still');
     setTimeout(function () { top.el.remove(); }, 460);
     B.bus.emit('nav:changed', { popped: top.el });
   },
   popToRoot: function () { while (this.stack.length > 1) this.pop(); },
-  // Свайп назад от левого края: верхняя страница едет за пальцем, нижняя — следом с параллаксом
+  // Свайп назад от левого края (на экране тем комнаты — с любого места): верхняя страница едет за пальцем, нижняя — следом с параллаксом
   _gesture: function (host) {
     var G = null, N = this;
     host.addEventListener('pointerdown', function (e) {
       if (N.stack.length < 2 || e.target.closest('input,textarea') || (e.pointerType === 'mouse' && e.button !== 0)) return;
-      var r = phone.getBoundingClientRect(); if ((e.clientX - r.left) / sc > 24) return;
-      G = { x: e.clientX, y: e.clientY, id: e.pointerId, m: 0, t: performance.now() };
+      var r = phone.getBoundingClientRect(), any = !!N.top().el.dataset.room; if (!any && (e.clientX - r.left) / sc > 24) return;
+      G = { x: e.clientX, y: e.clientY, id: e.pointerId, m: 0, t: performance.now(), any: any };
     });
     host.addEventListener('pointermove', function (e) {
       if (!G || e.pointerId !== G.id) return;
       var dx = (e.clientX - G.x) / sc, dy = (e.clientY - G.y) / sc;
       if (!G.m) {
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-        if (!(dx > 0 && Math.abs(dx) > Math.abs(dy))) { G = null; return; }
+        // С середины экрана жест должен быть заметно горизонтальным, чтобы не спорить с прокруткой списка
+        if (!(dx > 0 && Math.abs(dx) > Math.abs(dy) * (G.any ? 1.3 : 1))) { G = null; return; }
         G.m = 1; G.top = N.top().el; G.und = N.stack[N.stack.length - 2].el; G.top.classList.add('drag'); G.und.classList.add('drag');
         try { host.setPointerCapture(e.pointerId); } catch (_) {}
       }

@@ -15,11 +15,13 @@ import '../core/media_cache.dart';
 import '../core/secret_chats.dart';
 import '../platform/open_url.dart';
 import 'cached_image.dart';
+import 'design/motion.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart' show Line;
 import 'design/icons.dart';
 import 'design/tokens.dart';
 import 'dialogs.dart';
+import 'viewer.dart';
 
 const _playIcon = AppIcon('<polygon points="6 3 20 12 6 21 6 3" fill="currentColor"/>');
 const _pauseIcon = AppIcon('<rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor"/>');
@@ -137,8 +139,14 @@ class _MediaBlockState extends State<MediaBlock> {
         cursor: SystemMouseCursors.zoomIn,
         child: Listener(
           onPointerDown: (_) => widget.claim(),
-          child: GestureDetector(
-            onTap: () => widget.onOpen(a),
+          child: Builder(builder: (context) => GestureDetector(
+            onTap: () {
+              // Просмотр вырастет из этой плитки
+              if (url != null && !a.isVideo) {
+                ViewerOrigin.tapped(context, ResizeImage(attImage(widget.account, a, url), width: (max(width, height) * density * 1.5).round()), size: _sizeOf(a));
+              }
+              widget.onOpen(a);
+            },
             child: Container(
               width: width,
               height: height,
@@ -148,6 +156,7 @@ class _MediaBlockState extends State<MediaBlock> {
                   Image(
                       image: ResizeImage(attImage(widget.account, a, url), width: (max(width, height) * density * 1.5).round()),
                       fit: BoxFit.cover,
+                      frameBuilder: fadeLoaded,
                       gaplessPlayback: true,
                       filterQuality: FilterQuality.medium,
                       errorBuilder: (_, _, _) => const SizedBox()),
@@ -167,7 +176,7 @@ class _MediaBlockState extends State<MediaBlock> {
                   ),
               ]),
             ),
-          ),
+          )),
         ),
       ),
     );
@@ -521,7 +530,7 @@ class GifBlock extends StatelessWidget {
       color: t.hover,
       child: Stack(fit: StackFit.expand, children: [
         if (url != null && url.scheme == 'https')
-          Image(image: CachedImage('$url', MediaKind.gif), fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => off)
+          Image(image: CachedImage('$url', MediaKind.gif), fit: BoxFit.cover, frameBuilder: fadeLoaded, gaplessPlayback: true, errorBuilder: (_, _, _) => off)
         else
           off,
         Positioned(

@@ -11,6 +11,7 @@ import 'chat_row.dart' show ChatAvatar;
 import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
+import 'design/motion.dart';
 import 'design/tokens.dart';
 
 Future<T?> _modal<T>(BuildContext context, Widget Function(BuildContext context) builder) => showGeneralDialog<T>(
@@ -291,7 +292,10 @@ void showActionToast(BuildContext context, String text) {
   _toastTimer?.cancel();
   _toast?.remove();
   final overlay = Overlay.of(context, rootOverlay: true);
-  final entry = _toast = OverlayEntry(builder: (context) {
+  // Выезжает сверху и так же уезжает, как плашка «Нет соединения»
+  final shown = ValueNotifier(true);
+  late final OverlayEntry entry;
+  entry = _toast = OverlayEntry(builder: (context) {
     final t = Tokens.of(context);
     return Positioned(
       top: 16,
@@ -301,19 +305,30 @@ void showActionToast(BuildContext context, String text) {
         child: Material(
           type: MaterialType.transparency,
           child: Center(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-            decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(12), boxShadow: t.popShadow),
-            child: Text(text, style: uiText(13, 600, t.text, line: 17), textScaler: TextScaler.noScaling),
-          ),
+            child: ValueListenableBuilder(
+              valueListenable: shown,
+              builder: (context, value, _) => Pop(
+                shown: value,
+                from: 1,
+                shift: const Offset(0, -44),
+                enter: const Duration(milliseconds: 320),
+                exit: const Duration(milliseconds: 220),
+                onGone: () {
+                  entry.remove();
+                  if (_toast == entry) _toast = null;
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+                  decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(12), boxShadow: t.popShadow),
+                  child: Text(text, style: uiText(13, 600, t.text, line: 17), textScaler: TextScaler.noScaling),
+                ),
+              ),
+            ),
           ),
         ),
       ),
     );
   });
   overlay.insert(entry);
-  _toastTimer = Timer(const Duration(milliseconds: 2500), () {
-    entry.remove();
-    if (_toast == entry) _toast = null;
-  });
+  _toastTimer = Timer(const Duration(milliseconds: 2500), () => shown.value = false);
 }

@@ -24,6 +24,7 @@ import 'design/avatar.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
+import 'design/motion.dart';
 import 'design/secret_dust.dart';
 import 'design/tokens.dart';
 
@@ -139,12 +140,16 @@ class MessageRow extends StatefulWidget {
     this.highlight = 0,
     this.mentions = const {},
     this.search,
+    this.fresh = const {},
   });
 
   /// Кого можно упомянуть в этом чате: имя или логин → цвет.
   final Map<String, String> mentions;
   /// Что подсвечивать по поиску в чате; [current] — это найденное выбрано.
   final ({List<String> terms, bool current})? search;
+
+  /// Реакции, поставленные только что.
+  final Set<String> fresh;
 
   final AccountSession account;
   final Message message;
@@ -225,6 +230,7 @@ class _MessageRowState extends State<MessageRow> {
               onSelection: (text) => _selected = text,
               mentions: widget.mentions,
               search: widget.search,
+              fresh: widget.fresh,
             ),
           );
           final column = Column(crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start, children: [
@@ -309,8 +315,10 @@ class _Bubble extends StatelessWidget {
     this.highlight = 0,
     this.mentions = const {},
     this.search,
+    this.fresh = const {},
   });
 
+  final Set<String> fresh;
   final Map<String, String> mentions;
   final ({List<String> terms, bool current})? search;
   final AccountSession account;
@@ -374,19 +382,25 @@ class _Bubble extends StatelessWidget {
     final forward = message.forward;
     final emojiOnly = !deleted && message.attachment == null && message.replyTo == null && forward == null && isEmojiOnly(message.text);
     final reactions = message.reactions;
+    // Новая реакция выпрыгивает, смена числа подбрасывает — как у счётчиков непрочитанного
     Widget chips({bool card = false, bool overlay = false}) => Wrap(spacing: 4, runSpacing: 4, children: [
           for (final r in reactions)
-            _ReactionChip(
-              reaction: r,
-              mine: r.users.contains(account.userId),
-              ownBubble: mine,
-              card: card,
-              overlay: overlay,
-              onTap: actions == null
-                  ? null
-                  : () => actions!.react(message.id, r.emoji),
-              claim: claim,
-              who: actions == null ? null : (account: account, messageId: message.id),
+            PopBadge(
+              key: ValueKey(r.emoji),
+              label: '${r.count}',
+              appear: fresh.contains(r.emoji),
+              builder: (_) => _ReactionChip(
+                reaction: r,
+                mine: r.users.contains(account.userId),
+                ownBubble: mine,
+                card: card,
+                overlay: overlay,
+                onTap: actions == null
+                    ? null
+                    : () => actions!.react(message.id, r.emoji),
+                claim: claim,
+                who: actions == null ? null : (account: account, messageId: message.id),
+              ),
             ),
         ]);
 
@@ -1363,7 +1377,7 @@ class _LinkCard extends StatelessWidget {
                 aspectRatio: 16 / 9,
                 child: ColoredBox(
                   color: t.hover,
-                  child: Image(image: CachedImage(image.toString(), MediaKind.other, MediaTier.small),
+                  child: Image(frameBuilder: fadeLoaded, image: CachedImage(image.toString(), MediaKind.other, MediaTier.small),
                       fit: BoxFit.cover, filterQuality: FilterQuality.medium, gaplessPlayback: true, errorBuilder: (_, _, _) => const SizedBox.shrink()),
                 ),
               ),

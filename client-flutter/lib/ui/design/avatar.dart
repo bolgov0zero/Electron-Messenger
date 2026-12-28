@@ -67,17 +67,27 @@ class Avatar extends StatelessWidget {
           ),
         );
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    // Картинка уже нужного размера и со своим краем: при выводе её не режем и не масштабируем
-    Widget drawn(String? address, {required Widget fallback, Widget Function()? broken}) => PixelSnap(
-          dpr: dpr,
-          child: Image(
-            image: AvatarImage(address,
-                side: (size * dpr).round(), radius: corner * dpr, dpr: dpr, from: from, to: to, letters: address == null && icon == null ? letters : '', fontSize: address == null ? fontSize : 0),
-            fit: BoxFit.contain,
-            filterQuality: FilterQuality.low,
-            gaplessPlayback: true,
-            frameBuilder: (_, child, frame, _) => frame == null ? fallback : child,
-            errorBuilder: (_, _, _) => broken?.call() ?? fallback,
+    // Картинка уже нужного размера и со своим краем: при выводе её не режем и не масштабируем.
+    // На 125 % 18 точек — это 22,5 пикселя: выводим целые 23, а не тянем их в 22,5 — иначе край идёт ступеньками
+    final side = (size * dpr).round(), exact = side / dpr;
+    Widget drawn(String? address, {required Widget fallback, Widget Function()? broken}) => OverflowBox(
+          minWidth: exact,
+          maxWidth: exact,
+          minHeight: exact,
+          maxHeight: exact,
+          child: PixelSnap(
+            dpr: dpr,
+            child: Image(
+              image: AvatarImage(address,
+                  side: side, radius: corner * side / size, dpr: dpr, from: from, to: to, letters: address == null && icon == null ? letters : '', fontSize: address == null ? fontSize : 0),
+              width: exact,
+              height: exact,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.low,
+              gaplessPlayback: true,
+              frameBuilder: (_, child, frame, _) => frame == null ? fallback : child,
+              errorBuilder: (_, _, _) => broken?.call() ?? fallback,
+            ),
           ),
         );
     // Без фото: тот же край, буквы внутри картинки; значок остаётся отдельным поверх

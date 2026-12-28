@@ -4,6 +4,10 @@
 /* «Каскад» и «Колонка»: экран проступает на месте, а не выезжает сбоку */
 .page.tm-fade { transition: opacity .24s ease, transform .45s var(--gl-ease); }
 .page.tm-fade.enter { transform: none; opacity: 0; }
+/* Пока ведут пальцем, экран идёт за ним без задержки */
+.page.tm-fade.drag { transition: none; }
+/* Экран тем: вверх и вниз листает браузер, вбок — наш свайп назад. Без этого браузер забирает жест себе, и экран дёргается назад */
+.page[data-room], .page[data-room] .scroll, .tm-col, .tm-main { touch-action: pan-y; }
 .page.under.tm-still { transform: none; }
 
 /* «Каскад»: темы встают по очереди */

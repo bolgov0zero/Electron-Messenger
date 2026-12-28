@@ -48,15 +48,38 @@ class ViewerItem {
 
 enum ViewerAction { forward, delete }
 
+/// Миниатюра, по которой нажали: фото вырастает из неё и в неё же уезжает.
+class ViewerOrigin {
+  ViewerOrigin._(this.rect, this.preview, this.size);
+
+  /// Где миниатюра в окне, что на ней и каков размер самого снимка, если известен.
+  final Rect rect;
+  final ImageProvider preview;
+  final Size? size;
+
+  /// Для ближайшего [showViewer]: нажатая миниатюра кладёт себя сюда.
+  static ViewerOrigin? next;
+
+  static void tapped(BuildContext tile, ImageProvider preview, {Size? size}) {
+    final box = tile.findRenderObject() as RenderBox?;
+    final space = Navigator.of(tile, rootNavigator: true).overlay?.context.findRenderObject();
+    next = box == null || !box.hasSize || space == null ? null : ViewerOrigin._(box.localToGlobal(Offset.zero, ancestor: space) & box.size, preview, size);
+  }
+}
+
 /// Что пользователь выбрал в просмотре; null — просто закрыл.
-Future<({ViewerAction action, ViewerItem item})?> showViewer(BuildContext context, List<ViewerItem> items, int index) =>
-    Navigator.of(context, rootNavigator: true).push(PageRouteBuilder(
-      opaque: false,
-      transitionDuration: const Duration(milliseconds: 150),
-      reverseTransitionDuration: const Duration(milliseconds: 150),
-      pageBuilder: (context, _, _) => _Viewer(items: items, index: index),
-      transitionsBuilder: (context, animation, _, child) => FadeTransition(opacity: animation, child: child),
-    ));
+Future<({ViewerAction action, ViewerItem item})?> showViewer(BuildContext context, List<ViewerItem> items, int index) {
+  // Ролик не летит из кадра-превью: у него своя рамка
+  final origin = items[index].video ? null : ViewerOrigin.next;
+  ViewerOrigin.next = null;
+  return Navigator.of(context, rootNavigator: true).push(PageRouteBuilder(
+    opaque: false,
+    transitionDuration: Duration(milliseconds: origin == null ? 150 : 240),
+    reverseTransitionDuration: Duration(milliseconds: origin == null ? 150 : 200),
+    pageBuilder: (context, _, _) => _Viewer(items: items, index: index, origin: origin),
+    transitionsBuilder: (context, animation, _, child) => FadeTransition(opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut), child: child),
+  ));
+}
 
 const _chevronLeft = AppIcon('<path d="m15 18-6-6 6-6"/>', stroke: 2.2);
 const _chevronRight = AppIcon('<path d="m9 18 6-6-6-6"/>', stroke: 2.2);
@@ -72,7 +95,9 @@ const _zoomIn = AppIcon('<circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65"
 const _fill = Color(0x24FFFFFF), _fillHover = Color(0x42FFFFFF);
 
 class _Viewer extends StatefulWidget {
-  const _Viewer({required this.items, required this.index});
+  const _Viewer({required this.items, required this.index, this.origin});
+
+  final ViewerOrigin? origin;
 
   final List<ViewerItem> items;
   final int index;
@@ -123,6 +148,31 @@ class _ViewerState extends State<_Viewer> {
     // Пока готовили, пролистали дальше или закрыли просмотр
     if (!mounted || _item.url != url) return;
     await player.open(Media(source));
+  }
+
+  // Летим, только пока на экране тот снимок, что открыли, и он не увеличен
+  ViewerOrigin? get _flying => _index == widget.index && _scale == 1 ? widget.origin : null;
+
+  static Size _fitted(ViewerOrigin origin, Size window) => applyBoxFit(BoxFit.scaleDown, origin.size ?? origin.rect.size * 100, window).destination;
+
+  /// Снимок между местом миниатюры и серединой окна — по ходу открытия и закрытия.
+  Widget _flight(Widget media) {
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null || widget.origin == null) return media;
+    return LayoutBuilder(
+      builder: (context, box) => AnimatedBuilder(
+        animation: animation,
+        child: media,
+        builder: (context, child) {
+          final origin = _flying;
+          final v = origin == null ? 1.0 : const Cubic(.22, 1, .36, 1).transform(animation.value);
+          final fitted = origin == null ? Size.zero : _fitted(origin, box.biggest);
+          final start = origin == null || fitted.isEmpty ? 1.0 : max(origin.rect.width / fitted.width, origin.rect.height / fitted.height);
+          final shift = origin == null ? Offset.zero : origin.rect.center - box.biggest.center(Offset.zero);
+          return Transform.translate(offset: shift * (1 - v), child: Transform.scale(scale: start + (1 - start) * v, child: child));
+        },
+      ),
+    );
   }
 
   void _go(int index) {
@@ -222,6 +272,13 @@ class _ViewerState extends State<_Viewer> {
                         borderRadius: BorderRadius.circular(12),
                         // Крупное фото вписывается в окно, мелкое не растягивается
                         child: Image(image: item.image ?? CachedImage('${item.url}', item.name.toLowerCase().endsWith('.gif') ? MediaKind.gif : MediaKind.photo),
+                            // Пока снимок разбирается, на его месте растянута миниатюра
+                            frameBuilder: (context, child, frame, _) {
+                              final origin = _flying;
+                              return frame != null || origin == null
+                                  ? child
+                                  : SizedBox.fromSize(size: _fitted(origin, box.biggest), child: Image(image: origin.preview, fit: BoxFit.cover));
+                            },
                             fit: BoxFit.scaleDown,
                             gaplessPlayback: true,
                             filterQuality: FilterQuality.medium,
@@ -247,7 +304,7 @@ class _ViewerState extends State<_Viewer> {
               child: const ColoredBox(color: Color(0xE008080A)),
             ),
           ),
-          Positioned.fill(child: media),
+          Positioned.fill(child: _flight(media)),
           if (item.sender.isNotEmpty || item.sentAt > 0)
             Positioned(
               left: 24,

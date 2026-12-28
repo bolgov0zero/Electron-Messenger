@@ -11,6 +11,7 @@ import '../core/format.dart';
 import '../core/media_cache.dart';
 import '../platform/open_url.dart';
 import 'cached_image.dart';
+import 'design/motion.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
@@ -170,8 +171,11 @@ class _MediaTabState extends State<MediaTab> {
     final url = picture == null ? null : widget.account.fileUrl('$picture');
     return Tooltip(
       message: '${_items[index]['sender_name'] ?? ''}, ${mediaWhen(_at(_items[index]))}',
-      child: GestureDetector(
-        onTap: () => unawaited(_view(index)),
+      child: Builder(builder: (context) => GestureDetector(
+        onTap: () {
+          if (url != null && !video) ViewerOrigin.tapped(context, CachedImage('$url', MediaKind.photo, MediaTier.small));
+          unawaited(_view(index));
+        },
         child: MouseRegion(
           cursor: SystemMouseCursors.zoomIn,
           child: ClipRRect(
@@ -179,7 +183,7 @@ class _MediaTabState extends State<MediaTab> {
             child: ColoredBox(
               color: t.hover,
               child: Stack(fit: StackFit.expand, children: [
-                if (url != null) Image(image: CachedImage('$url', video ? MediaKind.video : MediaKind.photo, MediaTier.small), fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox()),
+                if (url != null) Image(image: CachedImage('$url', video ? MediaKind.video : MediaKind.photo, MediaTier.small), fit: BoxFit.cover, frameBuilder: fadeLoaded, errorBuilder: (_, _, _) => const SizedBox()),
                 if (video)
                   const Positioned(
                     left: 5,
@@ -197,7 +201,7 @@ class _MediaTabState extends State<MediaTab> {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 

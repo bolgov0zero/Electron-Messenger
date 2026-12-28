@@ -63,6 +63,8 @@ class _PinBarState extends State<PinBar> {
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     final pins = widget.pins;
+    // Последнее открепили, пока строка ещё на экране
+    if (pins.isEmpty) return const SizedBox.shrink();
     if (_index >= pins.length) _index = 0;
     final pin = pins[_index];
     final many = pins.length > 1;

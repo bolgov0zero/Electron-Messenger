@@ -1,9 +1,13 @@
 // Движения списков и переключателей, как в клиенте (slidesel.js, animateChatList): плашка выделения
 // переезжает между пунктами, счётчики появляются и подпрыгивают, строки плавно меняются местами.
 // «Уменьшить движение» в системе всё это отключает.
+import 'dart:async';
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../platform/reduce_motion.dart';
 
 /// Пружина переезда выделения.
 const slideSpring = Cubic(.34, 1.56, .64, 1);
@@ -13,7 +17,212 @@ const slideDuration = Duration(milliseconds: 450);
 const _rowEase = Cubic(.4, 0, .2, 1);
 const _rowDuration = Duration(milliseconds: 280);
 
-bool reduceMotion(BuildContext context) => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+bool reduceMotion(BuildContext context) => (MediaQuery.maybeDisableAnimationsOf(context) ?? false) || SemanticsBinding.instance.disableAnimations;
+
+/// Привязка приложения: настройка системы «Уменьшить движение» сжимает все анимации в двадцать раз.
+/// Читается при запуске и каждый раз, когда окно снова выходит вперёд.
+class AppBinding extends WidgetsFlutterBinding {
+  static AppBinding? _instance;
+  static var _calm = false;
+
+  static void ensure() {
+    if (_instance != null) return;
+    _instance = AppBinding();
+    AppLifecycleListener(onResume: () => unawaited(_read()));
+    unawaited(_read());
+  }
+
+  static Future<void> _read() async => _calm = await systemReducesMotion();
+
+  @override
+  bool get disableAnimations => _calm || super.disableAnimations;
+}
+
+// ── Всплывающее ──
+
+/// Проявляется, чуть вырастая от [origin], и так же уходит. Убранное догасает и только потом исчезает.
+class Pop extends StatefulWidget {
+  const Pop({super.key, required this.shown, required this.child, this.origin = Alignment.center, this.from = .94, this.shift = Offset.zero, this.onGone,
+      this.enter = const Duration(milliseconds: 140), this.exit = const Duration(milliseconds: 110)});
+
+  final bool shown;
+  final Widget child;
+  final Alignment origin;
+  /// Начальный размер и сдвиг.
+  final double from;
+  final Offset shift;
+  /// Уход доигран.
+  final VoidCallback? onGone;
+  final Duration enter, exit;
+
+  @override
+  State<Pop> createState() => _PopState();
+}
+
+class _PopState extends State<Pop> with SingleTickerProviderStateMixin {
+  late final _play = AnimationController(vsync: this, duration: widget.enter, reverseDuration: widget.exit);
+  /// Что показывали последним: пока уходит, новое содержимое не подставляется.
+  late Widget _child = widget.child;
+
+  @override
+  void initState() {
+    super.initState();
+    _play.addStatusListener((status) {
+      if (status != AnimationStatus.dismissed) return;
+      // Убрали раньше первого кадра — сообщение приходит прямо во время перестройки, а убирать из слоя тогда нельзя
+      if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+        SchedulerBinding.instance.addPostFrameCallback((_) => _gone());
+      } else {
+        _gone();
+      }
+    });
+    if (widget.shown) _play.forward();
+  }
+
+  void _gone() {
+    if (!mounted || widget.shown) return;
+    setState(() {});
+    widget.onGone?.call();
+  }
+
+  @override
+  void didUpdateWidget(Pop old) {
+    super.didUpdateWidget(old);
+    if (widget.shown) _child = widget.child;
+    if (old.shown != widget.shown) widget.shown ? _play.forward() : _play.reverse();
+  }
+
+  @override
+  void dispose() {
+    _play.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.shown && _play.isDismissed) return const SizedBox.shrink();
+    return IgnorePointer(
+      ignoring: !widget.shown,
+      child: AnimatedBuilder(
+        animation: _play,
+        child: _child,
+        builder: (context, child) {
+          final v = const Cubic(.22, 1, .36, 1).transform(_play.value);
+          return Opacity(
+            opacity: _play.value,
+            child: Transform.translate(offset: widget.shift * (1 - v), child: Transform.scale(scale: widget.from + (1 - widget.from) * v, alignment: widget.origin, child: child)),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Всплывающее в [OverlayPortal]: закрытое сначала догасает, потом убирается из слоя.
+class PopPortal extends ChangeNotifier {
+  final controller = OverlayPortalController();
+  var _open = false;
+
+  bool get isShowing => _open;
+
+  void show() {
+    _open = true;
+    controller.show();
+    notifyListeners();
+  }
+
+  void hide() {
+    if (!_open) return;
+    _open = false;
+    notifyListeners();
+  }
+
+  void toggle() => _open ? hide() : show();
+
+  Widget wrap(Widget child, {Alignment origin = Alignment.center, Offset shift = Offset.zero}) => ListenableBuilder(
+        listenable: this,
+        builder: (context, _) => Pop(
+          shown: _open,
+          origin: origin,
+          shift: shift,
+          onGone: () {
+            if (!_open && controller.isShowing) controller.hide();
+          },
+          child: child,
+        ),
+      );
+}
+
+// ── Картинки и новые сообщения ──
+
+/// Для Image.frameBuilder: картинка, которую пришлось ждать, проявляется; уже сохранённая — сразу.
+Widget fadeLoaded(BuildContext context, Widget child, int? frame, bool sync) => sync ? child : _LateFade(ready: frame != null, child: child);
+
+class _LateFade extends StatefulWidget {
+  const _LateFade({required this.ready, required this.child});
+
+  final bool ready;
+  final Widget child;
+
+  @override
+  State<_LateFade> createState() => _LateFadeState();
+}
+
+class _LateFadeState extends State<_LateFade> {
+  final _waiting = Stopwatch()..start();
+  /// Пришла так быстро, что проявление только мешало бы.
+  bool? _quick;
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.ready) _quick ??= _waiting.elapsedMilliseconds < 100;
+    return AnimatedOpacity(opacity: widget.ready ? 1 : 0, duration: _quick ?? false ? Duration.zero : const Duration(milliseconds: 150), child: widget.child);
+  }
+}
+
+/// Новое в ленте: раздвигает место и проступает. [since] — когда появилось: перестроенная строка продолжает с того же места.
+class Arrive extends StatefulWidget {
+  const Arrive({super.key, required this.since, required this.child});
+
+  final Duration since;
+  final Widget child;
+
+  static const duration = Duration(milliseconds: 200);
+
+  @override
+  State<Arrive> createState() => _ArriveState();
+}
+
+class _ArriveState extends State<Arrive> with SingleTickerProviderStateMixin {
+  late final _play = AnimationController(vsync: this, duration: Arrive.duration);
+
+  @override
+  void initState() {
+    super.initState();
+    // Время кадров, а не часов: в тестах оно своё
+    final passed = SchedulerBinding.instance.currentSystemFrameTimeStamp - widget.since;
+    _play.forward(from: (passed.inMicroseconds / Arrive.duration.inMicroseconds).clamp(0.0, 1.0));
+  }
+
+  @override
+  void dispose() {
+    _play.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _play,
+        child: SizedBox(width: double.infinity, child: widget.child),
+        builder: (context, child) {
+          final v = Curves.easeOutCubic.transform(_play.value);
+          return ClipRect(
+            clipBehavior: v < 1 ? Clip.hardEdge : Clip.none,
+            child: Align(alignment: Alignment.topCenter, heightFactor: v, child: Opacity(opacity: v, child: child)),
+          );
+        },
+      );
+}
 
 // ── Плашка выделения ──
 
@@ -161,8 +370,10 @@ class _SlideTargetState extends State<SlideTarget> {
 
 /// Счётчик появляется пружиной, подпрыгивает при смене числа и сжимается, исчезая. [label] null — его нет.
 class PopBadge extends StatefulWidget {
-  const PopBadge({super.key, required this.label, required this.builder});
+  const PopBadge({super.key, required this.label, required this.builder, this.appear = false});
 
+  /// Появился только что: выпрыгнуть сразу, а не стоять.
+  final bool appear;
   final String? label;
   final Widget Function(String label) builder;
 
@@ -176,6 +387,17 @@ class _PopBadgeState extends State<PopBadge> with SingleTickerProviderStateMixin
   late final _play = AnimationController(vsync: this);
   var _kind = _Badge.still;
   late String? _label = widget.label;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.appear || widget.label == null) return;
+    _kind = _Badge.pop;
+    _play.duration = const Duration(milliseconds: 280);
+    _play.forward().whenComplete(() {
+      if (mounted) setState(() => _kind = _Badge.still);
+    });
+  }
 
   @override
   void didUpdateWidget(PopBadge old) {

@@ -9,6 +9,8 @@ import 'package:electron_messenger/core/conversation.dart';
 import 'package:electron_messenger/core/models.dart';
 import 'package:electron_messenger/core/secret_store.dart';
 import 'package:electron_messenger/platform/system_info.dart';
+import 'package:electron_messenger/ui/search_bar.dart';
+import 'package:electron_messenger/ui/design/motion.dart';
 import 'package:electron_messenger/ui/chat_view.dart';
 import 'package:electron_messenger/ui/emoji_picker.dart';
 import 'package:electron_messenger/ui/message_menu.dart';
@@ -288,6 +290,8 @@ void main() {
     await show(tester, history: [message(1, 2, 'отчёт первый'), message(2, 2, 'другое'), message(3, 2, 'отчёт второй')]);
     await tester.tap(find.byKey(const ValueKey('search-button')));
     await tester.pumpAndSettle();
+    final searchField = tester.widget<TextField>(find.descendant(of: find.byType(ChatSearchBar), matching: find.byType(TextField)));
+    expect(searchField.focusNode!.hasFocus, isTrue); // печатать можно сразу
     await tester.enterText(find.byType(TextField).first, 'отчёт');
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle(const Duration(seconds: 3));
@@ -301,7 +305,7 @@ void main() {
     expect(find.byType(ChatView), findsOneWidget);
   });
 
-  testWidgets('панель смайлов у кнопки: по наведению, выбор вставляет в поле и запоминается', (tester) async {
+  testWidgets('панель смайлов у кнопки: только по щелчку, выбор вставляет в поле и запоминается', (tester) async {
     // Список смайлов читается из ресурсов по-настоящему — заранее, вне подставного времени теста
     await tester.runAsync(EmojiData.load);
     await show(tester);
@@ -309,9 +313,27 @@ void main() {
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     await mouse.moveTo(tester.getCenter(find.byKey(const ValueKey('smile-button'))));
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(find.byType(EmojiPicker), findsNothing); // наведение ничего не открывает
+    await tester.tap(find.byKey(const ValueKey('smile-button')));
     await tester.pumpAndSettle();
     expect(find.byType(EmojiPicker), findsOneWidget);
+    // Увели указатель — панель остаётся
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(EmojiPicker), findsOneWidget);
+    // Повторный щелчок по значку закрывает, щелчок мимо — тоже
+    await tester.tap(find.byKey(const ValueKey('smile-button')));
+    await tester.pumpAndSettle();
+    expect(find.byType(EmojiPicker), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('smile-button')));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.byType(EmojiPicker), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('smile-button')));
+    await tester.pumpAndSettle();
     await tester.tap(find.descendant(of: find.byType(EmojiPicker), matching: find.textContaining('🔥', findRichText: true)).first);
     await tester.pumpAndSettle();
     expect(field(tester), 'ура 🔥');
@@ -321,6 +343,25 @@ void main() {
     expect(find.byType(EmojiPicker), findsNothing);
     expect(find.byType(ChatView), findsOneWidget);
     await mouse.removePointer();
+  });
+
+  testWidgets('плавно появляется только новое: не история, а пришедшее сообщение и реакция', (tester) async {
+    await show(tester);
+    expect(find.byType(Arrive), findsNothing);
+    conversation.apply({'type': 'message', 'message': message(3, 2, 'только что пришло')});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.byType(Arrive), findsOneWidget);
+    final row = find.byType(Arrive);
+    final growing = tester.getSize(row).height;
+    await tester.pumpAndSettle();
+    expect(growing, inExclusiveRange(0, tester.getSize(row).height));
+    conversation.apply({'type': 'reaction_update', 'message_id': 3, 'chat_id': 7, 'counts': [{'reaction': '🔥', 'count': 1, 'user_ids': '2'}]});
+    await tester.pump();
+    final badge = tester.widget<PopBadge>(find.byWidgetPredicate((w) => w is PopBadge && w.key == const ValueKey('🔥')));
+    expect(badge.appear, isTrue);
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 3));
   });
 
   testWidgets('выделенный фрагмент можно процитировать', (tester) async {

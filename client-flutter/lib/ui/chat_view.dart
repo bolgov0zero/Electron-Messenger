@@ -1,7 +1,9 @@
 // Открытый чат: шапка, лента и поле ввода поверх неё (.chat-main), меню сообщения, закреплённые, переход
 // к сообщению и плавающая дата.
 import 'dart:async';
+import 'dart:math';
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,6 +27,7 @@ import 'chat_menu.dart';
 import 'composer.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
+import 'design/motion.dart';
 import 'design/tokens.dart';
 import 'chat_states.dart';
 import 'dialogs.dart';
@@ -37,10 +40,9 @@ import 'secret_ui.dart';
 import 'viewer.dart';
 
 class ChatView extends StatefulWidget {
-  const ChatView({super.key, required this.account, required this.chat, required this.conversation, this.drawer});
+  const ChatView({super.key, required this.account, required this.chat, required this.conversation});
 
   /// Боковая панель смайлов.
-  final EmojiDrawer? drawer;
 
   final AccountSession account;
   final Chat chat;
@@ -218,8 +220,6 @@ class _ChatViewState extends State<ChatView> {
         return;
       case 'pop':
         return composer?.smokePopup();
-      case 'drawer':
-        return widget.drawer?.set(true);
       case 'mention':
         return composer?.insert('@');
       case 'fmtlink':
@@ -310,6 +310,8 @@ class _ChatViewState extends State<ChatView> {
 
   void _closeSearch() {
     _searchTimer?.cancel();
+    // Строка поиска ещё догасает — набранное дальше в неё уходить не должно
+    _searchFocus.unfocus();
     setState(() {
       _searching = false;
       _searchText.clear();
@@ -823,6 +825,53 @@ class _ChatViewState extends State<ChatView> {
     return out;
   }
 
+  // ── Что появилось при открытом чате ──
+
+  /// Виденные сообщения и реакции: то, чего здесь ещё не было, пришло только что.
+  final _known = <String>{}, _knownReactions = <String>{};
+  var _primed = false, _newest = 0;
+  /// Когда появилось (время кадра): строка, перестроенная на полпути, продолжает с того же места.
+  final _arrivals = <String, Duration>{}, _reactionArrivals = <String, Duration>{};
+
+  static String _key(Message m, String? waiting) {
+    final client = waiting ?? m.clientId;
+    return client != null ? 'c:$client' : 'm:${m.id}';
+  }
+
+  void _noteArrivals(List<Message> all, List<String> waiting) {
+    final now = SchedulerBinding.instance.currentSystemFrameTimeStamp;
+    final loaded = all.length - waiting.length;
+    final messages = <String>[];
+    for (var i = 0; i < all.length; i++) {
+      final m = all[i], mine = i >= loaded;
+      final key = _key(m, mine ? waiting[i - loaded] : null);
+      final seen = !_known.add(key);
+      // История, догруженная выше, старше самого нового: она не «приходит»
+      if (!seen && _primed && (mine || m.id > _newest)) messages.add(key);
+      for (final r in m.reactions) {
+        if (_knownReactions.add('$key ${r.emoji}') && _primed && seen) _reactionArrivals['$key ${r.emoji}'] = now;
+      }
+    }
+    // Пачка после обрыва связи — не повод для движения
+    if (messages.length <= 3) {
+      for (final key in messages) {
+        _arrivals[key] = now;
+      }
+    }
+    for (var i = 0; i < loaded; i++) {
+      _newest = max(_newest, all[i].id);
+    }
+    _primed = !conversation.loading && !conversation.stale && !conversation.hasMoreAfter;
+  }
+
+  /// Реакции этого сообщения, поставленные только что.
+  Set<String> _fresh(String key) {
+    if (_reactionArrivals.isEmpty) return const {};
+    final now = SchedulerBinding.instance.currentSystemFrameTimeStamp;
+    _reactionArrivals.removeWhere((_, since) => now - since > Arrive.duration * 2);
+    return {for (final k in _reactionArrivals.keys) if (k.startsWith('$key ')) k.substring(key.length + 1)};
+  }
+
   List<_Entry> _entries() {
     final group = widget.chat.type != 'direct';
     final myId = account.userId;
@@ -841,6 +890,7 @@ class _ChatViewState extends State<ChatView> {
         })),
     };
     final all = [...conversation.messages, ...pending.values];
+    _noteArrivals(all, [for (final p in pending.keys) p.clientId]);
     Message? previous;
     final actions = MessageActions(
       menu: _openMenu,
@@ -896,12 +946,15 @@ class _ChatViewState extends State<ChatView> {
               highlight: _highlighted == m.id ? _jumpSeen : 0,
               mentions: mentions,
               search: search,
+              fresh: _fresh(_key(m, waiting?.clientId)),
             );
+      final since = _arrivals[_key(m, waiting?.clientId)];
+      // Пока открыто меню, сообщение рисуется копией над затемнением
+      final Widget shown = _menuFor == m.id ? Opacity(opacity: 0, child: row) : row;
       entries.add(_Entry(
         KeyedSubtree(
           key: waiting == null ? _rows.putIfAbsent(m.id, GlobalKey.new) : ValueKey(waiting.clientId),
-          // Пока открыто меню, сообщение рисуется копией над затемнением
-          child: _menuFor == m.id ? Opacity(opacity: 0, child: row) : row,
+          child: since == null ? shown : Arrive(since: since, child: shown),
         ),
         message: m,
         day: day,
@@ -943,7 +996,6 @@ class _ChatViewState extends State<ChatView> {
       conversation: conversation,
       members: chat.type == 'direct' || chat.type == 'group' || chat.type == 'room' ? chat.members : const [],
       mentions: _mentionColors(),
-      drawer: widget.drawer,
       note: note?.text,
     );
   }
@@ -1025,14 +1077,18 @@ class _ChatViewState extends State<ChatView> {
                 : Text(widget.chat.invited ? 'Вас пригласили. Сообщения появятся после вступления.' : 'Нет сообщений',
                     textAlign: TextAlign.center, style: uiText(13.5, 400, t.text2, line: 18), textScaler: TextScaler.noScaling),
           ),
-        // Строка закреплённого лежит поверх ленты и не сдвигает её
-        if (_searching)
-          Positioned(
+        // Строка закреплённого лежит поверх ленты и не сдвигает её; поиск и она сменяют друг друга плавно
+        Positioned(
             left: 12,
             right: 12,
             top: _headerHeight + 10,
             height: 48,
-            child: ChatSearchBar(
+            child: Pop(
+              shown: _searching,
+              from: 1,
+              shift: const Offset(0, -10),
+              enter: const Duration(milliseconds: 180),
+              child: ChatSearchBar(
               controller: _searchText,
               focus: _searchFocus,
               count: _searchCount,
@@ -1041,19 +1097,25 @@ class _ChatViewState extends State<ChatView> {
               onNewer: _match >= 0 && _match < _matches.length - 1 ? () => _goTo(_match + 1) : null,
               onClose: _closeSearch,
             ),
-          )
-        else if (conversation.pins.isNotEmpty)
-          Positioned(
+            ),
+          ),
+        Positioned(
             left: 12,
             right: 12,
             top: _headerHeight + 10,
             height: 48,
-            child: PinBar(
+            child: Pop(
+              shown: !_searching && conversation.pins.isNotEmpty,
+              from: 1,
+              shift: const Offset(0, -10),
+              enter: const Duration(milliseconds: 180),
+              child: PinBar(
               pins: conversation.pins,
               onOpen: (id) => unawaited(conversation.jumpToMessage(id)),
               onUnpin: (id) {
                 if (!account.unpin(id)) showActionToast(context, 'Нет связи с сервером');
               },
+            ),
             ),
           ),
         Positioned(
@@ -1105,11 +1167,15 @@ class _ChatViewState extends State<ChatView> {
             ),
           ),
         // Кнопка «вниз» со счётчиком непрочитанных (#scroll-bottom-btn)
-        if ((_farFromBottom || conversation.hasMoreAfter) && _positioned)
-          Positioned(
+        Positioned(
             right: 20,
             bottom: _composerHeight + 14,
-            child: Hover(
+            child: Pop(
+              shown: (_farFromBottom || conversation.hasMoreAfter) && _positioned,
+              from: .6,
+              enter: const Duration(milliseconds: 180),
+              exit: const Duration(milliseconds: 150),
+              child: Hover(
               onTap: _toBottom,
               builder: (context, hovered) => Stack(clipBehavior: Clip.none, children: [
                 Container(
@@ -1136,6 +1202,7 @@ class _ChatViewState extends State<ChatView> {
                     ),
                   ),
               ]),
+            ),
             ),
           ),
       ]),

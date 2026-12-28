@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
 import 'design/icons.dart';
+import 'design/motion.dart';
 import 'design/tokens.dart';
 
 class PopupItem {
@@ -25,33 +26,45 @@ class PopupItem {
 void showPopupCard(BuildContext context, Offset at, List<PopupItem?> items, {double width = 192}) {
   final overlay = Overlay.of(context, rootOverlay: true);
   late final OverlayEntry entry;
-  var open = true;
-  bool escape(KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape || !open) return false;
-    open = false;
-    entry.remove();
-    return true;
+  // false — меню догасает; из слоя его убирает сам Pop
+  final open = ValueNotifier(true);
+  bool Function(KeyEvent)? keys;
+  void close() {
+    if (!open.value) return;
+    HardwareKeyboard.instance.removeHandler(keys!);
+    open.value = false;
   }
 
-  void close() {
-    HardwareKeyboard.instance.removeHandler(escape);
-    if (open) entry.remove();
-    open = false;
-  }
+  keys = (event) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape || !open.value) return false;
+    close();
+    return true;
+  };
 
   entry = OverlayEntry(builder: (context) {
     final t = Tokens.of(context);
     final window = MediaQuery.sizeOf(context);
     final height = 10 + items.fold(0.0, (h, i) => h + (i == null ? 8 : 35));
     final left = max(6.0, min(at.dx, window.width - width - 6)), top = max(6.0, min(at.dy, window.height - height - 6));
+    // Растёт из угла у указателя: меню, прижатое к краю окна, — из ближайшей к нему точки
+    final origin = Alignment(((at.dx - left) / width * 2 - 1).clamp(-1.0, 1.0), ((at.dy - top) / height * 2 - 1).clamp(-1.0, 1.0));
     return Material(
       type: MaterialType.transparency,
-      child: Stack(children: [
-        Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTapDown: (_) => close(), onSecondaryTapDown: (_) => close())),
+      child: ValueListenableBuilder(
+        valueListenable: open,
+        builder: (context, shown, _) => Stack(children: [
+        Positioned.fill(
+          child: IgnorePointer(ignoring: !shown, child: GestureDetector(behavior: HitTestBehavior.opaque, onTapDown: (_) => close(), onSecondaryTapDown: (_) => close())),
+        ),
         Positioned(
           left: left,
           top: top,
-          child: Container(
+          child: Pop(
+            shown: shown,
+            origin: origin,
+            from: .9,
+            onGone: entry.remove,
+            child: Container(
             width: width,
             padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(16), boxShadow: t.popShadow),
@@ -87,11 +100,13 @@ void showPopupCard(BuildContext context, Offset at, List<PopupItem?> items, {dou
                   ),
             ]),
           ),
+          ),
         ),
       ]),
+      ),
     );
   });
-  HardwareKeyboard.instance.addHandler(escape);
+  HardwareKeyboard.instance.addHandler(keys);
   overlay.insert(entry);
 }
 
@@ -110,14 +125,13 @@ final headMenuVisible = ValueNotifier(false);
 void showHeadMenu(BuildContext context, Offset at, List<HeadItem> items) {
   final overlay = Overlay.of(context, rootOverlay: true);
   late final OverlayEntry entry;
-  var open = true;
+  final open = ValueNotifier(true);
   bool Function(KeyEvent)? keys;
   void close() {
-    if (!open) return;
-    open = false;
+    if (!open.value) return;
     headMenuVisible.value = false;
     HardwareKeyboard.instance.removeHandler(keys!);
-    entry.remove();
+    open.value = false;
   }
 
   keys = (event) {
@@ -130,12 +144,19 @@ void showHeadMenu(BuildContext context, Offset at, List<HeadItem> items) {
     final t = Tokens.of(context);
     return Material(
       type: MaterialType.transparency,
-      child: Stack(children: [
-        Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTapDown: (_) => close())),
+      child: ValueListenableBuilder(
+        valueListenable: open,
+        builder: (context, shown, _) => Stack(children: [
+        Positioned.fill(child: IgnorePointer(ignoring: !shown, child: GestureDetector(behavior: HitTestBehavior.opaque, onTapDown: (_) => close()))),
         Positioned(
           left: max(8, at.dx - 20),
           top: at.dy,
-          child: Container(
+          child: Pop(
+            shown: shown,
+            origin: Alignment.topCenter,
+            from: .9,
+            onGone: entry.remove,
+            child: Container(
             padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(16), boxShadow: t.popShadow),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -164,8 +185,10 @@ void showHeadMenu(BuildContext context, Offset at, List<HeadItem> items) {
                 ),
             ]),
           ),
+          ),
         ),
       ]),
+      ),
     );
   });
   HardwareKeyboard.instance.addHandler(keys);

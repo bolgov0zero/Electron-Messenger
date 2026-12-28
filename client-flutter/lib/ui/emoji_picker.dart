@@ -95,10 +95,7 @@ class EmojiPicker extends StatefulWidget {
     super.key,
     required this.account,
     required this.onPick,
-    this.columns = 8,
-    this.rail = false,
     this.footer = true,
-    this.onDock,
     this.autofocus = true,
     this.searchFocus,
     this.gif,
@@ -107,12 +104,8 @@ class EmojiPicker extends StatefulWidget {
 
   final AccountSession account;
   final ValueChanged<String> onPick;
-  final int columns;
-  /// Колонка разделов слева (боковая панель).
-  final bool rail;
   /// Нижняя полоса с названием и оттенком кожи; без неё (реакции) оттенок не применяется.
   final bool footer;
-  final VoidCallback? onDock;
   final bool autofocus;
   final FocusNode? searchFocus;
   /// Есть GIF — сверху переключатель «Смайлы | GIF».
@@ -128,6 +121,7 @@ class EmojiPicker extends StatefulWidget {
 
 class _EmojiPickerState extends State<EmojiPicker> {
   static const _headerHeight = 29.0;
+  static const _columns = 8;
 
   final _search = TextEditingController();
   late final _focus = widget.searchFocus ?? FocusNode();
@@ -193,11 +187,11 @@ class _EmojiPickerState extends State<EmojiPicker> {
     final at = _cursor;
     int? next;
     if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-      next = at == null ? 0 : at + widget.columns;
+      next = at == null ? 0 : at + _columns;
     } else if (at == null) {
       return KeyEventResult.ignored;
     } else if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-      next = at - widget.columns;
+      next = at - _columns;
     } else if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
       next = at - 1;
     } else if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
@@ -246,8 +240,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
           builder: (context, hovered) => SlideTarget(
             id: i,
             child: Container(
-              height: widget.rail ? 38 : 32,
-              width: widget.rail ? 38 : null,
+              height: 32,
               alignment: Alignment.center,
               child: Ic(_tabIcons[s.key] ?? AppIcon.smile, size: 17, color: _search.text.isEmpty && _active == i ? t.accentInk : (hovered ? t.text : t.muted)),
             ),
@@ -299,21 +292,8 @@ class _EmojiPickerState extends State<EmojiPicker> {
             ]),
           ),
         ),
-        if (widget.onDock != null) ...[
-          if (!gifs) const SizedBox(width: 8),
-          Hover(
-            onTap: widget.onDock,
-            builder: (context, hovered) => Container(
-              width: 34,
-              height: 34,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: hovered ? t.hover : null, borderRadius: BorderRadius.circular(11)),
-              child: Ic(AppIcon.panel, size: 17, color: hovered ? t.text : t.muted),
-            ),
-          ),
-        ],
         if (widget.gif != null) ...[
-          if (!gifs || widget.onDock != null) const SizedBox(width: 8),
+          if (!gifs) const SizedBox(width: 8),
           Container(
             height: 34,
             padding: const EdgeInsets.fromLTRB(3, 3, 3, 1),
@@ -326,20 +306,19 @@ class _EmojiPickerState extends State<EmojiPicker> {
 
     final main = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       top,
-      if (!widget.rail)
-        Container(
-          padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
-          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: line))),
-          child: _slidingTabs(
-            t,
-            Row(children: [
-              for (final (i, tab) in tabs.indexed) ...[
-                if (i > 0) const SizedBox(width: 2),
-                Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 36), child: SizedBox(width: 36, child: tab))),
-              ],
-            ]),
-          ),
+      Container(
+        padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: line))),
+        child: _slidingTabs(
+          t,
+          Row(children: [
+            for (final (i, tab) in tabs.indexed) ...[
+              if (i > 0) const SizedBox(width: 2),
+              Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 36), child: SizedBox(width: 36, child: tab))),
+            ],
+          ]),
         ),
+      ),
       Expanded(child: _grid(t, sections)),
     ]);
     final panel = gifs
@@ -350,33 +329,14 @@ class _EmojiPickerState extends State<EmojiPicker> {
         : null;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Expanded(
-        child: panel ??
-            (widget.rail
-            ? Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-                  decoration: BoxDecoration(border: Border(right: BorderSide(color: line))),
-                  child: SingleChildScrollView(
-                    child: _slidingTabs(
-                      t,
-                      Column(children: [
-                        for (final (i, tab) in tabs.indexed) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 2), child: tab),
-                      ]),
-                    ),
-                  ),
-                ),
-                Expanded(child: main),
-              ])
-            : main),
-      ),
+      Expanded(child: panel ?? main),
       if (widget.footer) _footer(t, line),
     ]);
   }
 
   Widget _grid(Tokens t, List<({String key, String name, List<String> items})> sections) => LayoutBuilder(builder: (context, constraints) {
         // Полоса прокрутки занимает 8 точек всегда, поля сетки — по 8
-        final cell = (constraints.maxWidth - 8 - 16 - (widget.columns - 1)) / widget.columns;
+        final cell = (constraints.maxWidth - 8 - 16 - (_columns - 1)) / _columns;
         if (cell <= 0) return const SizedBox.shrink();
         final searching = _search.text.trim().isNotEmpty;
         final shown = searching ? [(key: 'found', name: 'Найдено: ${_found.length}', items: _found)] : sections;
@@ -385,7 +345,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
           for (final s in shown)
             () {
               final start = at;
-              final rows = (s.items.length / widget.columns).ceil();
+              final rows = (s.items.length / _columns).ceil();
               at += _headerHeight + rows * cell + (rows > 0 ? rows - 1 : 0);
               return start;
             }()
@@ -417,7 +377,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               sliver: SliverGrid.builder(
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: widget.columns, mainAxisSpacing: 1, crossAxisSpacing: 1),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: _columns, mainAxisSpacing: 1, crossAxisSpacing: 1),
                 itemCount: s.items.length,
                 itemBuilder: (context, i) {
                   final emoji = s.items[i];
@@ -504,11 +464,9 @@ class _EmojiPickerState extends State<EmojiPicker> {
   Widget _footer(Tokens t, Color line) {
     if (_gifs && widget.gif != null) {
       return Container(
-        height: widget.rail ? 72 : 50,
-        padding: widget.rail ? const EdgeInsets.fromLTRB(14, 10, 14, 14) : const EdgeInsets.only(left: 14, right: 10),
-        decoration: widget.rail
-            ? BoxDecoration(color: t.sideBg, boxShadow: t.barShadowUp)
-            : BoxDecoration(border: Border(top: BorderSide(color: line))),
+        height: 50,
+        padding: const EdgeInsets.only(left: 14, right: 10),
+        decoration: BoxDecoration(border: Border(top: BorderSide(color: line))),
         child: const PoweredByKlipy(),
       );
     }
@@ -531,14 +489,14 @@ class _EmojiPickerState extends State<EmojiPicker> {
               ]),
             ),
           ]);
-    final size = widget.rail ? 48.0 : 34.0;
+    const size = 34.0;
     final toneButton = Hover(
       onTap: () => setState(() => _toneOpen = !_toneOpen),
       builder: (context, hover) => Container(
         width: size,
         height: size,
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: hover ? t.hover : (widget.rail ? t.surf2 : null), borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(color: hover ? t.hover : null, borderRadius: BorderRadius.circular(12)),
         child: Text.rich(TextSpan(children: emojiSpans(toned('👋', _tone), uiText(19, 400, t.text, line: 24))), textScaler: TextScaler.noScaling),
       ),
     );
@@ -564,28 +522,6 @@ class _EmojiPickerState extends State<EmojiPicker> {
       Text('Оттенок кожи', style: uiText(12, 400, t.muted, line: 16), textScaler: TextScaler.noScaling),
     ]);
 
-    if (widget.rail) {
-      return Container(
-        height: 72,
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-        decoration: BoxDecoration(color: t.sideBg, boxShadow: t.barShadowUp),
-        child: _toneOpen
-            ? tones
-            : Row(children: [
-                Expanded(
-                  child: Container(
-                    height: 48,
-                    alignment: Alignment.centerLeft,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
-                    child: preview,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                toneButton,
-              ]),
-      );
-    }
     return Container(
       height: 50,
       padding: EdgeInsets.only(left: _toneOpen ? 12 : 14, right: _toneOpen ? 12 : 10),
