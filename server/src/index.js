@@ -287,6 +287,10 @@ app.use('/api/webhooks', require('./routes/webhooks'));
 app.use('/api/announcements', require('./routes/announcements'));
 app.use('/api/secret', require('./routes/secret'));
 const federationRouter = require('./routes/federation');
+const updatesRouter = require('./routes/updates');
+app.use('/api/client-update', updatesRouter.client);
+app.use('/api/admin/client-versions', updatesRouter.admin);
+boot.push(() => require('./updates').startScheduler());
 app.use('/api/admin/federation', federationRouter.admin);
 app.use('/fed/v1', federationRouter.pub);
 

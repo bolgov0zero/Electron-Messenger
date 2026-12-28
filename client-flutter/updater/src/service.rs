@@ -14,7 +14,9 @@ use windows_service::service::{
 };
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::{define_windows_service, service_dispatcher};
+use crate::manifest::{self, local_path};
 use crate::release::{self, parse_version, Release};
+use crate::verify::verify;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -42,10 +44,11 @@ pub fn run() {
     let _ = service_dispatcher::start(SERVICE_NAME, ffi_service_main);
 }
 
-// Аргументы запуска может задать любой, кому разрешено запускать службу, поэтому из них читается только
-// признак канала: адрес, версию и файл так не передать
+// Аргументы запуска может задать любой, кому разрешено запускать службу. Из них читаются признак канала и папка
+// с принесённым релизом; что в папке — проверяется по подписи и версии, так что подсунуть своё так нельзя
 fn service_main(args: Vec<OsString>) {
-    let beta = args.iter().any(|a| a == "beta");
+    let folder = args.iter().position(|a| a == "file").and_then(|i| args.get(i + 1)).cloned();
+    let beta = folder.is_none() && args.iter().any(|a| a == "beta");
     let handler = |control| match control {
         ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
         _ => ServiceControlHandlerResult::NotImplemented,
@@ -66,7 +69,11 @@ fn service_main(args: Vec<OsString>) {
     if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
         let status = Status::new(&dir);
         status.write("checking", 0, "", "");
-        if let Err(e) = update(&dir, &status, beta) {
+        let done = match &folder {
+            Some(folder) => update_from(&dir, &status, Path::new(folder)),
+            None => update(&dir, &status, beta),
+        };
+        if let Err(e) = done {
             log(&dir, &format!("ошибка: {e}"));
             status.write("error", 0, "", &e);
         }
@@ -211,12 +218,18 @@ fn download(agent: &ureq::Agent, release: &Release, dest: &Path, status: &Status
     Ok(())
 }
 
-fn update(dir: &Path, status: &Status, beta: bool) -> Result<()> {
-    let installed = read_text(&dir.join("version.txt"))?;
+/// Версия установленного клиента и его папка
+fn installed(dir: &Path) -> Result<(String, String)> {
+    let version = read_text(&dir.join("version.txt"))?;
     let app_dir = read_text(&dir.join("app-dir.txt"))?;
     if !in_program_files(&app_dir) {
         return Err("клиент установлен не в Program Files".into());
     }
+    Ok((version, app_dir))
+}
+
+fn update(dir: &Path, status: &Status, beta: bool) -> Result<()> {
+    let (installed, app_dir) = installed(dir)?;
     let agent = agent();
     let release = find_release(&agent, beta)?;
     if parse_version(&release.version) <= parse_version(&installed) {
@@ -227,11 +240,62 @@ fn update(dir: &Path, status: &Status, beta: bool) -> Result<()> {
     let setup = dir.join("setup.exe");
     status.write("downloading", 0, &release.version, "");
     download(&agent, &release, &setup, status)?;
+    install(dir, status, &app_dir, &release.version)
+}
 
-    status.write("installing", 100, &release.version, "");
+/// Читает файл из папки пользователя целиком, но не больше [limit]
+fn read_capped(file: &Path, limit: u64) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    fs::File::open(file)
+        .and_then(|f| f.take(limit + 1).read_to_end(&mut data))
+        .map_err(|_| "файл обновления не читается".to_string())?;
+    if data.len() as u64 > limit {
+        return Err("файл обновления слишком большой".into());
+    }
+    Ok(data)
+}
+
+/// Релиз, принесённый приложением (скачан с сервера). Пользователю, назвавшему папку, служба не верит: всё сначала
+/// читается в память, проверяется и только потом пишется к себе — ровно те байты, что проверены. Так чужой файл
+/// не окажется ни запущенным, ни переложенным туда, где его прочтут.
+fn update_from(dir: &Path, status: &Status, folder: &Path) -> Result<()> {
+    let (installed, app_dir) = installed(dir)?;
+    let text = folder.to_string_lossy();
+    // Ссылка внутри пути могла бы увести в сеть: проверяется и то, куда он ведёт на самом деле
+    let real = fs::canonicalize(folder).map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string());
+    if !local_path(&text) || !real.as_deref().is_ok_and(local_path) {
+        return Err("папка обновления не на этом компьютере".into());
+    }
+    let description = read_capped(&folder.join("update.json"), manifest::MAX_TEXT)?;
+    let signature = read_capped(&folder.join("update.json.sig"), manifest::MAX_TEXT)?;
+    let signature = manifest::base64(&String::from_utf8_lossy(&signature)).ok_or("подпись обновления испорчена")?;
+    let key = manifest::public_point(manifest::PUBLIC_KEY).ok_or("в службе испорчен ключ подписи")?;
+    if !verify(&key, &description, &signature) {
+        return Err("подпись обновления не прошла проверку".into());
+    }
+    let release = manifest::parse(&description)?;
+    if parse_version(&release.version) <= parse_version(&installed) {
+        status.write("uptodate", 0, &installed, "");
+        return Ok(());
+    }
+    log(dir, &format!("обновление {installed} -> {} с сервера", release.version));
+    status.write("downloading", 0, &release.version, "");
+    let data = read_capped(&folder.join("setup.exe"), release.size)?;
+    let actual: String = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
+    if data.len() as u64 != release.size || actual != release.sha256 {
+        return Err("контрольная сумма установщика не совпала".into());
+    }
+    fs::write(dir.join("setup.exe"), &data).map_err(|e| format!("установщик не записывается: {e}"))?;
+    install(dir, status, &app_dir, &release.version)
+}
+
+/// Ставит лежащий у службы setup.exe: клиент закрывается и открывается снова
+fn install(dir: &Path, status: &Status, app_dir: &str, version: &str) -> Result<()> {
+    let setup = dir.join("setup.exe");
+    status.write("installing", 100, version, "");
     // Клиент успевает увидеть это состояние и сообщить серверу о перезапуске
     sleep(Duration::from_secs(3));
-    let exe = Path::new(&app_dir).join(APP_EXE);
+    let exe = Path::new(app_dir).join(APP_EXE);
     let sessions = stop_app(&exe);
 
     let tmp = dir.join("tmp");
@@ -253,7 +317,7 @@ fn update(dir: &Path, status: &Status, beta: bool) -> Result<()> {
     match result {
         Ok(code) if code.success() => {
             log(dir, "установлено");
-            status.write("done", 100, &release.version, "");
+            status.write("done", 100, version, "");
             Ok(())
         }
         Ok(code) => Err(format!("установщик завершился с кодом {}", code.code().unwrap_or(-1))),

@@ -1,6 +1,10 @@
-// Обновление приложения (client/main.js, AUTO UPDATE, и client/winupdater.js): последний релиз своего репозитория,
-// загрузка с проверкой SHA-256, установка на каждой системе и дистанционные команды из админки.
-// Каналов два: стабильный — releases/latest, бета — самый новый из стабильных и бета-релизов (pre-release с тегом b…).
+// Обновление приложения (client/main.js, AUTO UPDATE, и client/winupdater.js): загрузка с проверкой SHA-256,
+// установка на каждой системе и дистанционные команды из админки.
+// Каналов два: стабильный и бета (самый новый из стабильных и бета-релизов).
+//
+// Откуда брать: с сервера первой учётной записи, если он раздаёт обновления сам (server/src/updates.js) —
+// тогда версию и суммы берём только из подписанного описания (update_manifest.dart). Иначе (сервер старый или
+// ничего не загружено) — как раньше: стабильный releases/latest, бета — pre-release с тегом b… своего репозитория.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -8,13 +12,32 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
+import 'server_address.dart';
+import 'update_manifest.dart';
+
 const _repo = 'bolgov0zero/Electron-Messenger';
 const _releases = 'https://api.github.com/repos/$_repo/releases/latest';
 
 enum UpdateChannel { stable, beta }
 
+/// Сервер учётной записи — возможный источник обновлений.
+class UpdateServer {
+  const UpdateServer(this.address, this.token);
+
+  final String address, token;
+
+  Uri api(String path) => ServerAddress.parse(address).api(path);
+}
+
+/// Имя этой системы в описании релиза и в адресах сервера.
+String get updateSystem => Platform.isWindows ? 'win32' : (Platform.isMacOS ? 'darwin' : 'linux');
+
 class Release {
-  Release({required this.version, this.notes = '', this.published, required this.url, this.sha256, this.beta = false});
+  Release({required this.version, this.notes = '', this.published, required this.url, this.sha256, this.beta = false, this.server, this.signed});
+
+  /// Релиз с сервера: загрузка с токеном, а описание и подпись нужны службе обновления Windows.
+  final UpdateServer? server;
+  final SignedRelease? signed;
 
   /// Релиз помечен в GitHub как pre-release.
   final bool beta;
@@ -76,7 +99,16 @@ Release? newestRelease(List<dynamic> list, String current, {String? suffix, bool
 }
 
 class Updater extends ChangeNotifier {
-  Updater({required this.dir, required this.version, required this.log, required this.quit, this.releasesUrl, this.dryRun = false, this.betaByDefault = false});
+  Updater({required this.dir, required this.version, required this.log, required this.quit, this.releasesUrl, this.dryRun = false, this.betaByDefault = false, this.publicKey = updatePublicKey, this.temp});
+
+  /// Где заводить папку под установщик; null — общая временная. Подмена — только в тестах: они идут разом.
+  final Directory? temp;
+  /// Ключ, которым подписаны релизы; подмена — только в тестах.
+  final String publicKey;
+  /// Серверы учётных записей по порядку добавления: обновления берутся с первого.
+  List<UpdateServer> Function() servers = () => const [];
+  /// Канал сменили: серверам надо сообщить заново.
+  void Function()? onChannel;
 
   /// Бета-сборка стоит на канале беты, пока человек не выбрал другой.
   final bool betaByDefault;
@@ -142,6 +174,7 @@ class Updater extends ChangeNotifier {
   Future<void> setChannel(UpdateChannel value) async {
     if (value == channel) return;
     _save('channel', value.name);
+    onChannel?.call();
     log('Обновление: канал — ${value == UpdateChannel.beta ? 'бета' : 'стабильный'}');
     available = null;
     badge = false;
@@ -168,27 +201,93 @@ class Updater extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<Object?> _get(Uri url) async {
+  Future<(int, Object?)> _get(Uri url, {String? token}) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     try {
       final request = await client.getUrl(url);
       request.headers.set(HttpHeaders.userAgentHeader, 'Electron');
+      if (token != null) request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       final response = await request.close().timeout(const Duration(seconds: 20));
       final body = await response.transform(utf8.decoder).join().timeout(const Duration(seconds: 20));
-      return jsonDecode(body);
+      Object? data;
+      try {
+        data = jsonDecode(body);
+      } on FormatException {
+        if (response.statusCode == 200) rethrow;
+      }
+      return (response.statusCode, data);
     } finally {
       client.close(force: true);
     }
   }
 
-  /// Новее [current] в канале; null — такого нет. [where] отбирает нужный релиз.
+  /// Что предлагает сервер по адресу [path]. null — он обновлениями не занимается, идём на GitHub.
+  /// Однажды начав раздавать, сервер остаётся единственным источником: молчит он — не обходим его через GitHub.
+  Future<({Release? release})?> _offered(UpdateServer server, String path, UpdateChannel channel) async {
+    final managed = _saved['managed'] == server.address;
+    final (int, Object?) answer;
+    try {
+      answer = await _get(server.api(path), token: server.token);
+    } catch (e) {
+      if (managed) throw HttpException('сервер обновлений не отвечает ($e)');
+      return null;
+    }
+    final (status, data) = answer;
+    if (status != 200 || data is! Map) {
+      if (managed) throw HttpException('сервер обновлений ответил $status');
+      return null;
+    }
+    if (data['managed'] != true) {
+      if (managed) _save('managed', '');
+      return null;
+    }
+    if (!managed) _save('managed', server.address);
+    if (data['version'] == null) return (release: null);
+    final SignedRelease signed;
+    try {
+      signed = await SignedRelease.verify(data['manifest'], data['signature'], publicKey: publicKey);
+    } on FormatException catch (e) {
+      throw UpdaterException(e.message);
+    }
+    // бету стабильному каналу сервер подсунуть не может
+    if (signed.channel == 'beta' && channel == UpdateChannel.stable) return (release: null);
+    final file = signed.files[updateSystem];
+    if (file == null) return (release: null);
+    final released = data['releasedAt'];
+    return (
+      release: Release(
+          version: signed.version,
+          notes: '${data['notes'] ?? ''}',
+          published: released is int ? DateTime.fromMillisecondsSinceEpoch(released * 1000) : null,
+          url: server.api('/client-update/v/${signed.version}/file/$updateSystem').toString(),
+          sha256: file.sha256,
+          beta: signed.channel == 'beta',
+          server: server,
+          signed: signed)
+    );
+  }
+
+  /// Новее [current] в канале; null — такого нет.
+  Future<Release?> _find(UpdateChannel channel, String current) async {
+    final server = servers().firstOrNull;
+    if (server != null) {
+      final offered = await _offered(server, '/client-update?channel=${channel.name}', channel);
+      if (offered != null) {
+        final release = offered.release;
+        return release != null && versionGreater(release.version, current) ? release : null;
+      }
+    }
+    return _newest(channel, current);
+  }
+
+  /// Новее [current] в канале на GitHub; null — такого нет. [where] отбирает нужный релиз.
   Future<Release?> _newest(UpdateChannel channel, String current, {bool Function(Release release)? where}) async {
     final latest = Uri.parse(releasesUrl ?? _releases);
     // Список всех релизов — тот же адрес без «latest»
     final url = channel == UpdateChannel.stable
         ? latest
         : latest.replace(pathSegments: latest.pathSegments.sublist(0, latest.pathSegments.length - 1), queryParameters: {'per_page': '30'});
-    final data = await _get(url);
+    final (_, data) = await _get(url);
     if (data is Map) {
       if (data['status'] == '404' || data['message'] == 'Not Found') return null;
       if (data['message'] != null) throw HttpException('${data['message']}');
@@ -210,7 +309,7 @@ class Updater extends ChangeNotifier {
       Release? release;
       do {
         asked = channel;
-        release = await _newest(asked, version);
+        release = await _find(asked, version);
       } while (asked != channel);
       if (release == null) {
         log('Обновление: установлена актуальная версия $version');
@@ -264,18 +363,33 @@ class Updater extends ChangeNotifier {
     progress = 0;
     error = null;
     notifyListeners();
-    error = await _install(release.url, onProgress: (p) {
+    error = await _install(release.url, known: release, onProgress: (p) {
       progress = p;
       notifyListeners();
     }, onRestarting: () {});
     notifyListeners();
   }
 
-  /// Команда из админки: [url] прислал сервер, ход ему же и сообщаем.
-  Future<void> force(String? url, {required void Function(int percent, String status, String? error) report, required void Function(String text) notice}) async {
+  /// Команда из админки, ход ей же и сообщаем. [version] — поставить эту версию с сервера [server]
+  /// (не обязательно раздаваемую всем); [url] — адрес релиза на GitHub от сервера, который сам не раздаёт.
+  Future<void> force(String? url, {String? version, UpdateServer? server, required void Function(int percent, String status, String? error) report, required void Function(String text) notice}) async {
     if (_busy) return;
     log('сервер запросил обновление приложения');
-    if (url == null) {
+    Release? target;
+    if (version != null && server != null) {
+      try {
+        // бету ставим, только когда админ назвал её сам
+        target = (await _offered(server, '/client-update/v/${Uri.encodeComponent(version)}', UpdateChannel.beta))?.release;
+      } catch (e) {
+        log('ОШИБКА: сервер не отдал версию $version ($e)');
+      }
+      if (target == null || target.version != version) {
+        notice('Обновление недоступно: сервер не отдал версию $version');
+        report(0, 'error', 'сервер не отдал версию $version');
+        return;
+      }
+      url = target.url;
+    } else if (url == null) {
       await check();
       url = available?.url;
       if (url == null) {
@@ -290,7 +404,7 @@ class Updater extends ChangeNotifier {
     _windows.add(UpdateWindow.forced);
     notifyListeners();
     report(0, 'downloading', null);
-    final problem = await _install(url, onProgress: (p) {
+    final problem = await _install(url, known: target, onProgress: (p) {
       forcedPercent = p;
       if (p >= 100) forcedText = 'Установка…';
       report(p, p >= 100 ? 'installing' : 'downloading', null);
@@ -317,8 +431,10 @@ class Updater extends ChangeNotifier {
   }
 
   /// null — установка пошла; иначе что помешало.
-  Future<String?> _install(String url, {required void Function(int percent) onProgress, required void Function() onRestarting}) async {
-    if (!_trusted(url)) {
+  Future<String?> _install(String url, {Release? known, required void Function(int percent) onProgress, required void Function() onRestarting}) async {
+    known ??= available?.url == url ? available : null;
+    // релизу с сервера верим по подписи описания, остальное — только с GitHub
+    if (known?.server == null && !_trusted(url)) {
       log('ОШИБКА: отклонён недоверенный адрес обновления');
       return 'Недоверенный адрес обновления';
     }
@@ -326,7 +442,7 @@ class Updater extends ChangeNotifier {
     try {
       // Ставим только файл, адрес и сумма которого получены от GitHub: при дистанционном обновлении адрес
       // приходит от сервера, сверяем его со свежим ответом
-      var release = available;
+      var release = known;
       if (release?.url != url) {
         try {
           release = await _newest(UpdateChannel.stable, '0.0.0', where: (r) => r.url == url);
@@ -341,30 +457,28 @@ class Updater extends ChangeNotifier {
       final expected = release.sha256;
       if (expected == null) return 'У релиза нет контрольной суммы, установка остановлена';
 
-      // Windows, установка «для всех»: ставит служба, без запроса прав. Не вышло до начала установки — обычный путь
-      if (Platform.isWindows && !dryRun && WindowsUpdater.available()) {
-        try {
-          log('Обновление: передаю службе обновления');
-          await WindowsUpdater.update(beta: release.beta, onProgress: onProgress, onInstalling: () {
-            log('Обновление: служба начала установку, приложение перезапустится');
-            onRestarting();
-          });
-          return null;
-        } on UpdaterException catch (e) {
-          log('ОШИБКА: служба обновления: ${e.message}');
-          if (e.installing) return e.message;
-        }
+      // Windows, установка «для всех»: ставит служба, без запроса прав. Не вышло до начала установки — обычный путь.
+      // С GitHub служба качает сама; релиз с сервера ей приносим готовым вместе с подписью
+      final service = Platform.isWindows && !dryRun && WindowsUpdater.available() && (release.server == null || WindowsUpdater.takesFiles());
+      if (service && release.server == null) {
+        if (await _viaService(release, onProgress, onRestarting) case (true, final problem)) return problem;
       }
 
-      final file = File('${(await _freshFolder()).path}${Platform.pathSeparator}electron-update$_assetSuffix');
-      log('Обновление: начата загрузка установочного файла');
-      await _download(url, file, onProgress);
+      final folder = await _freshFolder();
+      final file = File('${folder.path}${Platform.pathSeparator}${service ? 'setup.exe' : 'electron-update$_assetSuffix'}');
+      log('Обновление: начата загрузка установочного файла${release.server == null ? '' : ' с сервера'}');
+      await _download(url, file, onProgress, token: release.server?.token);
       final digest = await sha256.bind(file.openRead()).first;
       if (digest.toString() != expected) {
         await file.delete();
         throw const UpdaterException('Контрольная сумма файла не совпала, установка остановлена');
       }
       log('Обновление: контрольная сумма совпала');
+      if (service && release.signed != null) {
+        await File('${folder.path}${Platform.pathSeparator}update.json').writeAsString(release.signed!.manifest);
+        await File('${folder.path}${Platform.pathSeparator}update.json.sig').writeAsString(release.signed!.signature);
+        if (await _viaService(release, onProgress, onRestarting, folder: folder.path) case (true, final problem)) return problem;
+      }
       onProgress(100);
       log('Обновление: файл загружен, запускаю установку, приложение перезапустится');
       onRestarting();
@@ -387,11 +501,27 @@ class Updater extends ChangeNotifier {
     }
   }
 
+  /// Установка службой. (true, ошибка или null) — она взялась; (false, …) — не вышло, ставим обычным путём.
+  Future<(bool, String?)> _viaService(Release release, void Function(int percent) onProgress, void Function() onRestarting, {String? folder}) async {
+    try {
+      log('Обновление: передаю службе обновления');
+      await WindowsUpdater.update(beta: release.beta, folder: folder, onProgress: onProgress, onInstalling: () {
+        log('Обновление: служба начала установку, приложение перезапустится');
+        onRestarting();
+      });
+      return (true, null);
+    } on UpdaterException catch (e) {
+      log('ОШИБКА: служба обновления: ${e.message}');
+      return (e.installing, e.message);
+    }
+  }
+
   /// Новая папка под установщик: по заранее известному имени в общей /tmp другой пользователь мог бы подложить свой файл
   /// и подменить его после проверки суммы. Папки прошлых обновлений убираются.
-  static Future<Directory> _freshFolder() async {
+  Future<Directory> _freshFolder() async {
+    final root = temp ?? Directory.systemTemp;
     try {
-      await for (final old in Directory.systemTemp.list(followLinks: false)) {
+      await for (final old in root.list(followLinks: false)) {
         if (old is! Directory || !old.path.split(Platform.pathSeparator).last.startsWith('electron-update-')) continue;
         try {
           await old.delete(recursive: true);
@@ -402,14 +532,14 @@ class Updater extends ChangeNotifier {
     } on FileSystemException {
       // уборка не обязательна
     }
-    final folder = await Directory.systemTemp.createTemp('electron-update-');
+    final folder = await root.createTemp('electron-update-');
     // Писать может только хозяин; читать нужно и установщику apt, который работает от своей учётной записи
     if (Platform.isLinux) await Process.run('/bin/chmod', ['755', folder.path]);
     return folder;
   }
 
   // Три попытки: сеть хранилища релизов иногда обрывает соединение
-  Future<void> _download(String url, File file, void Function(int percent) onProgress) async {
+  Future<void> _download(String url, File file, void Function(int percent) onProgress, {String? token}) async {
     for (var attempt = 1;; attempt++) {
       try {
         onProgress(0);
@@ -417,6 +547,7 @@ class Updater extends ChangeNotifier {
         try {
           final request = await client.getUrl(Uri.parse(url));
           request.headers.set(HttpHeaders.userAgentHeader, 'Electron');
+          if (token != null) request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
           final response = await request.close();
           if (response.statusCode != 200) throw UpdaterException('сервер ответил ${response.statusCode}');
           final total = response.contentLength;
@@ -545,6 +676,16 @@ class WindowsUpdater {
     }
   }
 
+  /// Служба умеет ставить принесённый файл (отметку пишет установщик). Прежняя такой аргумент пропустила бы
+  /// и поставила последний релиз с GitHub, поэтому без отметки её не зовём.
+  static bool takesFiles() {
+    try {
+      return (int.tryParse(_text(File('$_dir\\service-api.txt'))) ?? 0) >= 2;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Map? _status() {
     try {
       return jsonDecode(File('$_dir\\status.json').readAsStringSync()) as Map;
@@ -554,11 +695,14 @@ class WindowsUpdater {
   }
 
   /// [beta] — ставить бета-релиз: служба из клиента 3.99.0 этого не умеет, тогда он ставится установщиком.
-  static Future<void> update({bool beta = false, required void Function(int percent) onProgress, required void Function() onInstalling}) async {
+  /// [folder] — папка с setup.exe, update.json и подписью: служба проверит и поставит их, в сеть не выходя.
+  static Future<void> update({bool beta = false, String? folder, required void Function(int percent) onProgress, required void Function() onInstalling}) async {
     final previous = _status()?['run'];
     final sc = '${Platform.environment['SystemRoot'] ?? r'C:\Windows'}\\System32\\sc.exe';
-    final started = await Process.run(sc, ['start', _service, if (beta) 'beta']);
+    final started = await Process.run(sc, ['start', _service, if (folder != null) ...['file', folder] else if (beta) 'beta']);
     final running = started.exitCode == 1056; // уже работает
+    // служба занята другим обновлением: наш файл она не получила
+    if (running && folder != null) throw const UpdaterException('служба обновления занята');
     if (started.exitCode != 0 && !running) throw UpdaterException('служба обновления не запустилась (код ${started.exitCode})');
     var installing = false;
     var changedAt = DateTime.now();

@@ -86,13 +86,13 @@ const connMeta = new Map();
 // status: 'pending' | 'downloading' | 'installing' | 'restarting' | 'restarted' | 'error'
 const updateProgress = new Map();
 
-function initUpdateProgress(connId) {
+function initUpdateProgress(connId, target = null) {
   const meta = connMeta.get(connId);
   if (!meta) return;
   updateProgress.set(connId, {
     username: meta.username, displayName: meta.displayName,
     hostname: meta.hostname, clientVersion: meta.clientVersion,
-    pct: 0, status: 'pending', error: null, startedAt: Date.now(),
+    pct: 0, status: 'pending', error: null, startedAt: Date.now(), target,
   });
   // Чистим записи старше 30 мин чтобы карта не росла бесконечно
   const cutoff = Date.now() - 30 * 60 * 1000;
@@ -859,7 +859,7 @@ function setup(server) {
 
       if (data.type === 'client_info') {
         const meta = connMeta.get(ws._connId);
-        if (meta) { meta.hostname = data.hostname || '—'; meta.clientVersion = data.clientVersion || '—'; meta.osPlatform = data.osPlatform || '—'; meta.osRelease = data.osRelease || '—'; meta.installScope = data.installScope || null; }
+        if (meta) { meta.hostname = data.hostname || '—'; meta.clientVersion = data.clientVersion || '—'; meta.osPlatform = data.osPlatform || '—'; meta.osRelease = data.osRelease || '—'; meta.installScope = data.installScope || null; meta.updates = Number(data.updates) || 0; meta.channel = data.channel === 'beta' ? 'beta' : 'stable'; }
         // Мобильная версия (/m) сообщает о себе: от этого зависит значок «с телефона» у статуса
         const mob = data.mobile === true;
         if (ws._mobile !== mob) { ws._mobile = mob; await broadcastStatus(user.id); }
@@ -938,6 +938,8 @@ function getClients() {
     osPlatform: m.osPlatform,
     osRelease: m.osRelease,
     installScope: m.installScope,
+    updates: m.updates || 0,
+    channel: m.channel || 'stable',
     connectedAt: m.connectedAt,
     clientIp: m.clientIp,
     status: userStatus.get(m.userId) || 'offline',

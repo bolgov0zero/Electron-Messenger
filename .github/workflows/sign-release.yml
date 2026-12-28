@@ -1,0 +1,43 @@
+name: Подпись обновления
+
+# Выходит релиз приложения — GitHub подписывает установщики и прикладывает к релизу update.json и подпись.
+# Без них серверы и приложения новых версий этот релиз не примут. Ключ — в секретах репозитория.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Тег релиза, например c4.3.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sign:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'c') || startsWith(github.event.release.tag_name, 'b')
+    runs-on: ubuntu-latest
+    steps:
+      # Сценарий подписи и открытый ключ берутся из главной ветки, а не из коммита релиза
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Подписать релиз
+        env:
+          # тег — только через переменную: в тексте команды он не должен оказаться
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_SIGN_KEY: ${{ secrets.UPDATE_SIGN_KEY }}
+          UPDATE_SIGN_PASSWORD: ${{ secrets.UPDATE_SIGN_PASSWORD }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^[cb][0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Тег $TAG — не релиз приложения, подписывать нечего"
+            exit 0
+          fi
+          mkdir release
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release --pattern '*.exe' --pattern '*.dmg' --pattern '*.deb'
+          PRERELEASE=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)
+          node scripts/sign-release.mjs release "$TAG" "$PRERELEASE" scripts/update-key.pub
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release/update.json release/update.json.sig

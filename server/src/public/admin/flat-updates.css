@@ -1,0 +1,160 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   Админка — обновления приложения: окно «Версии», выбор компьютеров и пометки на странице «Клиенты» (updates.js).
+   Токены и кит — из flat.css; подключается после flat-modals.css.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.modal.up-modal { width: min(820px, calc(100vw - 24px)); height: min(760px, calc(100vh - 80px)); max-height: none; }
+.modal.up-modal.up-short { height: auto; max-height: calc(100vh - 80px); }
+.up-inner { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.up-head { display: flex; align-items: center; gap: 14px; padding: 18px 18px 10px 22px; flex-shrink: 0; }
+.up-head .up-ic { width: 42px; height: 42px; border-radius: 14px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-ink); flex: none; }
+.up-head .up-ic svg { width: 21px; height: 21px; }
+.up-head h3 { margin: 0; font-size: 15px; font-weight: 700; }
+.up-head p { margin: 1px 0 0; font-size: 12.5px; color: var(--muted); }
+.up-head .up-grow { flex: 1; min-width: 0; }
+.up-body { padding: 6px 22px 18px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.up-body > * { flex-shrink: 0; }
+.up-foot { display: flex; align-items: center; gap: 10px; padding: 10px 22px 16px; flex-shrink: 0; font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--border-soft); }
+.up-foot svg { width: 15px; height: 15px; flex: none; color: var(--ok); }
+.up-link { border: 0; background: none; padding: 0; font: 600 12.5px var(--ff); color: var(--accent-ink); cursor: pointer; }
+.up-link:hover { text-decoration: underline; }
+.up-hint { font-size: 12px; line-height: 1.45; color: var(--muted); margin: 0; }
+.up-none { padding: 16px; text-align: center; }
+
+/* карточка GitHub */
+.up-gh { border-radius: var(--r-card); background: var(--surf2); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.up-gh.new { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 40%, transparent); }
+.up-gh.err { background: var(--bad-soft); }
+.up-gh.ok { background: var(--ok-soft); }
+.up-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.up-line > div:not(.up-acts) { min-width: 0; flex: 1 1 220px; }
+.up-line b { display: flex; align-items: center; gap: 8px; font-size: 14px; flex-wrap: wrap; }
+.up-line small { display: block; font-size: 12.5px; color: var(--text2); margin-top: 1px; }
+.up-acts { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+.up-dot { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; flex: none; background: var(--side-bg); color: var(--text2); }
+.up-dot svg { width: 18px; height: 18px; }
+.up-gh.new .up-dot { color: var(--accent-ink); }
+.up-gh.ok .up-dot { color: var(--ok); }
+.up-gh.err .up-dot { color: var(--bad); }
+.up-notes { margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--side-bg); font-size: 12.5px; line-height: 1.6; color: var(--text2); white-space: pre-line; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
+.up-notes.in { background: var(--surf2); }
+.up-files { border-radius: 12px; background: var(--side-bg); overflow: hidden; }
+.up-file { display: grid; grid-template-columns: 18px 84px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 12px; font-size: 12.5px; }
+.up-file + .up-file { border-top: 1px solid var(--border-soft); }
+.up-file svg { width: 16px; height: 16px; color: var(--text2); }
+.up-file .nm { font-family: var(--f-code); font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-file .up-pbar { grid-column: 2 / -1; height: 4px; border-radius: 3px; background: var(--meter-bg); overflow: hidden; }
+.up-pbar i { display: block; height: 100%; background: var(--accent-fill); border-radius: 3px; transition: width .3s; }
+.up-file .st { font-weight: 600; white-space: nowrap; }
+.up-file .st.done { color: var(--ok); }
+.up-file .st.run { color: var(--accent-ink); }
+.up-file .st.wait { color: var(--muted); font-weight: 500; }
+.up-check { display: flex; align-items: center; gap: 9px; font-size: 13px; cursor: pointer; flex-wrap: wrap; }
+.up-check input { width: 17px; height: 17px; accent-color: var(--accent-fill); margin: 0; }
+
+/* сводка */
+.up-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.up-tile { border: 1px solid var(--border-soft); border-radius: var(--r-card); padding: 11px 14px; min-width: 0; }
+.up-tile .l { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.up-tile .v { font-size: 22px; font-weight: 700; letter-spacing: -.02em; margin-top: 4px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.up-tile .v small { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.up-tile .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+/* список версий: прокручивается сам, шапка окна, GitHub и сводка стоят на месте */
+.up-lhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.up-lhead h4 { margin: 0; font-size: 13px; font-weight: 700; margin-right: auto; }
+.up-lhead h4 span { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+.up-body > .up-list { display: flex; flex-direction: column; gap: 8px; flex: 1 1 0; min-height: 232px; overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; margin-right: -6px; }
+.up-list > * { flex-shrink: 0; }
+.up-card { border: 1px solid var(--border); border-radius: var(--r-card); background: var(--side-bg); }
+.up-card.live { border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.up-row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 13px 14px 13px 16px; }
+.up-ver b { display: flex; align-items: center; gap: 8px; font-size: 16px; letter-spacing: -.01em; flex-wrap: wrap; }
+.up-ver small, .up-dl small, .up-ad small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.up-dl .n { font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 6px; line-height: 1.1; }
+.up-dl .n svg { width: 15px; height: 15px; color: var(--muted); }
+.up-stack { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--surf2); margin-top: 6px; }
+.up-stack i { min-width: 3px; }
+.up-ad .n { font-size: 13px; font-weight: 600; }
+.up-meter { height: 6px; border-radius: 3px; background: var(--meter-bg); overflow: hidden; margin-top: 6px; }
+.up-meter i { display: block; height: 100%; background: var(--accent-fill); border-radius: 3px; }
+.up-btns { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
+.up-btns .btn.on { pointer-events: none; }
+.up-chev svg { transition: transform .2s; }
+.up-card.open .up-chev svg { transform: rotate(180deg); }
+.up-more { border-top: 1px solid var(--border-soft); padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 12px; }
+.up-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.up-tbl th { text-align: left; font-size: 11.5px; font-weight: 600; color: var(--muted); padding: 0 8px 6px 0; background: none; }
+.up-tbl td { padding: 8px 8px 8px 0; border-top: 1px solid var(--border-soft); white-space: nowrap; }
+.up-tbl td.f { font-family: var(--f-code); font-size: 11.5px; color: var(--muted); max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+.up-tbl .r { text-align: right; padding-right: 0; }
+.up-os { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; }
+.up-os i { width: 8px; height: 8px; border-radius: 3px; }
+.up-kv { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.up-kv b { color: var(--text2); font-weight: 600; }
+.up-empty { text-align: center; padding: 34px 20px; border: 1.5px dashed var(--border); border-radius: var(--r-card); }
+.up-empty > svg { width: 30px; height: 30px; color: var(--muted); }
+.up-empty b { display: block; margin: 10px 0 4px; font-size: 14px; }
+.up-empty p { margin: 0 auto; max-width: 420px; font-size: 12.5px; line-height: 1.55; color: var(--muted); }
+
+/* метки: и в окне, и на странице «Клиенты» */
+.up-tag { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: var(--kit-r-tag); font-size: 11.5px; font-weight: 600; background: var(--surf2); color: var(--text2); white-space: nowrap; }
+.up-tag.live { background: var(--ok-soft); color: var(--ok); }
+.up-tag.live i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.up-tag.beta { background: color-mix(in srgb, var(--s5) 16%, transparent); color: var(--s5); }
+.up-tag.wait { background: var(--warn-soft); color: var(--warn); }
+.up-new-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); display: inline-block; }
+.ux-ibtn:disabled { opacity: .35; cursor: default; }
+/* меню открывается и из окна: выше затемнения (.modal-bg — 200) */
+.ux-menu { z-index: 230; }
+.ux-menu .up-mi { flex: 1; display: flex; flex-direction: column; }
+.ux-menu .up-mi small { font-size: 11px; color: var(--muted); }
+.ux-menu .up-tag { margin-left: 10px; }
+/* ход обновления не должен наезжать на соседнюю колонку «Клиентов» */
+.cl-prog { min-width: 0; }
+.cl-prog-line { flex-wrap: wrap; row-gap: 0; }
+
+/* выбор компьютеров */
+.modal.up-picker { width: min(460px, calc(100vw - 24px)); padding: 20px 22px; }
+.up-picker .up-inner h3 { margin: 0 0 8px; font-size: 15px; }
+.up-picker .up-inner p { margin: 0 0 10px; font-size: 13px; line-height: 1.55; color: var(--text2); }
+.up-picker .row { display: flex; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
+.up-pcs { overflow-y: auto; min-height: 0; max-height: 330px; border-radius: 14px; background: var(--surf2); margin-bottom: 14px; }
+.up-pc { display: flex; align-items: center; gap: 11px; padding: 8px 14px; font-size: 13px; cursor: pointer; }
+.up-pcs .up-pc + .up-pc { border-top: 1px solid var(--border-soft); }
+.up-pc input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent-fill); }
+.up-pc b { flex: 1; min-width: 0; font-weight: 600; }
+.up-pc b small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.up-pc span { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.up-pc.off { opacity: .5; cursor: default; }
+.up-pc.all { padding-top: 4px; }
+
+@media (max-width: 820px) {
+  .modal.up-modal { width: 100%; height: auto; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); }
+  .up-head { padding: 14px 14px 8px 16px; }
+  .up-head .up-ic, .up-head p, .up-wide { display: none; }
+  .up-body { padding: 6px 14px 14px; gap: 10px; }
+  .up-body > .up-list { flex: none; min-height: 0; overflow: visible; padding-right: 0; margin-right: 0; }
+  .up-foot { padding: 8px 16px 12px; }
+  .up-gh { padding: 11px 12px; gap: 10px; }
+  .up-gh .up-dot { display: none; }
+  .up-line > div:not(.up-acts) { flex: 1 1 160px; }
+  .up-sum { gap: 6px; }
+  .up-sum .up-tile { padding: 8px 10px; border-radius: 12px; }
+  .up-sum .l { font-size: 9.5px; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .up-sum .v { font-size: 17px; margin-top: 2px; gap: 3px; }
+  .up-sum .s, .up-sum .up-tile:not(:last-child) .v small { display: none; }
+  .up-lhead { gap: 6px; flex-wrap: nowrap; }
+  .up-lhead h4 { white-space: nowrap; font-size: 0; }
+  .up-lhead h4::before { content: "Версии "; font-size: 13px; }
+  .up-check .up-hint { flex-basis: 100%; padding-left: 26px; }
+  .up-row { grid-template-columns: 1fr 1fr; gap: 10px 12px; padding: 11px 12px; }
+  .up-ver, .up-btns { grid-column: 1 / -1; }
+  .up-btns { justify-content: flex-start; }
+  .up-file { grid-template-columns: 18px 70px minmax(0, 1fr) auto; }
+  .up-file .nm { visibility: hidden; }
+  .up-tbl .f, .up-tbl .fh { display: none; }
+  /* панель выбранных клиентов встаёт в поток и не закрывает первые строки списка */
+  .ub-head .ux-bulk { position: static; order: 2; flex: 1 1 100%; min-height: 0; animation: none; }
+  .ub-head .ux-bulk .ux-grow { display: none; }
+}

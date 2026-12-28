@@ -527,7 +527,8 @@ async function fetchLatestVersion(force = false) {
 router.get('/clients', async (req, res) => {
   const clients = getClients();
   const latestVersion = await fetchLatestVersion(req.query.force === 'true');
-  res.json({ clients, latestVersion });
+  // latestVersion — для приложений, которые обновляются только с GitHub; catalog — что раздаёт сам сервер
+  res.json({ clients, latestVersion, ...(await require('../updates').catalog()) });
 });
 
 // ── Настройки ──
@@ -604,6 +605,20 @@ router.post('/clients/:connId/force-update', async (req, res) => {
   const connId = Number(req.params.connId);
   const meta = getConnMeta(connId);
   const platform = meta?.osPlatform || '';
+  // Сервер раздаёт обновления сам: приложению, которое это умеет, называем раздаваемую версию
+  if (meta?.updates) {
+    const updates = require('../updates');
+    const { managed, row } = await updates.offer(meta.channel);
+    if (managed) {
+      if (!row) return res.status(409).json({ error: 'Никакая версия не раздаётся' });
+      if (!updates.filesOf(row)[platform]) return res.status(409).json({ error: 'В раздаваемой версии нет файла для этой системы' });
+      if (updates.compare(row.version, meta.clientVersion) <= 0) return res.status(409).json({ error: `Уже стоит ${meta.clientVersion}` });
+      initUpdateProgress(connId, row.version);
+      sendToConn(connId, { type: 'force_update', version: row.version });
+      logAudit(req, 'server', 'Принудительное обновление клиента', `${meta.hostname || `conn #${connId}`} → ${row.version}`);
+      return res.json({ ok: true, version: row.version });
+    }
+  }
   let downloadUrl = null;
   try {
     const token = (await dal.get("SELECT value FROM settings WHERE key = 'github_token'"))?.value;

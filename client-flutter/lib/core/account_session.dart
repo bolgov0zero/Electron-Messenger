@@ -67,7 +67,10 @@ class AccountSession extends ChangeNotifier {
   void Function(String title, String body, int? chatId)? onAlert;
   void Function()? onBeep;
   /// Команды из админки: обновиться (адрес файла прислал сервер) и перезапуститься.
-  void Function(String? url)? onForceUpdate;
+  /// [version] — поставить эту версию с этого сервера; [url] — релиз на GitHub.
+  void Function(String? url, String? version)? onForceUpdate;
+  /// Канал обновлений приложения: сервер по нему решает, какую версию предлагать.
+  String Function()? updateChannel;
   void Function()? onForceRestart;
 
   /// Ход дистанционного обновления — в админку.
@@ -580,6 +583,11 @@ class AccountSession extends ChangeNotifier {
     // Статус — чуть позже: сразу после запуска окно ещё может считаться скрытым
     _status?.cancel();
     _status = Timer(const Duration(milliseconds: 300), _sendStatus);
+    sendClientInfo();
+  }
+
+  /// Что это за приложение: для раздела «Клиенты» в админке.
+  void sendClientInfo() {
     _socket?.send({
       'type': 'client_info',
       'clientVersion': clientVersion,
@@ -587,6 +595,8 @@ class AccountSession extends ChangeNotifier {
       'osPlatform': system.os,
       'osRelease': system.osRelease,
       'installScope': system.installScope,
+      'updates': 1,   // умеет брать обновления с сервера
+      'channel': updateChannel?.call() ?? 'stable',
     });
   }
 
@@ -1669,7 +1679,7 @@ class AccountSession extends ChangeNotifier {
       unawaited(_loadAvatars());
       _reloadSoon();
     } else if (type == 'force_update') {
-      onForceUpdate?.call(event['downloadUrl'] as String?);
+      onForceUpdate?.call(event['downloadUrl'] as String?, event['version'] as String?);
     } else if (type == 'force_restart') {
       onForceRestart?.call();
     } else if (type == 'folders_changed') {

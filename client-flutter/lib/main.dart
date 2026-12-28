@@ -159,13 +159,31 @@ Future<void> main(List<String> args) async {
       session = AccountSession(store: FileSecretStore(folder, vault, log: diag.call), cache: ChatCache(folder), system: system, log: log);
       session.ha = ha;
       shell.attach(session);
-      session.onForceUpdate = (url) => unawaited(updater.force(url, report: session.reportUpdate, notice: session.notice));
+      session.updateChannel = () => updater.channel.name;
+      session.onForceUpdate = (url, version) {
+        final saved = session.session;
+        unawaited(updater.force(url,
+            version: version,
+            server: saved == null ? null : UpdateServer(saved.server, saved.token),
+            report: session.reportUpdate,
+            notice: session.notice));
+      };
       session.onForceRestart = () => unawaited(updater.relaunch('--restart'));
       return session;
     },
     log: diag.call,
     single: ha != null,
   );
+  // Обновления берутся с сервера первой добавленной учётной записи (core/update.dart)
+  updater.servers = () => [
+        for (final entry in accounts.listed)
+          if (entry.session.session case final s?) UpdateServer(s.server, s.token),
+      ];
+  updater.onChannel = () {
+    for (final entry in accounts.listed) {
+      entry.session.sendClientInfo();
+    }
+  };
   await loadEmoji();
   MediaKit.ensureInitialized();
   final sep = Platform.pathSeparator;

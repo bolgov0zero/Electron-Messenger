@@ -116,7 +116,7 @@ class _HomePageState extends State<HomePage> {
     } else if (parts.first == 'updateinstall') {
       unawaited(Updater.current?.install());
     } else if (parts.first == 'force') {
-      account.onForceUpdate?.call(smokeCommand.value!.substring(6));
+      account.onForceUpdate?.call(smokeCommand.value!.substring(6), null);
     } else if (parts.first == 'restart') {
       account.onForceRestart?.call();
     } else if (parts.first == 'diag') {

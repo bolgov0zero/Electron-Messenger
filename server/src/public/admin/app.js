@@ -658,7 +658,7 @@ const CX_LBL = { 'Всего': 'всего', 'В сети': 'в сети', 'Се
   'Комнат': ['комната', 'комнаты', 'комнат'], 'Тем': ['тема', 'темы', 'тем'], 'Сообщений за неделю': 'за неделю', 'Личных чатов': 'личных',
   'Групп': ['группа', 'группы', 'групп'], 'Подписок': ['подписка', 'подписки', 'подписок'], 'Уведомления включены': 'включены', 'Не включили': 'не включили',
   'Вебхуков': ['вебхук', 'вебхука', 'вебхуков'], 'Молчат': 'молчат', 'Событий за сутки': 'за сутки', 'Безопасность': 'безопасность',
-  'Подключено': 'подключено', 'Версии Electron': 'последняя' };
+  'Подключено': 'подключено', 'Версии Electron': 'последняя', 'Версии приложения': 'раздаётся' };
 const CX_NUM = /^[\d\s .,]+(\s?(Б|КБ|МБ|ГБ|ТБ|%))?$|^\d+(\.\d+){1,3}$/;
 function cxPills(t) {
   const out = [];
@@ -2138,7 +2138,7 @@ function swAttention() {
     } else ok.push('Отклик в норме');
   }
   const ver = swVersions();
-  if (ver.old.length) items.push({ s: 'warn', t: `Клиенты на старой версии: ${ver.old.length} из ${ver.electron}`, d: `Актуальная ${esc(CL.latest)}. Обновление ставится по подтверждению`, b: 'Обновить', go: () => clUpdate(ver.old.map(c => c.connId)) });
+  if (ver.old.length) items.push({ s: 'warn', t: `Клиенты на старой версии: ${ver.old.length} из ${ver.electron}`, d: `Актуальная ${esc(clMain() || CL.latest)}. Обновление ставится по подтверждению`, b: 'Обновить', go: () => clUpdate(ver.old.map(c => c.connId)) });
   else if (ver.electron) ok.push('Клиенты обновлены');
   const bk = o?.storage?.backups;
   if (bk) {
@@ -2155,7 +2155,7 @@ function swAttention() {
 // Версии клиентов Electron и устаревшие среди них (список клиентов обновляется отдельным опросом)
 function swVersions() {
   const all = CL.clients || [], electron = all.filter(c => !clIsWeb(c) && clVerOk(c.clientVersion));
-  return { all, electron: electron.length, old: CL.latest ? electron.filter(clOutdated) : [], web: all.filter(clIsWeb).length };
+  return { all, electron: electron.length, old: electron.filter(clOutdated), web: all.filter(clIsWeb).length };
 }
 async function swBackup() {
   if (SW.busy) return;
@@ -2181,7 +2181,7 @@ function swBody(att) {
     if (!o.length) return '<div class="dv-empty">Сейчас в сети никого нет</div>';
     const rows = o.slice(0, 12).map(p => {
       const c = p.clients[0] || {}, web = !c.version || c.version === 'web' || /^(Web|PWA)$/i.test(c.hostname || ''), more = p.clients.length - 1;
-      const old = !web && CL.latest && clGt(CL.latest, c.version);
+      const old = !web && clGt(clMain(), c.version);
       const plat = web ? 'Веб-клиент' : `${uxOsName(c.platform) || '—'} · ${esc(c.version || '')}`;
       return `<div class="xs-pr">${avHtml(p.name, 30, 15, p.id, false, p.has_avatar)}<div class="xs-m"><b>${esc(p.name)}</b><div class="dv-sub">${plat}${more > 0 ? ` +${more}` : ''}</div></div>${old ? '<span class="xs-badge">есть новее</span>' : `<span class="hm-mono dv-sub">с ${hmClock(p.since)}</span>`}</div>`;
     }).join('');
@@ -2191,7 +2191,7 @@ function swBody(att) {
     const v = swVersions();
     if (!v.all.length) return '<div class="dv-empty">Клиентов сейчас нет в сети</div>';
     const byV = new Map(); v.all.filter(c => !clIsWeb(c) && clVerOk(c.clientVersion)).forEach(c => byV.set(c.clientVersion, (byV.get(c.clientVersion) || 0) + 1));
-    const rows = [...byV.entries()].sort((a, b) => clGt(a[0], b[0]) ? -1 : 1).map(([ver, n]) => [ver, n, ver === CL.latest ? 'var(--dv-ok)' : 'var(--dv-warn)', ver === CL.latest ? 'актуальная' : '']);
+    const rows = [...byV.entries()].sort((a, b) => clGt(a[0], b[0]) ? -1 : 1).map(([ver, n]) => [ver, n, ver === clMain() ? 'var(--dv-ok)' : 'var(--dv-warn)', ver === clMain() ? 'актуальная' : '']);
     if (v.web) rows.push(['Веб', v.web, 'var(--dv-c4)', '']);
     const mx = Math.max(...rows.map(r => r[1]), 1);
     const plat = new Map(); v.all.forEach(c => plat.set(clPlatName(c), (plat.get(clPlatName(c)) || 0) + 1));
@@ -3743,7 +3743,9 @@ async function chKick(userId) {
 // обновление, ниже таблица подключений. Ход обновления идёт прямо в колонке «Версия» —
 // отдельное окно больше не нужно.
 
-const CL = { filter: 'all', q: '', sel: new Set(), clients: [], latest: null, checkedAt: null, checking: false, prog: [], progTimer: null, key: '' };
+const CL = { filter: 'all', q: '', sel: new Set(), clients: [], latest: null, checkedAt: null, prog: [], progTimer: null, key: '',
+  // что раздаёт сам сервер (updates.js); пока managed false, приложения обновляются с GitHub и ориентир — latest
+  managed: false, live: null, liveBeta: null, versions: [], fresh: null };
 const CL_SCOPE = {
   system: ['системная', 'Установлен для всех пользователей компьютера'],
   profile: ['в профиле', 'Установлен только для этого пользователя компьютера'],
@@ -3769,6 +3771,7 @@ async function loadClients(force = false) {
   // numeric: числа внутри имени сравниваются как числа (2 раньше 21)
   CL.clients = (r.clients || []).slice().sort((a, b) => name(a).localeCompare(name(b), 'ru', { numeric: true }) || a.connectedAt - b.connectedAt);
   CL.latest = r.latestVersion || null;
+  Object.assign(CL, { managed: !!r.managed, live: r.live || null, liveBeta: r.liveBeta || null, versions: r.versions || [], fresh: r.fresh || null });
   if (force || !CL.checkedAt) CL.checkedAt = Date.now();
   const nb = document.getElementById('nb-clients');
   if (nb) nb.textContent = CL.clients.length;
@@ -3782,11 +3785,22 @@ const clIsWeb = c => c.clientVersion === 'web' || c.installScope === 'web' || c.
 const clVerOk = v => /^\d+\.\d+\.\d+/.test(v || '');
 function clGt(a, b) {
   if (!clVerOk(a) || !clVerOk(b)) return false;
-  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  const x = a.split('.').map(n => parseInt(n, 10)), y = b.split('.').map(n => parseInt(n, 10));   // «3.99.6-beta» — тоже версия
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
   return false;
 }
-const clOutdated = c => !clIsWeb(c) && clGt(CL.latest, c.clientVersion);
+const clPlain = v => String(v || '').replace(/-.*$/, '');
+const clNewest = list => list.filter(Boolean).reduce((a, b) => (!a || clGt(b, a) ? b : a), null);
+// «Актуальная» версия: раздаваемая сервером, а без него — последняя на GitHub
+const clMain = () => (CL.managed ? CL.live : CL.latest);
+// До какой версии обновлять этот компьютер. Приложения, не умеющие брать обновления с сервера, видят только GitHub
+const clTarget = c => (CL.managed && c.updates ? clNewest([CL.live, c.channel === 'beta' ? CL.liveBeta : null]) : CL.latest);
+const clOutdated = c => !clIsWeb(c) && clGt(clTarget(c), c.clientVersion);
+const clCanGet = (c, v) => !clIsWeb(c) && clGt(v, c.clientVersion);
+// Загруженные версии новее установленной, которые можно поставить на этот компьютер
+const clChoices = c => (CL.managed && c.updates ? CL.versions.filter(x => x.systems.includes(c.osPlatform) && clCanGet(c, x.version)) : []);
+const clVTag = v => (v === CL.live || v === CL.liveBeta ? '<span class="up-tag live"><i></i>раздаётся</span>'
+  : CL.versions.find(x => x.version === v)?.channel === 'beta' ? '<span class="up-tag beta">бета</span>' : '<span class="up-tag wait">не раздаётся</span>');
 // Запись о ходе обновления — по соединению. После перезапуска клиент приходит новым
 // соединением, поэтому «обновлён» узнаём по тому же человеку и компьютеру.
 const clProg = c => CL.prog.find(p => p.connId === c.connId)
@@ -3821,13 +3835,15 @@ function clVersion(c) {
     const pct = Math.max(0, Math.min(100, p.pct || 0));
     const width = p.status === 'pending' ? 4 : p.status === 'downloading' ? pct * .8 : p.status === 'installing' ? 88 : 96;
     return `<div class="cl-prog" role="status"><div class="cl-prog-line" style="color:${color}"><span>${stage}${p.status === 'downloading' ? ` ${Math.round(pct)}%` : p.status === 'restarting' ? '…' : ''}</span>
-      <span class="cl-ip">${esc(c.clientVersion)} → ${esc(CL.latest || '')}</span></div>
+      <span class="cl-ip" title="${esc(c.clientVersion)} → ${esc(p.target || clTarget(c) || '')}">→ ${esc(p.target || clTarget(c) || '')}</span></div>
       <div class="cl-prog-bar"><span style="width:${width}%;background:${color}"></span></div></div>`;
   }
   if (clIsWeb(c)) return '<span class="cl-ver web" title="Веб и PWA загружают свежую версию сами при открытии">обновляется сам</span>';
   if (!clVerOk(c.clientVersion)) return '<span class="cl-ver web">—</span>';
-  if (clOutdated(c)) return `<span class="cl-ver old" title="Доступна ${esc(CL.latest)}">${UX_I.up}${esc(c.clientVersion)} <span class="to">→ ${esc(CL.latest)}</span></span>`;
-  return `<span class="cl-ver ok">${UX_I.check}${esc(c.clientVersion)}${p?.status === 'restarted' && c.clientVersion === CL.latest ? ' <span class="note">· только что обновлён</span>' : ''}</span>`;
+  const to = clTarget(c);
+  if (clOutdated(c)) return `<span class="cl-ver old" title="Доступна ${esc(to)}">${UX_I.up}${esc(c.clientVersion)} <span class="to">→ ${esc(to)}</span></span>`;
+  if (CL.managed && c.updates && to && clGt(c.clientVersion, to)) return `<span class="cl-ver ok">${UX_I.check}${esc(c.clientVersion)} <span class="up-tag wait" title="Новее той, что раздаётся всем">пробная</span></span>`;
+  return `<span class="cl-ver ok">${UX_I.check}${esc(c.clientVersion)}${p?.status === 'restarted' && (!p.target || clPlain(c.clientVersion) === p.target) ? ' <span class="note">· только что обновлён</span>' : ''}</span>`;
 }
 function clActions(c) {
   const update = clOutdated(c) && !clBusy(c) ? `<button class="btn btn-primary btn-sm cl-upd" title="Обновить" aria-label="Обновить" data-on-click="clUpdate" data-a-click="${esc(JSON.stringify([[c.connId]]))}">${UX_I.up}<span class="cl-upd-t">Обновить</span></button>` : '';
@@ -3849,7 +3865,8 @@ function clTiles() {
     .sort((a, b) => clGt(a[0], b[0]) ? -1 : 1);
   const palette = ['var(--c-orange)', 'var(--dv-c2)', 'var(--dv-c5)', 'var(--dv-c4)'];
   let oldIdx = 0;
-  const color = v => !CL.latest ? 'var(--c-primary)' : (v === CL.latest || clGt(v, CL.latest)) ? 'var(--c-green)' : palette[oldIdx++ % palette.length];
+  const main = clMain();
+  const color = v => !main ? 'var(--c-primary)' : (clPlain(v) === main || clGt(v, main)) ? 'var(--c-green)' : palette[oldIdx++ % palette.length];
   const vcol = versions.map(([v]) => color(v));
   const waiting = all.filter(c => clOutdated(c) && !clBusy(c));
   const busy = all.filter(c => clBusy(c)).length;
@@ -3858,17 +3875,14 @@ function clTiles() {
   const local = withIp.filter(c => clIsLocal(c.clientIp)).length, remote = withIp.length - local;
   const plats = Object.entries(all.reduce((m, c) => (m[clPlatName(c)] = (m[clPlatName(c)] || 0) + 1, m), {})).sort((a, b) => b[1] - a[1]);
   const curN = electron.filter(c => !clOutdated(c)).length;
-  const check = CL.checking
-    ? `<button class="btn btn-ghost btn-sm" disabled aria-label="Проверяю">${UX_I.refresh.replace('<svg', '<svg class="ux-spin"')}</button>`
-    : `<button class="btn btn-ghost btn-sm" data-on-click="clCheck" title="Проверить обновления${CL.checkedAt ? ` · проверено в ${uxClock(CL.checkedAt)}` : ''}" aria-label="Проверить обновления">${UX_I.refresh}</button>`;
   const devUnit = people === all.length ? uxPlural(people, 'человек', 'человека', 'человек')
     : `${uxPlural(all.length, 'устройство', 'устройства', 'устройств')} у ${people} ${uxPlural(people, 'человека', 'человек', 'человек')}`;
   return `
     <div class="ub-tile static"><div class="ub-lbl">Подключено</div><div class="ub-big">${all.length}<small>${devUnit}</small></div>
       <div class="ub-sub">${withIp.length ? `${local} в локальной сети · ${remote} удалённо` : 'адреса не определены'}</div>
       ${withIp.length ? `<div class="ub-stack"><i style="flex:${local};background:var(--c-green)"></i><i style="flex:${remote};background:var(--dv-c4)"></i></div>` : ''}</div>
-    <button type="button" class="ub-tile" data-on-click="clFilter" data-a-click='["old"]' title="Показать тех, кому нужно обновление"><div class="ub-lbl">Версии Electron</div>
-      <div class="ub-big">${CL.latest ? esc(CL.latest) : '—'}<small>${electron.length ? `актуальная у ${curN}` : 'нет компьютеров'}</small></div>
+    <button type="button" class="ub-tile" data-on-click="clFilter" data-a-click='["old"]' title="Показать тех, кому нужно обновление"><div class="ub-lbl">${CL.managed ? 'Версии приложения' : 'Версии Electron'}</div>
+      <div class="ub-big">${main ? esc(main) : '—'}<small>${!electron.length ? 'нет компьютеров' : CL.managed ? (main ? `раздаётся · у ${electron.filter(c => clPlain(c.clientVersion) === main).length} из ${electron.length}` : 'не раздаётся') : `актуальная у ${curN}`}</small></div>
       ${electron.length ? `<div class="ub-sub">${versions.length} ${uxPlural(versions.length, 'версия', 'версии', 'версий')} на ${electron.length} ${uxPlural(electron.length, 'компьютере', 'компьютерах', 'компьютерах')}</div>
         <div class="ub-stack">${versions.map(([v, n], i) => `<i style="flex:${n};background:${vcol[i]}" title="${esc(v)}: ${n}"></i>`).join('')}</div>
         <div class="ub-leg">${versions.map(([v, n], i) => `<span><i style="background:${vcol[i]}"></i>${esc(v)} <b>${n}</b></span>`).join('')}</div>` : '<div class="ub-sub" style="margin-top:6px">Сейчас нет подключённых компьютеров с Electron</div>'}
@@ -3878,11 +3892,14 @@ function clTiles() {
       <div class="ub-sub">${plats.length > 1 ? plats.slice(1).map(([n, k]) => `${k} ${esc(n)}`).join(' · ') : plats.length ? 'других платформ нет' : '—'}</div>
       ${plats.length ? `<div class="ub-stack">${plats.map(([n, k]) => `<i style="flex:${k};background:${CL_PLAT_COLOR[n] || 'var(--dv-c5)'}" title="${esc(n)}: ${k}"></i>`).join('')}</div>` : ''}</div>
     <div class="ub-tile static ub-upd"><div class="ub-lbl">Обновление</div>
-      <div class="ub-big">${busy || waiting.length}<small>${busy ? 'в процессе' : 'устарели'}</small></div>
-      <div class="ub-sub">Последняя ${CL.latest ? esc(CL.latest) : 'неизвестна'}${CL.checkedAt ? ` · проверено в ${uxClock(CL.checkedAt)}` : ''}</div>
-      <div class="row ub-acts" style="margin-top:10px;gap:8px;display:flex;align-items:center">
-        ${waiting.length ? `<button class="btn ux-solid btn-sm" data-on-click="clUpdate" data-a-click="${esc(JSON.stringify([waiting.map(c => c.connId)]))}">${UX_I.up}Обновить устаревшие · ${waiting.length}</button>`
-          : electron.length && CL.latest && !busy ? `<span class="cl-ver ok">${UX_I.check}Все на последней версии</span>` : ''}${check}</div></div>`;
+      <div class="ub-big">${busy || waiting.length}<small>${busy ? 'в процессе' : uxPlural(waiting.length, 'устарел', 'устарели', 'устарели')}</small></div>
+      <div class="ub-sub">${CL.fresh ? `<span class="up-new-dot"></span> На GitHub есть ${esc(CL.fresh)}`
+        : CL.managed ? (CL.live ? `Раздаётся ${esc(CL.live)}` : 'Никакая версия не раздаётся')
+        : `Последняя ${CL.latest ? esc(CL.latest) : 'неизвестна'}${CL.checkedAt ? ` · проверено в ${uxClock(CL.checkedAt)}` : ''}`}</div>
+      <div class="row ub-acts" style="margin-top:10px;gap:8px;display:flex;align-items:center;flex-wrap:wrap">
+        ${waiting.length ? `<button class="btn ux-solid btn-sm" data-on-click="clUpdate" data-a-click="${esc(JSON.stringify([waiting.map(c => c.connId)]))}">${UX_I.up}Обновить все · ${waiting.length}</button>`
+          : electron.length && main && !busy ? `<span class="cl-ver ok">${UX_I.check}Все обновлены</span>` : ''}
+        <button class="btn btn-ghost btn-sm" data-on-click="vuAct" data-a-click='["open-window"]'>${VU_I.box}Версии${CL.fresh ? ' <span class="up-new-dot"></span>' : ''}</button></div></div>`;
 }
 
 function clRows() {
@@ -3904,12 +3921,13 @@ function clRender() {
   const rows = clRows();
   // Фоновый опрос раз в 5 секунд и ход обновления не пересобирают список: иначе
   // аватарки перерисовывались бы и мигали. Меняются только плитки, версия, кнопки и время.
-  const key = JSON.stringify([CL.filter, CL.q, [...CL.sel], CL.latest, rows.map(c => [c.connId, c.clientVersion, c.hostname, c.osPlatform, c.osRelease, c.installScope, c.clientIp, c.displayName])]);
+  const key = JSON.stringify([CL.filter, CL.q, [...CL.sel], CL.latest, CL.live, CL.liveBeta, CL.versions.map(x => x.version), rows.map(c => [c.connId, c.clientVersion, c.updates, c.channel, c.hostname, c.osPlatform, c.osRelease, c.installScope, c.clientIp, c.displayName])]);
   if (key === CL.key && page.querySelector('.ub-rows')) return clPatch();
   CL.key = key;
   const n = { all: CL.clients.length, old: CL.clients.filter(clOutdated).length, electron: CL.clients.filter(c => !clIsWeb(c)).length, web: CL.clients.filter(clIsWeb).length };
   const sel = CL.clients.filter(c => CL.sel.has(c.connId));
   const selOld = sel.filter(c => clOutdated(c) && !clBusy(c)), selElectron = sel.filter(c => !clIsWeb(c));
+  const selTo = [...new Set(selOld.map(clTarget))], selOther = sel.some(c => !clBusy(c) && clChoices(c).some(x => x.version !== clTarget(c)));
   const keepTop = page.querySelector('.ub-rows')?.scrollTop || 0;
   const flt = ([k, label, count, warn]) => `<button type="button" class="${warn && count ? 'warn' : ''}" aria-pressed="${CL.filter === k}" data-on-click="clFilter" data-a-click="${esc(JSON.stringify([`${k}`]))}">${label}<span class="n">${count}</span></button>`;
   page.className = 'ub';
@@ -3919,7 +3937,8 @@ function clRender() {
       <div class="ub-head"><h3>Клиенты <span>${rows.length}</span></h3>
         <div class="ub-sort" role="group" aria-label="Фильтр">${[['all', 'Все', n.all], ['old', 'Нужно обновить', n.old, true], ['electron', 'Electron', n.electron], ['web', 'Веб и PWA', n.web]].map(flt).join('')}</div>
         ${uxSearch('cl-q', CL.q, 'Человек, компьютер или IP', 'clSearch')}${CL.sel.size ? `<div class="ux-bulk"><b>Выбрано: ${CL.sel.size}</b>
-        <button class="btn btn-ghost btn-sm" ${selOld.length ? '' : 'disabled'} data-on-click="clUpdate" data-a-click="${esc(JSON.stringify([selOld.map(c => c.connId)]))}">${UX_I.up}Обновить · ${selOld.length}</button>
+        <button class="btn btn-ghost btn-sm" ${selOld.length ? '' : 'disabled'} data-on-click="clUpdate" data-a-click="${esc(JSON.stringify([selOld.map(c => c.connId)]))}">${UX_I.up}Обновить${selTo.length === 1 ? ' до ' + esc(selTo[0]) : ''} · ${selOld.length}</button>
+        ${selOther ? `<button class="btn btn-ghost btn-sm" aria-haspopup="menu" aria-expanded="false" data-on-click="clVersionMenu" data-a-click='["__event"]'>Другая версия ▾</button>` : ''}
         <button class="btn btn-ghost btn-sm" ${selElectron.length ? '' : 'disabled'} data-on-click="clRestart" data-a-click="${esc(JSON.stringify([selElectron.map(c => c.connId)]))}">${UX_I.restart}Перезапустить</button>
         <button class="btn btn-ghost btn-sm" data-on-click="__h53">${UX_I.logout}Завершить сеансы</button>
         <span class="ux-grow"></span><button class="btn btn-ghost btn-sm" data-on-click="__h54">Снять выделение</button></div>` : ''}</div>
@@ -3956,34 +3975,60 @@ function clMenu(e, connId) {
   const logout = `<button role="menuitem" class="danger" data-on-click="__h55" data-a-click="${esc(JSON.stringify([connId]))}">${UX_I.logout}Завершить сеанс</button>`;
   uxOpenMenu(e, 'cl' + connId, clIsWeb(c)
     ? `<div class="note">Веб и PWA обновляются сами — достаточно обновить страницу в браузере</div><hr>${logout}`
-    : `<button role="menuitem" ${clOutdated(c) && !clBusy(c) ? '' : 'disabled'} data-on-click="__h56" data-a-click="${esc(JSON.stringify([connId]))}">${UX_I.up}Обновить${CL.latest ? ' до ' + esc(CL.latest) : ''}</button>
+    : `${clUpdateItems(c)}
        <button role="menuitem" ${clBusy(c) ? 'disabled' : ''} data-on-click="__h57" data-a-click="${esc(JSON.stringify([connId]))}">${UX_I.restart}Перезапустить клиент</button>
        <hr>${logout}`);
 }
 
-async function clCheck() {
-  CL.checking = true;
-  clPatch();
-  await loadClients(true);
-  CL.checking = false;
-  clPatch();
-  toast(CL.latest ? `Последняя версия клиента — ${esc(CL.latest)}` : 'Не удалось узнать последнюю версию', CL.latest ? 'success' : 'error');
-}
-
 const clFind = ids => ids.map(id => CL.clients.find(c => c.connId === id)).filter(Boolean);
+// Пункты «обновить» в меню строки: раздаваемая версия и любая другая загруженная новее установленной
+function clUpdateItems(c) {
+  const id = c.connId, busy = clBusy(c), to = clTarget(c);
+  const item = (v, tag, attrs) => `<button role="menuitem" ${busy ? 'disabled' : ''} ${attrs}>${UX_I.up}<span class="up-mi">Обновить до ${esc(v)}</span>${tag}</button>`;
+  const main = clOutdated(c) ? item(to, CL.managed && c.updates ? clVTag(to) : '', `data-on-click="__h56" data-a-click="${esc(JSON.stringify([id]))}"`) : '';
+  const other = clChoices(c).filter(x => x.version !== to)
+    .map(x => item(x.version, clVTag(x.version), `data-on-click="clInstall" data-a-click="${esc(JSON.stringify([[id], x.version]))}"`)).join('');
+  const none = main || other ? '' : `<button role="menuitem" disabled>${UX_I.check}${CL.managed && c.updates ? 'Новее загруженных версий нет' : 'Обновлять нечего'}</button>`;
+  const old = CL.managed && !c.updates ? '<div class="note">Выбирать версию можно начиная с 4.3.0</div>' : '';
+  return main + other + none + old;
+}
+function clVersionMenu(e) {
+  const sel = CL.clients.filter(c => CL.sel.has(c.connId));
+  const rows = CL.versions.map(x => [x.version, sel.filter(c => !clBusy(c) && clChoices(c).includes(x))]).filter(([v, l]) => l.length && v !== CL.live);
+  uxOpenMenu(e, 'clver', rows.map(([v, l]) => `<button role="menuitem" data-on-click="clInstall" data-a-click="${esc(JSON.stringify([l.map(c => c.connId), v]))}"><span class="up-mi">${esc(v)}<small>подойдёт ${l.length} из ${sel.length}</small></span>${clVTag(v)}</button>`).join('')
+    || '<div class="note">Для выбранных нет загруженных версий новее</div>');
+}
+// Поставить на компьютеры определённую загруженную версию — не обязательно ту, что раздаётся всем
+function clInstall(ids, version) {
+  uxCloseMenu();
+  const list = clFind(ids).filter(c => clCanGet(c, version));
+  if (!list.length) return;
+  const skipped = ids.length - list.length;
+  confirm(list.length > 1 ? `Обновить до ${version} · ${list.length}` : `Обновить до ${version}?`,
+    `${esc(list.map(c => `${clName(c)} — ${clHost(c)}: ${c.clientVersion}`).join('\n'))}${skipped ? `\n\nОстальных пропущу: ${skipped}.` : ''}\n\n${version === CL.live ? 'Приложение скачает версию, установит и перезапустится само.' : `${esc(version)} не раздаётся всем: получат только эти компьютеры.`}`,
+    async () => { if (await vuInstall(version, list.map(c => c.connId))) { CL.sel.clear(); clRender(); } });
+}
 const clLines = list => esc(list.map(c => `${clName(c)} — ${clHost(c)}`).join('\n'));
 
 function clUpdate(ids, retry) {
-  const list = clFind(ids);
-  if (!list.length || !CL.latest) return;
+  const list = clFind(ids).filter(c => clOutdated(c) && !clBusy(c) || (retry && !clIsWeb(c)));
+  if (!list.length) return;
   const run = async () => {
-    await Promise.all(list.map(c => api('POST', `/api/admin/clients/${c.connId}/force-update`)));
+    const answers = await Promise.all(list.map(c => api('POST', `/api/admin/clients/${c.connId}/force-update`)));
+    const failed = [...new Set(answers.map(r => r?.error).filter(Boolean))];
+    if (failed.length) toast(esc(failed.join(', ')), 'error');
     CL.sel.clear();
     clPollProgress(true);
   };
-  if (retry) return run();
-  confirm(list.length > 1 ? `Обновить до ${CL.latest} · ${list.length}` : `Обновить до ${CL.latest}`,
-    `${esc(list.map(c => `${clName(c)} — ${clHost(c)}: ${c.clientVersion}`).join('\n'))}\n\nКлиент скачает новую версию, установит её и перезапустится сам — это займёт около минуты.`,
+  if (retry) {
+    // не обновился на выбранную вручную версию — повторяем её же, а не раздаваемую
+    const chosen = list.length === 1 && CL.managed && list[0].updates && clProg(list[0])?.target;
+    return chosen && chosen !== clTarget(list[0]) ? vuInstall(chosen, [list[0].connId]) : run();
+  }
+  const targets = [...new Set(list.map(clTarget))];
+  const title = `Обновить${targets.length === 1 ? ' до ' + targets[0] : ''}`;
+  confirm(list.length > 1 ? `${title} · ${list.length}` : title,
+    `${esc(list.map(c => `${clName(c)} — ${clHost(c)}: ${c.clientVersion} → ${clTarget(c)}`).join('\n'))}\n\nКлиент скачает новую версию, установит её и перезапустится сам — это займёт около минуты.`,
     run);
 }
 function clRestart(ids) {

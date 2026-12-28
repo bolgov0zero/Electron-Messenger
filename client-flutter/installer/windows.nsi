@@ -292,6 +292,10 @@ Function UpdaterService
     Delete "$R8\electron-updater.old"
     Rename "$R8\electron-updater.exe" "$R8\electron-updater.old"
     CopyFiles /SILENT "$INSTDIR\resources\updater\electron-updater.exe" "$R8\electron-updater.exe"
+    ; Эта служба умеет ставить принесённый приложением релиз (sc start … file <папка>)
+    FileOpen $R7 "$R8\service-api.txt" w
+    FileWrite $R7 "2"
+    FileClose $R7
     nsExec::ExecToLog '"$SYSDIR\sc.exe" create ${UPDATER_SERVICE} binPath= "\"$R8\electron-updater.exe\"" start= demand DisplayName= "Electron Updater"'
     Pop $R9
     nsExec::ExecToLog '"$SYSDIR\sc.exe" config ${UPDATER_SERVICE} binPath= "\"$R8\electron-updater.exe\"" start= demand obj= LocalSystem'

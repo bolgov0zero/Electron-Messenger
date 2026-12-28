@@ -180,6 +180,26 @@ try {
 
 // Add columns if upgrading from old schema
 const tryAlter = (sql) => { try { db.exec(sql); } catch {} };
+// Раздача обновлений приложения (updates.js). Та же схема для PostgreSQL — migrations/pg/023_client_versions.sql
+db.exec(`
+  CREATE TABLE IF NOT EXISTS client_versions (
+    version TEXT PRIMARY KEY,
+    channel TEXT NOT NULL,
+    released_at INTEGER,
+    notes TEXT,
+    manifest TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    added_by TEXT
+  );
+  CREATE TABLE IF NOT EXISTS client_downloads (
+    version TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    day TEXT NOT NULL,
+    n INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (version, platform, day)
+  );
+`);
 tryAlter('ALTER TABLE push_subscriptions ADD COLUMN app_url TEXT');   // адрес приложения (/m/) для декларативных пушей
 tryAlter('ALTER TABLE messages ADD COLUMN edited_at INTEGER');
 tryAlter('ALTER TABLE messages ADD COLUMN deleted INTEGER DEFAULT 0');
