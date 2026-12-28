@@ -4,6 +4,36 @@ B.ui = B.ui || {};
 B.ui.chatlist = (function () {
   var v, scroller, dyn, bar, input;
   var q = '', results = null, searchT = 0, renderT = 0;
+  // «Раскрытие»: комната, темы которой открыты под ней; fresh — ещё не проиграно раскрытие
+  var opened = 0, fresh = false;
+  var CHEVRON = '<span class="st tm-chev"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span>';
+
+  function topicSub(t) {
+    var u = t.unread || 0, lm = t.last_message;
+    return '<button class="row tm-sub" data-topic="' + t.id + '">' + B.avatar.html({ id: t.id, chat: t.id, text: '#', sq: true }) + '<div class="rt"><div class="r1"><b>' + B.esc(t.name) + '</b><span class="tm' + (u ? ' new' : '') + '">' + (lm ? B.fmt.chatListTime(lm.sent_at) : '') + '</span>' +
+      ((t.unread_mentions || 0) ? '<span class="bd at">@</span>' : u ? '<span class="bd">' + (u > 99 ? '99+' : u) + '</span>' : '') + '</div></div></button>';
+  }
+  function unfolded(c) {
+    if (TopicsMotion.get() !== 'unfold' || !c.has_topics || c.id !== opened) return '';
+    return '<div class="tm-subs">' + B.chats.topicsOf(c.id).map(topicSub).join('') + '</div>';
+  }
+  function grow(box, open) {
+    if (!box.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+    var h = box.scrollHeight + 'px';
+    return box.animate(open ? [{ height: '0px' }, { height: h }] : [{ height: h }, { height: '0px' }], { duration: 450, easing: 'cubic-bezier(.4,0,.2,1)', fill: open ? 'none' : 'forwards' });
+  }
+  // Нажали на комнату: раскрыть её темы или свернуть. false — раскрывать негде (другая вкладка, комнаты нет в списке)
+  function unfold(id) {
+    if (!v || !v.classList.contains('on') || !dyn.querySelector('.row[data-id="' + id + '"]')) return false;
+    if (opened === id) {
+      var box = $('.tm-subs', dyn), done = function () { opened = 0; render(); }, a = box && grow(box, false);
+      if (a) a.onfinish = done; else done();
+      return true;
+    }
+    opened = id; fresh = true; render();
+    B.chats.loadTopics(id).then(schedule);
+    return true;
+  }
 
   function tagInk(t) {   // цвет тега человека: те же оттенки, что в веб клиенте
     var n = AvColor.tagIndex(t);
@@ -18,6 +48,7 @@ B.ui.chatlist = (function () {
     return '<span class="st' + (all ? ' rd' : part ? ' part' : '') + '">' + I(all || part || lm.status.delivered ? 'checks' : 'check') + '</span>';
   }
   function chatRow(c, pin) {
+    var mode = TopicsMotion.get(), arrow = mode === 'unfold' && c.has_topics;
     var lm = c.last_message, mine = lm && lm.sender_id === B.S.user.id, u = c.unread || 0, men = c.unread_mentions || 0, ty = B.typing.names(c.id), dm = c.type === 'direct';
     var pv;
     if (ty.length) pv = '<i>' + B.esc(B.typing.label(ty, true, c.id)) + '</i>';
@@ -25,9 +56,9 @@ B.ui.chatlist = (function () {
     else if (c.is_secret) pv = '<i>Скрытый чат</i>';
     else pv = (!dm && lm && !mine && !lm.deleted && lm.sender_name ? '<i>' + B.esc(String(lm.sender_name).split(' ')[0]) + ': </i>' : '') + B.esc(((mine ? 'Вы: ' : '') + B.chats.preview(c)).slice(0, 220));
     var bd = men ? '<span class="bd at' + (c.muted ? ' mute' : '') + '">@</span>' : u ? '<span class="bd' + (c.muted ? ' mute' : '') + '">' + (u > 99 ? '99+' : u) + '</span>' : '';
-    return '<button class="row' + (pin ? ' pinned' : '') + '" data-id="' + c.id + '">' + B.avatar.chat(c) + '<div class="rt"><div class="r1"><b>' + (c.is_secret ? I('lock') + ' ' : '') + B.esc(B.chatName(c)) + '</b>' + (mine && lm ? tick(lm) : '') +
+    return '<button class="row' + (pin ? ' pinned' : '') + (arrow && c.id === opened ? ' tm-open-room' : '') + '" data-id="' + c.id + '">' + B.avatar.chat(c) + '<div class="rt"><div class="r1"><b>' + (c.is_secret ? I('lock') + ' ' : '') + B.esc(B.chatName(c)) + '</b>' + (mine && lm ? tick(lm) : '') +
       '<span class="tm' + (u && !c.muted ? ' new' : '') + '">' + (lm ? B.fmt.chatListTime(lm.sent_at) : '') + '</span></div>' +
-      '<div class="r2"><span class="pv">' + pv + '</span>' + (window.Calls && Calls.inCall && Calls.inCall(c.id) ? '<span class="st" style="color:#1fa84c">' + I('phone') + '</span>' : '') + (c.muted ? '<span class="st">' + I('bellOff') + '</span>' : '') + (c.pinned && !u && !men ? '<span class="st">' + I('pin') + '</span>' : '') + bd + '</div></div></button>';
+      '<div class="r2"><span class="pv">' + pv + '</span>' + (window.Calls && Calls.inCall && Calls.inCall(c.id) ? '<span class="st" style="color:#1fa84c">' + I('phone') + '</span>' : '') + (c.muted ? '<span class="st">' + I('bellOff') + '</span>' : '') + (c.pinned && !u && !men ? '<span class="st">' + I('pin') + '</span>' : '') + bd + (arrow ? CHEVRON : '') + '</div></div></button>';
   }
   function msgRow(r) {
     var c = B.find(r.chat_id), title = c ? B.chatName(c) : (r.sender_name || '');
@@ -38,7 +69,7 @@ B.ui.chatlist = (function () {
   function listHtml() {
     var g = B.chats.groups(q), h = '';
     var rows = g.pinned.concat(g.rest);
-    h += g.rooms.length ? '<div class="gh">Комнаты</div><div class="grp glass">' + g.rooms.map(function (c) { return chatRow(c); }).join('') + '</div>' : '';
+    h += g.rooms.length ? '<div class="gh">Комнаты</div><div class="grp glass">' + g.rooms.map(function (c) { return chatRow(c) + unfolded(c); }).join('') + '</div>' : '';
     h += rows.length ? '<div class="gh">' + (q ? 'Чаты' : B.folders.label()) + '</div><div class="grp glass">' + g.pinned.map(function (c) { return chatRow(c, 1); }).join('') + g.rest.map(function (c) { return chatRow(c); }).join('') + '</div>' : '';
     if (q && results && results.length) h += '<div class="gh">Сообщения</div><div class="grp glass">' + results.map(msgRow).join('') + '</div>';
     if (!g.rooms.length && !rows.length && !(results && results.length)) {
@@ -59,6 +90,8 @@ B.ui.chatlist = (function () {
     var tl = bar.querySelector('.fin'), l = tl ? tl.scrollLeft : 0, pt = B.ui.folders.thumbOf(bar);
     bar.innerHTML = barHtml(); dyn.innerHTML = listHtml();
     B.avatar.apply(dyn); badge();
+    var subs = fresh && $('.tm-subs', dyn);
+    if (subs && subs.children.length) { fresh = false; grow(subs, true); }
     var fo = bar.querySelector('.fin'); if (fo) { fo.scrollLeft = l; B.ui.folders.settle(bar, pt); B.ui.folders.watchEdges(bar); }
     var fb = bar.querySelector('.fbar'); if (fb) stuck();
   }
@@ -128,6 +161,7 @@ B.ui.chatlist = (function () {
         else if (k === 'allow') B.push.request().then(render); else if (k === 'hidepush') { B.push.dismissAsk(); render(); }
         return;
       }
+      var sub = e.target.closest('[data-topic]'); if (sub) { hideKb(); B.ui.chat.open(+sub.dataset.topic); return; }
       var r = e.target.closest('.row'); if (r) { hideKb(); B.openChat(+r.dataset.id, r.dataset.msg ? +r.dataset.msg : undefined); }
     });
     longPress(v, '.row', chatMenu);
@@ -137,6 +171,6 @@ B.ui.chatlist = (function () {
   ['chats:changed', 'folders:changed', 'spaces:changed', 'presence:changed', 'typing:changed', 'conn:changed'].forEach(function (ev) { B.bus.on(ev, schedule); });
   B.bus.on('avatar:updated', function () { B.avatar.clearCache(); schedule(); });
   B.bus.on('app:ready', function () { if (dyn) render(); });
-  B.bus.on('auth:logout', function () { if (dyn) { dyn.innerHTML = ''; bar.innerHTML = ''; } });
-  return { mount: mount, render: render };
+  B.bus.on('auth:logout', function () { opened = 0; if (dyn) { dyn.innerHTML = ''; bar.innerHTML = ''; } });
+  return { mount: mount, render: render, unfold: unfold };
 })();

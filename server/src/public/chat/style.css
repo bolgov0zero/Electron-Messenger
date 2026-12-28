@@ -462,14 +462,10 @@ html.chat-phone #screen-phone-guard { display: flex; }
 .sidebar-list-wrap { position: relative; flex: 1; overflow: hidden; }
 .sidebar-list-wrap .chats-list { position: absolute; inset: 0; }
 .topics-panel {
-  position: absolute; inset: 0;
   overflow-y: auto;
   background: var(--side-bg);
   padding: 0 10px 12px;
-  transform: translateX(100%);
-  transition: transform .3s cubic-bezier(.22, 1, .36, 1);
 }
-.topics-panel.open { transform: translateX(0); }
 /* Кастомный скроллбар во всех областях прокрутки: прозрачный в покое, виден при наведении.
    scrollbar-width / scrollbar-color не используем — они отключают ::-webkit-scrollbar */
 ::-webkit-scrollbar { width: 5px; height: 5px; }
@@ -478,9 +474,6 @@ html.chat-phone #screen-phone-guard { display: flex; }
 ::-webkit-scrollbar-thumb { background: transparent; border-radius: 9px; }
 *:hover::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 30%, transparent); }
 ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--muted) 55%, transparent); }
-@media (prefers-reduced-motion: reduce) {
-  .topics-panel { transition: none; }
-}
 
 /* ── Шапка сайдбара при открытой комнате ──
    Поиск по чатам сменяется кнопкой «назад» и названием комнаты на той же
@@ -501,9 +494,6 @@ html.chat-phone #screen-phone-guard { display: flex; }
 }
 .room-title-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.25; }
 .room-title-sub { font-size: 11.5px; font-weight: 500; color: var(--muted); line-height: 1.25; }
-.sidebar-search.room-mode .strip-back,
-.sidebar-search.room-mode .room-title { display: flex; }
-.sidebar-search.room-mode #chats-search-wrap { display: none; }
 
 /* ══════════════════════════════════════════
    SIDEBAR
@@ -559,8 +549,6 @@ body.sidebar-hidden .sidebar {
    остаться того же размера — по нему выровнена шапка списка тем */
 .sidebar-search {
   height: 42px; padding: 0 14px; flex-shrink: 0;
-  /* flex — чтобы «назад» и название комнаты в режиме room-mode стояли в ряд,
-     а не друг под другом (обычно виден только один блочный search-wrap) */
   display: flex; align-items: center; gap: 10px;
 }
 

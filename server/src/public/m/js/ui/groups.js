@@ -128,32 +128,67 @@ B.ui.groups = (function () {
   }
 
   // ── комната с темами ──
-  function topicRow(t) {
-    var lm = t.last_message, u = t.unread || 0, men = t.unread_mentions || 0, mine = lm && !lm.deleted && lm.sender_id === B.S.user.id;
-    var pv = lm ? B.esc(((mine ? 'Вы: ' : '') + B.chats.preview({ last_message: lm })).slice(0, 160)) : 'Нет сообщений';
-    return '<button class="row" data-topic="' + t.id + '">' + B.avatar.html({ id: t.id, chat: t.id, text: '#', sq: true }) + '<div class="rt"><div class="r1"><b>' + B.esc(t.name) + '</b><span class="tm' + (u ? ' new' : '') + '">' + (lm ? B.fmt.chatListTime(lm.sent_at) : '') + '</span></div>' +
-      '<div class="r2"><span class="pv">' + pv + '</span>' + (men ? '<span class="bd at">@</span>' : u ? '<span class="bd">' + (u > 99 ? '99+' : u) + '</span>' : '') + '</div></div></button>';
+  function topicTime(t) { return '<span class="tm' + (t.unread ? ' new' : '') + '">' + (t.last_message ? B.fmt.chatListTime(t.last_message.sent_at) : '') + '</span>'; }
+  function topicBadge(t) { var u = t.unread || 0; return (t.unread_mentions || 0) ? '<span class="bd at">@</span>' : u ? '<span class="bd">' + (u > 99 ? '99+' : u) + '</span>' : ''; }
+  function topicRow(t, column) {
+    var lm = t.last_message, mine = lm && !lm.deleted && lm.sender_id === B.S.user.id;
+    // Рядом с колонкой чатов строка узкая: отправитель встаёт отдельной строкой
+    var who = column && lm && !lm.deleted ? (mine ? 'Вы' : lm.sender_name || '') : '';
+    var pv = lm ? B.esc(((mine && !column ? 'Вы: ' : '') + B.chats.preview({ last_message: lm })).slice(0, 160)) : 'Нет сообщений';
+    return '<button class="row" data-topic="' + t.id + '">' + B.avatar.html({ id: t.id, chat: t.id, text: '#', sq: true }) + '<div class="rt"><div class="r1"><b>' + B.esc(t.name) + '</b>' + topicTime(t) + '</div>' +
+      (who ? '<div class="tm-sender">' + B.esc(who) + '</div>' : '') +
+      '<div class="r2"><span class="pv">' + pv + '</span>' + topicBadge(t) + '</div></div></button>';
   }
+  function roomPage() { return B.nav.stack.map(function (s) { return s.el; }).find(function (e) { return e.dataset.room; }); }
   function renderTopics() {
-    var pg = B.nav.stack.map(function (s) { return s.el; }).find(function (e) { return e.dataset.room; }); if (!pg) return;
-    var subs = B.chats.topicsOf(+pg.dataset.room), box = $('#tlist', pg);
-    box.innerHTML = subs.length ? '<div class="gh">Темы</div><div class="grp glass">' + subs.map(topicRow).join('') + '</div>' : '<div class="empty"><b>Тем пока нет</b></div>';
+    var pg = roomPage(); if (!pg) return;
+    var column = pg.classList.contains('tm-column'), subs = B.chats.topicsOf(+pg.dataset.room), box = $('#tlist', pg);
+    var rows = subs.map(function (t) { return topicRow(t, column); }).join('');
+    box.innerHTML = subs.length ? (column ? rows : '<div class="gh">Темы</div><div class="grp glass">' + rows + '</div>') : '<div class="empty"><b>Тем пока нет</b></div>';
     var p = $('.hero p', pg), room = B.find(+pg.dataset.room); if (p && room) p.textContent = 'Комната · ' + B.count(subs.length, 'тема', 'темы', 'тем');
+    if (column) renderColumn(pg);
     B.avatar.apply(pg);
   }
+  // Колонка чатов слева: остальные чаты под рукой, открытая комната отмечена
+  function renderColumn(pg) {
+    var g = B.chats.groups(''), box = $('.tm-col', pg), top = box.scrollTop, room = +pg.dataset.room;
+    box.innerHTML = g.rooms.concat(g.pinned, g.rest).map(function (c) {
+      var n = c.unread_mentions ? '@' : c.unread ? (c.unread > 99 ? '99+' : c.unread) : '';
+      return '<button class="tm-cb' + (c.id === room ? ' on' : '') + '" data-col="' + c.id + '" aria-label="' + B.esc(B.chatName(c)) + '">' + B.avatar.chat(c) + (n ? '<span class="bd' + (c.muted ? ' mute' : '') + '">' + n + '</span>' : '') + '</button>';
+    }).join('');
+    box.scrollTop = top;
+  }
+  // Строки «Каскада» и «Колонки» появляются один раз, а не при каждой перерисовке
+  function freshen(el) { el.classList.add('tm-fresh'); clearTimeout(el._tm); el._tm = setTimeout(function () { el.classList.remove('tm-fresh'); }, 900); }
   async function openRoom(roomId) {
     var room = B.find(roomId); if (!room) return;
+    var motion = TopicsMotion.get();
+    // «Раскрытие» остаётся в списке чатов; если открыт другой экран — обычной страницей
+    if (motion === 'unfold' && B.nav.depth() === 1 && B.ui.chatlist.unfold(roomId)) return;
+    var column = motion === 'column';
+    var loading = '<div id="tlist"><div class="empty" style="padding:30px">Загрузка…</div></div>';
     var el = B.nav.page({ title: B.esc(B.chatName(room)), cap: 1, right: '<button data-i aria-label="О комнате">' + I('info') + '</button>',
-      body: '<div class="hero" style="padding-bottom:10px">' + B.avatar.chat(room) + '<p>Комната</p></div><div id="tlist"><div class="empty" style="padding:30px">Загрузка…</div></div>' });
+      cls: column ? 'tm-fade tm-column' : motion === 'cascade' ? 'tm-fade tm-cascade' : '',
+      body: column ? '<div class="tm-cols"><div class="tm-col"></div><div class="tm-main">' + loading + '</div></div>'
+        : '<div class="hero" style="padding-bottom:10px">' + B.avatar.chat(room) + '<p>Комната</p></div>' + loading });
     el.dataset.room = roomId;
-    $('.hero .av', el).style.cssText += ';width:84px;height:84px;font-size:30px';
-    el.addEventListener('click', function (e) {
+    var hero = $('.hero .av', el); if (hero) hero.style.cssText += ';width:84px;height:84px;font-size:30px';
+    el.addEventListener('click', async function (e) {
       var r = e.target.closest('[data-topic]'); if (r) { B.ui.chat.open(+r.dataset.topic); return; }
-      if (e.target.closest('[data-i]') && B.openGroupProfile) B.openGroupProfile(roomId);
+      var other = e.target.closest('[data-col]');
+      if (other) {
+        var id = +other.dataset.col, c = B.find(id); if (!c) return;
+        if (!c.has_topics) { B.ui.chat.open(id); return; }
+        if (id === +el.dataset.room) { B.nav.pop(); return; }   // повторное нажатие закрывает темы
+        el.dataset.room = id; $('.nt span', el).textContent = B.chatName(c);
+        await B.chats.loadTopics(id); renderTopics(); return;
+      }
+      if (e.target.closest('[data-i]') && B.openGroupProfile) B.openGroupProfile(+el.dataset.room);
     });
     longPress(el, '[data-topic]', function (row) { var t = B.find(+row.dataset.topic); if (t) B.toast.show('Тема: ' + t.name, 'hash'); });
+    if (column) { renderColumn(el); B.avatar.apply(el); }
     B.nav.push(el, B.chatName(room));
-    await B.chats.loadTopics(roomId); renderTopics();
+    await B.chats.loadTopics(roomId); freshen(el); renderTopics();
   }
   B.ui.topics = { open: openRoom };
   B.bus.on('chats:changed', function () { renderTopics(); });

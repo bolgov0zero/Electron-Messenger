@@ -1,0 +1,111 @@
+/* Переход от списка чатов к темам комнаты (topics-motion.js). Те же правила действуют на образец в настройках. */
+.side-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; --tm-ease: cubic-bezier(.4, 0, .2, 1); --tm-out: cubic-bezier(.2, .8, .2, 1); --tm-shade: rgba(60, 40, 20, .18); }
+html.dark .side-stage { --tm-shade: rgba(0, 0, 0, .45); }
+.stage-chats, .stage-topics { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; }
+.stage-chats > .sidebar-list-wrap { flex: 1; min-height: 0; }
+.stage-topics { background: var(--side-bg); visibility: hidden; pointer-events: none; z-index: 2; }
+.side-stage.room-open .stage-topics { visibility: visible; pointer-events: auto; }
+.stage-topics .room-head { flex-shrink: 0; display: flex; align-items: stretch; gap: 10px; height: 54px; padding: 4px 14px 10px; box-sizing: border-box; }
+.stage-topics .room-head .strip-back, .stage-topics .room-head .room-title { display: flex; }
+.stage-topics .room-head .room-title { margin-top: 2px; }
+.stage-topics .topics-panel { flex: 1; min-height: 0; overflow-y: auto; }
+/* Тень у левого края слоя: проявляется и гаснет вместе с ходом */
+.stage-topics::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 1px; box-shadow: -12px 0 28px var(--tm-shade); opacity: 0; pointer-events: none; }
+@keyframes tm-shade { 0%, 100% { opacity: 0; } 35%, 70% { opacity: 1; } }
+
+/* ── Сдвиг ── */
+.side-stage[data-motion="slide"] .stage-topics { transform: translateX(100%); transition: transform .5s var(--tm-ease), visibility 0s linear .5s; }
+.side-stage[data-motion="slide"].room-open .stage-topics { transform: none; transition: transform .5s var(--tm-ease); }
+.side-stage[data-motion="slide"] .stage-chats { transition: transform .5s var(--tm-ease), filter .5s var(--tm-ease); }
+.side-stage[data-motion="slide"].room-open .stage-chats { transform: translateX(-28%); filter: brightness(.9); pointer-events: none; }
+html.dark .side-stage[data-motion="slide"].room-open .stage-chats { filter: brightness(.65); }
+.side-stage[data-motion="slide"].moving .stage-topics::before, .side-stage[data-motion="column"].moving .stage-topics::before { animation: tm-shade .5s linear both; }
+
+/* ── Каскад: сначала уходит прежний список, потом по очереди встают строки нового ── */
+.side-stage[data-motion="cascade"] .stage-topics { opacity: 0; transform: translateX(18px); transition: opacity .19s var(--tm-ease), transform .19s var(--tm-ease), visibility 0s linear .19s; }
+.side-stage[data-motion="cascade"].room-open .stage-topics { opacity: 1; transform: none; transition: none; }
+.side-stage[data-motion="cascade"] .stage-chats { transition: opacity .2s var(--tm-ease) .15s; }
+.side-stage[data-motion="cascade"].room-open .stage-chats { opacity: 0; transform: translateX(-18px); pointer-events: none; transition: opacity .19s var(--tm-ease), transform .19s var(--tm-ease); }
+.side-stage[data-motion="cascade"].room-open .stage-topics { background: transparent; }
+.side-stage[data-motion="cascade"].moving.room-open .room-head { animation: tm-in-r .22s var(--tm-out) .15s both; }
+.side-stage[data-motion="cascade"].moving.room-open .topics-panel > * { animation: tm-in-r .223s var(--tm-out) both; animation-delay: calc(161ms + var(--tm-k, 6) * 34ms); }
+.side-stage[data-motion="cascade"].moving:not(.room-open) .chats-list > * { animation: tm-in-l .223s var(--tm-out) both; animation-delay: calc(161ms + var(--tm-k, 6) * 34ms); }
+.side-stage .topics-panel > :nth-child(1), .side-stage .chats-list > :nth-child(1) { --tm-k: 0; }
+.side-stage .topics-panel > :nth-child(2), .side-stage .chats-list > :nth-child(2) { --tm-k: 1; }
+.side-stage .topics-panel > :nth-child(3), .side-stage .chats-list > :nth-child(3) { --tm-k: 2; }
+.side-stage .topics-panel > :nth-child(4), .side-stage .chats-list > :nth-child(4) { --tm-k: 3; }
+.side-stage .topics-panel > :nth-child(5), .side-stage .chats-list > :nth-child(5) { --tm-k: 4; }
+.side-stage .topics-panel > :nth-child(6), .side-stage .chats-list > :nth-child(6) { --tm-k: 5; }
+@keyframes tm-in-r { from { opacity: 0; transform: translateX(22px); } }
+@keyframes tm-in-l { from { opacity: 0; transform: translateX(-22px); } }
+
+/* ── Колонка чатов: список сворачивается в аватарки, темы встают справа ── */
+.side-stage[data-motion="column"] .stage-topics { left: 76px; transform: translateX(100%); border-left: 1px solid color-mix(in srgb, var(--text) 10%, transparent); transition: transform .5s var(--tm-ease), visibility 0s linear .5s; }
+.side-stage[data-motion="column"].room-open .stage-topics { transform: none; transition: transform .5s var(--tm-ease); }
+.side-stage[data-motion="column"] .sidebar-search .search-wrap { flex: none; width: 100%; overflow: hidden; transition: width .5s var(--tm-ease); }
+.side-stage[data-motion="column"] .sidebar-search input, .side-stage[data-motion="column"] .search-clear { transition: opacity .2s; }
+.side-stage[data-motion="column"].room-open .sidebar-search .search-wrap { width: 48px; cursor: pointer; }
+.side-stage[data-motion="column"].room-open .sidebar-search input, .side-stage[data-motion="column"].room-open .search-clear { opacity: 0; pointer-events: none; }
+.side-stage[data-motion="column"] .chat-filter { overflow: hidden; transition: height .5s var(--tm-ease), margin .5s var(--tm-ease), padding .5s var(--tm-ease), opacity .25s; }
+.side-stage[data-motion="column"].room-open .chat-filter { height: 0; margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; opacity: 0; pointer-events: none; }
+.side-stage[data-motion="column"] .chats-list { transition: transform .5s var(--tm-ease); }
+.side-stage[data-motion="column"].room-open .chats-list { transform: translateX(-6px); }
+.side-stage[data-motion="column"] .chats-list .chat-list-section-label { height: 31px; box-sizing: border-box; overflow: hidden; transition: height .5s var(--tm-ease), padding .5s var(--tm-ease), opacity .25s; }
+.side-stage[data-motion="column"].room-open .chats-list .chat-list-section-label { height: 0; padding-top: 0 !important; padding-bottom: 0; opacity: 0; }
+.side-stage[data-motion="column"] .chats-list .info { transition: opacity .3s; }
+.side-stage[data-motion="column"].room-open .chats-list .info { opacity: 0; }
+.side-stage[data-motion="column"].room-open .chats-list .chat-item::after { opacity: 0; }
+.side-stage[data-motion="column"] .chats-list .av-wrap::before { content: ""; position: absolute; left: -14px; top: 8px; width: 3px; height: 32px; border-radius: 0 3px 3px 0; background: var(--accent); opacity: 0; transition: opacity .3s; }
+.side-stage[data-motion="column"].room-open .chats-list .chat-item.active .av-wrap::before { opacity: 1; }
+.side-stage[data-motion="column"] .chats-list .av-wrap[data-badge]::after { content: attr(data-badge); position: absolute; right: -8px; bottom: -4px; min-width: 18px; height: 18px; padding: 0 4px; border: 2px solid var(--side-bg); border-radius: 11px; background: var(--accent-fill); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; opacity: 0; transition: opacity .25s; }
+.side-stage[data-motion="column"].room-open .chats-list .av-wrap[data-badge]::after { opacity: 1; transition-delay: .2s; }
+/* Узкие строки тем: маленький значок у названия, отправитель и начало сообщения */
+.side-stage[data-motion="column"] .topics-panel .chat-item { align-items: flex-start; gap: 8px; padding: 8px 6px 8px 8px; }
+.side-stage[data-motion="column"] .topics-panel .av-md { width: 18px; height: 18px; font-size: 11px; }
+.side-stage[data-motion="column"] .topics-panel .info { border-bottom: 1px solid color-mix(in srgb, var(--text) 10%, transparent); padding-bottom: 7px; margin-bottom: -8px; }
+.side-stage[data-motion="column"] .topics-panel .ci-name { font-size: 14px; }
+.tm-sender { font-size: 13px; font-weight: 500; color: var(--text); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ── Раскрытие: строки тем прямо в списке, под комнатой ── */
+.chats-list .chat-item.tm-sub { min-height: 48px; box-sizing: border-box; padding: 6px 12px 6px 52px; gap: 10px;
+  background: linear-gradient(color-mix(in srgb, var(--accent) 35%, transparent), color-mix(in srgb, var(--accent) 35%, transparent)) 35px 0 / 2px 100% no-repeat; }
+.chats-list .chat-item.tm-sub::after { left: 44px; }
+.chats-list .chat-item.tm-sub .av-md { width: 32px; height: 32px; font-size: 15px; }
+.chats-list .chat-item.tm-sub .ci-name { font-size: 14px; }
+.tm-chev { flex: none; display: inline-flex; color: var(--muted); transition: transform .3s var(--tm-ease); }
+.chat-item.tm-open-room .tm-chev { transform: rotate(90deg); }
+
+/* ── Образец в настройках ── */
+.tm-demo { display: flex; flex-direction: column; height: 520px; overflow: hidden; border-radius: var(--r-card, 16px); background: var(--side-bg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 10%, transparent); pointer-events: none; }
+.tm-demo .side-stage { margin-top: 6px; }
+.tm-demo .sidebar-search { height: 54px; padding: 4px 14px 10px; }
+.tm-demo .chat-filter { margin-left: 14px; margin-right: 14px; }
+.tm-demo .chats-list, .tm-demo .topics-panel { overflow: hidden; }
+.tm-demo .strip-back { width: 40px; height: 40px; border-radius: 12px; align-items: center; justify-content: center; background: var(--surf2); font-size: 22px; flex-shrink: 0; }
+.tm-demo-subs { max-height: 0; overflow: hidden; transition: max-height .45s var(--tm-ease); }
+.tm-demo-subs.open { max-height: 240px; }
+
+/* ── Схемы в карточках выбора ── */
+.tm-sc { display: block; position: relative; height: 76px; overflow: hidden; border-radius: 9px; background: var(--surf2); text-align: left; }
+.tm-sc .tm-r { display: block; position: relative; height: 12px; margin: 8px 8px 0; }
+.tm-sc .tm-r::before { content: ""; position: absolute; left: 0; top: 0; width: 12px; height: 12px; border-radius: 6px; background: var(--accent); }
+.tm-sc .tm-r::after { content: ""; position: absolute; left: 18px; top: 3.5px; width: 52%; height: 5px; border-radius: 3px; background: var(--muted); }
+.tm-sc .dim::before, .tm-sc .off::before { background: var(--muted); }
+.tm-sc .dim { opacity: .45; }
+.tm-sc-a, .tm-sc-b { position: absolute; top: 0; bottom: 0; }
+.tm-sc-a { left: 0; width: 38%; }
+.tm-sc-b { left: 38%; right: 0; background: var(--side-bg); }
+.tm-sc-cascade .s2 { margin-left: 16px; opacity: .6; }
+.tm-sc-cascade .s3 { margin-left: 24px; opacity: .25; }
+.tm-sc-unfold .tm-r { margin-top: 5px; }
+.tm-sc-unfold .sel::after { background: var(--text2); }
+.tm-sc-unfold .sub { margin-left: 24px; opacity: .7; }
+.tm-sc-col { position: absolute; left: 12px; top: 0; bottom: 0; }
+.tm-sc-col i { display: block; width: 14px; height: 14px; margin-top: 8px; border-radius: 7px; background: var(--muted); }
+.tm-sc-col i.on { border-radius: 5px; background: var(--accent); }
+.tm-sc-column .tm-sc-b { left: 40px; }
+.tm-sc-column .sq::before { width: 6px; height: 6px; top: 3px; border-radius: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .side-stage, .side-stage * , .side-stage *::before, .side-stage *::after, .tm-demo-subs, .tm-chev { transition: none !important; animation: none !important; }
+}

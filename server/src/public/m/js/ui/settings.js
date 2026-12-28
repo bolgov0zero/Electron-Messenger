@@ -127,17 +127,22 @@ B.ui.settings = (function () {
 
   // ── внешний вид ──
   function appearanceHtml() {
-    var A = B.appearance, th = B.theme, pat = A.pattern(), fs = th.fsKey(), t = th.pref();
+    var A = B.appearance, th = B.theme, pat = A.pattern(), fs = th.fsKey(), t = th.pref(), motion = TopicsMotion.get();
+    var theme = function (v, label) { return '<button class="tm-card' + (t === v ? ' on' : '') + '" data-t="' + v + '" aria-pressed="' + (t === v) + '"><span class="tm-win tm-win-' + v + '" aria-hidden="true"><i></i><i></i><i></i></span><b>' + label + '</b></button>'; };
     return '<div class="pvw"><div class="m a">Созвон переносим на 15:30</div><div class="m b">Отлично, успеваю</div></div>' +
-      '<div class="gh">Тема и цвет</div><div class="grp glass"><div class="cell" style="flex-direction:column;align-items:stretch"><div class="seg f" id="tseg" style="margin:0"><i class="thumb"></i>' +
-        [['system', 'Система'], ['light', 'Светлая'], ['navy', 'Синяя']].map(function (x) { return '<button class="' + (t === x[0] ? 'on' : '') + '" data-t="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
+      '<div class="gh">Тема и цвет</div><div class="grp glass"><div class="tm-themes">' + theme('system', 'Система') + theme('light', 'Светлая') + theme('navy', 'Синяя') + '</div>' +
       '<div class="cell"><span class="cl">Цвет акцента</span><div class="dots">' + Object.keys(th.ACC).map(function (k) { var a = th.ACC[k]; return '<button class="dot2' + (th.accentKey() === k ? ' on' : '') + '" data-a="' + k + '" aria-label="' + a[0] + '" style="--dot:rgb(' + (root.classList.contains('dark') ? a[2] : a[1]) + ')"></button>'; }).join('') + '</div></div>' +
       '</div>' +
       '<div class="gh">Фон</div><div class="grp glass">' +
       '<div class="pcards">' + A.PATTERNS.map(function (p) { return '<button class="pcard' + (p.id === pat ? ' on' : '') + '" data-p="' + p.id + '"><i' + (p.id ? ' data-pat="' + p.id + '"' : '') + '></i><span>' + p.name + '</span></button>'; }).join('') + '</div>' +
       (pat ? '<div class="cell" style="flex-direction:column;align-items:stretch"><div class="seg f" id="lseg" style="margin:0"><i class="thumb"></i>' + [[1, 'Слабо'], [2, 'Средне'], [3, 'Сильно']].map(function (x) { return '<button class="' + (A.patternLevel() === x[0] ? 'on' : '') + '" data-l="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div>' : '') + '</div>' +
       '<div class="gf">Узор рисуется поверх фона переписки и с цветной картинкой не связан.</div>' +
-      '<div class="gh">Текст</div><div class="grp glass"><div class="cell" style="flex-direction:column;align-items:stretch"><div class="seg f" id="fsg" style="margin:0"><i class="thumb"></i>' + Object.keys(th.FS).map(function (k) { return '<button class="' + (fs === k ? 'on' : '') + '" data-fs="' + k + '">' + th.FS[k][1] + '</button>'; }).join('') + '</div></div></div>';
+      '<div class="gh">Текст</div><div class="grp glass"><div class="cell" style="flex-direction:column;align-items:stretch"><div class="seg f" id="fsg" style="margin:0"><i class="thumb"></i>' + Object.keys(th.FS).map(function (k) { return '<button class="' + (fs === k ? 'on' : '') + '" data-fs="' + k + '">' + th.FS[k][1] + '</button>'; }).join('') + '</div></div></div>' +
+      '<div class="gh">Открытие тем в комнате</div><div class="grp glass"><div class="tm-ways">' + TopicsMotion.kinds.map(function (k) {
+        return '<button class="tm-card' + (motion === k.id ? ' on' : '') + '" data-m="' + k.id + '" aria-pressed="' + (motion === k.id) + '">' + TopicsMotion.scheme(k.id) + '<b>' + k.name + '</b><small>' + k.about + '</small></button>';
+      }).join('') + '</div></div>' +
+      '<div class="gf">По умолчанию — «Сдвиг».</div>' +
+      '<button class="abtn" data-reset>Вернуть по умолчанию</button>';
   }
   function paintPats(r) { $$('[data-pat]', r).forEach(function (i) { var u = 'url("/chat/assets/patterns/' + i.dataset.pat + '.png")'; i.style.webkitMaskImage = u; i.style.maskImage = u; i.style.background = 'var(--text)'; i.style.opacity = '.45'; i.style.webkitMaskSize = '130%'; i.style.maskSize = '130%'; }); }
   function openAppearance() {
@@ -145,12 +150,17 @@ B.ui.settings = (function () {
     var redraw = function () { var s = $('.scroll', el), y = s.scrollTop; s.innerHTML = appearanceHtml(); s.scrollTop = y; paintPats(s); $$('.seg', s).forEach(segMove); };
     setTimeout(function () { $$('.seg', el).forEach(segMove); paintPats(el); }, 480);
     el.addEventListener('click', function (e) {
-      var t = e.target.closest('[data-t]'), a = e.target.closest('[data-a]'), p = e.target.closest('[data-p]'), l = e.target.closest('[data-l]'), f = e.target.closest('[data-fs]'), g = e.target.closest('[data-tg]');
-      if (t) { $$('#tseg button', el).forEach(function (b) { b.classList.toggle('on', b === t); }); segMove($('#tseg', el)); th.set(t.dataset.t); render(); return; }
+      var t = e.target.closest('[data-t]'), a = e.target.closest('[data-a]'), p = e.target.closest('[data-p]'), l = e.target.closest('[data-l]'), f = e.target.closest('[data-fs]'), m = e.target.closest('[data-m]');
+      if (t) { th.set(t.dataset.t); redraw(); render(); return; }
       if (a) { th.setAccent(a.dataset.a); $$('.dot2', el).forEach(function (d) { d.classList.toggle('on', d === a); }); return; }
       if (p) { A.setPattern(p.dataset.p); redraw(); return; }
       if (l) { A.setPatternLevel(+l.dataset.l); $$('#lseg button', el).forEach(function (b) { b.classList.toggle('on', b === l); }); segMove($('#lseg', el)); return; }
-      if (f) { th.setFs(f.dataset.fs); $$('#fsg button', el).forEach(function (b) { b.classList.toggle('on', b === f); }); segMove($('#fsg', el)); }
+      if (f) { th.setFs(f.dataset.fs); $$('#fsg button', el).forEach(function (b) { b.classList.toggle('on', b === f); }); segMove($('#fsg', el)); return; }
+      if (m) { TopicsMotion.set(m.dataset.m); redraw(); B.ui.chatlist.render(); return; }
+      if (e.target.closest('[data-reset]')) {
+        th.set('system'); th.setAccent('teal'); th.setFs('m'); A.setPattern(''); A.setPatternLevel(2); TopicsMotion.set('slide');
+        redraw(); render(); B.ui.chatlist.render(); B.toast.show('Оформление по умолчанию', 'check');
+      }
     });
   }
 

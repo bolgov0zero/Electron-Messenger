@@ -986,7 +986,7 @@ function setUiScale(v) { S.settings.uiScale = v; applySettings(); saveSession();
 // Код общий для приложения и веб-клиента: «Обновление», автозапуск и сайдбар есть только
 // в Electron, а на телефоне разделы открываются списком, как в системных настройках.
 const CS = {
-  sec: 'profile', nameDraft: '', nameBusy: false, nameMsg: '',
+  sec: 'profile', apView: 'chat', nameDraft: '', nameBusy: false, nameMsg: '',
   pwOpen: false, pw: { old: '', a: '', b: '' }, pwShow: false, pwErr: '', pwBusy: false, pwDone: false,
   autostart: null, version: null, avatar: undefined,
 };
@@ -1163,7 +1163,7 @@ function csSections() {
     { k: 'profile', label: 'Профиль', icon: CS_I.user, desc: 'Фото, имя и пароль', meta: () => '@' + (S.user?.username || '') },
     { k: 'general', label: 'Основные', icon: CS_I.gear, desc: csIsApp() ? 'Звук и поведение приложения' : 'Звук сообщений',
       meta: () => [s.soundEnabled !== false ? 'звук включён' : 'без звука', csIsApp() && CS.autostart ? 'автозапуск' : ''].filter(Boolean).join(' · ') },
-    { k: 'appearance', label: 'Внешний вид', icon: CS_I.palette, desc: 'Тема, цвет, узор и размер текста',
+    { k: 'appearance', label: 'Внешний вид', icon: CS_I.palette, desc: 'Тема, цвет, узор, размер текста и открытие тем',
       meta: () => `${{ system: 'Система', light: 'Светлая', navy: 'Тёмно-синяя' }[themePref()]} · ${ACCENTS[currentAccent()].name.toLowerCase()}` },
   ];
   list.push({ k: 'blocks', label: 'Блокировки', icon: CS_I.ban, desc: 'Люди, которые не могут вам писать',
@@ -1362,31 +1362,60 @@ function csPaneAppearance() {
   const s = S.settings, pat = currentPattern(), scales = csIsApp() ? [80, 90, 100] : [80, 90, 100, 110];
   const seg = (items, cur, fn, label, off) => `<div class="cs-seg${off ? ' is-off' : ''}" role="group" aria-label="${label}">${items.map(([v, t, title]) =>
     `<button type="button" id="cs-ap-${fn}-${v}" aria-pressed="${cur === v}"${title ? ` aria-label="${title}" title="${title}"` : ''}${off ? ' disabled' : ''} data-on-click="csPick" data-a-click="${esc(JSON.stringify([fn, v]))}">${t}</button>`).join('')}</div>`;
-  const aa = px => `<span class="cs-aa" style="font-size:${px}px">Aa</span>`;
+  const aa = (px, label) => `<span class="cs-aa" style="font-size:${px}px">Aa</span>${label}`;
+  const theme = (v, label) => `<button type="button" class="ap-card" id="cs-ap-setTheme-${v}" aria-pressed="${themePref() === v}" data-on-click="csPick" data-a-click="${esc(JSON.stringify(['setTheme', v]))}"><span class="ap-win ap-win-${v}" aria-hidden="true"><i></i><i></i><i></i></span><b>${label}</b></button>`;
+  const motion = TopicsMotion.get();
+  const way = k => `<button type="button" class="ap-card ap-way" id="cs-ap-motion-${k.id}" aria-pressed="${motion === k.id}" data-on-click="csMotion" data-a-click="${esc(JSON.stringify([k.id]))}">${TopicsMotion.scheme(k.id)}
+    <span class="ap-way-h"><b>${k.name}</b>${k.id === 'slide' ? '<em>по умолчанию</em>' : ''}</span><small>${k.about}</small></button>`;
+  const tab = (v, label) => `<button type="button" id="cs-ap-view-${v}" aria-pressed="${CS.apView === v}" data-on-click="csApView" data-a-click="${esc(JSON.stringify([v]))}">${label}</button>`;
   const msg = (cls, txt, time, who, ticks) => `<div class="ap-msg ${cls}">${who ? `<b>${who}</b>` : ''}${txt}<small>${time}${ticks ? ' ' + CS_I.checks : ''}</small></div>`;
+  const chat = `<div class="ap-pc" role="img" aria-label="Образец переписки: так выглядят выбранные тема, цвет, узор и размер текста">
+      <div class="ap-pc-h"><span class="ap-av">МИ</span><span class="ap-n"><b>Мария Иванова</b><span>в сети</span></span><span class="ap-ib">${CS_I.search}</span><span class="ap-ib">${CS_I.phone}</span></div>
+      <div class="ap-pv"><span class="ap-day">Сегодня</span>
+        ${msg('in', 'Созвон переносим на 15:30', '14:18', 'Мария')}${msg('out', 'Отлично, успеваю', '14:19', '', true)}${msg('in', 'Тогда в 15:30 в переговорке на втором этаже', '14:20', 'Мария')}${msg('out', 'Договорились, скину повестку заранее', '14:21')}
+      </div>
+      <div class="ap-pc-f"><span class="ap-ib">${CS_I.clip}</span><span class="ap-fld">Сообщение</span><span class="ap-snd">${CS_I.send}</span></div>
+    </div>`;
   return `<div class="cs-ap"><div class="ap-cols">
     <div class="ap-left">
       <div class="ap-grp"><div class="cs-gt">Тема и цвет</div><div class="cs-g">
-        <div class="cs-r"><div class="cs-l"><b>Тема</b></div>${seg([['system', CS_I.monitor + 'Система'], ['light', CS_I.sun + 'Светлая'], ['navy', CS_I.navy + 'Тёмно-синяя']], themePref(), 'setTheme', 'Тема')}</div>
-        <div class="cs-r"><div class="cs-l"><b>Акцент</b><span>${ACCENTS[currentAccent()].name}</span></div>${accentDotsHtml()}</div>
+        <div class="ap-cards ap-themes" role="group" aria-label="Тема">${theme('system', 'Как в системе')}${theme('light', 'Светлая')}${theme('navy', 'Тёмно-синяя')}</div>
+        <div class="cs-r"><div class="cs-l"><b>Цвет акцента</b><span>${ACCENTS[currentAccent()].name}</span></div>${accentDotsHtml()}</div>
       </div></div>
       <div class="ap-grp"><div class="cs-gt">Текст и масштаб</div><div class="cs-g">
-        <div class="cs-r"><div class="cs-l"><b>Размер текста</b></div>${seg([['small', aa(12), 'Мелкий'], ['medium', aa(14), 'Обычный'], ['large', aa(17), 'Крупный']], s.fontSize, 'setFontSize', 'Размер текста')}</div>
+        <div class="cs-r"><div class="cs-l"><b>Размер текста</b></div>${seg([['small', aa(12, 'Мелкий')], ['medium', aa(14, 'Обычный')], ['large', aa(17, 'Крупный')]], s.fontSize, 'setFontSize', 'Размер текста')}</div>
         <div class="cs-r"><div class="cs-l"><b>Масштаб</b></div>${seg(scales.map(v => [v, v + '%']), s.uiScale || 100, 'setUiScale', 'Масштаб интерфейса')}</div>
       </div></div>
       <div class="ap-grp"><div class="cs-gt">Узор переписки</div><div class="cs-g">
         ${chatPatternCardsHtml()}
         <div class="cs-r ap-lvl"><div class="cs-l"><b>Заметность</b></div>${seg([[1, 'Едва', 'Едва заметный узор'], [2, 'Заметно'], [3, 'Ярко']], currentPatternLevel(), 'setPatternLevel', 'Заметность узора', !pat)}</div>
       </div></div>
+      <div class="ap-grp"><div class="cs-gt">Открытие тем в комнате</div><div class="cs-g">
+        <p class="ap-about">Как список чатов переходит к темам. Выбранный вариант показан в образце.</p>
+        <div class="ap-cards ap-ways" role="group" aria-label="Открытие тем в комнате">${TopicsMotion.kinds.map(way).join('')}</div>
+      </div></div>
     </div>
-    <div class="ap-pc" role="img" aria-label="Образец переписки: так выглядят выбранные тема, цвет, узор и размер текста">
-      <div class="ap-pc-h"><span class="ap-av">МИ</span><span class="ap-n"><b>Мария Иванова</b><span>в сети</span></span><span class="ap-ib">${CS_I.search}</span><span class="ap-ib">${CS_I.phone}</span></div>
-      <div class="ap-pv"><span class="ap-day">Сегодня</span>
-        ${msg('in', 'Созвон переносим на 15:30', '14:18', 'Мария')}${msg('out', 'Отлично, успеваю', '14:19', '', true)}${msg('in', 'Тогда в 15:30 в переговорке на втором этаже', '14:20', 'Мария')}${msg('out', 'Договорились, скину повестку заранее', '14:21')}
-      </div>
-      <div class="ap-pc-f"><span class="ap-ib">${CS_I.clip}</span><span class="ap-fld">Сообщение</span><span class="ap-snd">${CS_I.send}</span></div>
+    <div class="ap-side">
+      <div class="cs-seg" role="group" aria-label="Что показать в образце">${tab('chat', 'Переписка')}${tab('list', 'Список чатов')}</div>
+      ${CS.apView === 'list' ? `${TopicsMotion.demoHtml()}<button type="button" class="cs-btn ghost sm" id="cs-ap-demo" data-on-click="csDemoToggle">Открыть темы</button>` : chat}
     </div>
   </div></div>`;
+}
+
+// Что показывает образец: переписку или список чатов с переходом к темам
+function csApView(v) { CS.apView = v; csRefresh(); }
+function csMotion(id) {
+  TopicsMotion.set(id);
+  csApView('list');
+  // В узком окне образец стоит под настройками: подводим к нему
+  const demo = document.querySelector('.tm-demo');
+  if (demo && demo.closest('.ap-cols').offsetWidth < 680) demo.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function csDemoToggle() { TopicsMotion.demoToggle(); TopicsMotion.demoStart(); }
+function csResetLook() {
+  setTheme('system'); setAccent('teal'); setFontSize('medium'); setUiScale(100); setChatPattern(''); setPatternLevel(2); TopicsMotion.set('slide');
+  CS.apView = 'chat';
+  csRefresh();
 }
 
 // ── Обновление (только приложение) ──
@@ -1538,12 +1567,13 @@ function csRenderInline(focusId) {
   nav.className = 'cs-nav';
   nav.innerHTML = `<div class="cs-nav-list">${csNavHtml()}</div><div class="cs-copy">w/ <span class="cp-h">❤️</span> by bolgov0zero</div>`;
   setChatMainContent(`<section class="cs-pane">
-      <header class="cs-head"><div><h3>${s.label}</h3><p>${s.desc}</p></div></header>
+      <header class="cs-head"><div><h3>${s.label}</h3><p>${s.desc}</p></div>${s.k === 'appearance' ? '<button type="button" class="cs-btn ghost sm cs-reset" id="cs-ap-reset" data-on-click="csResetLook">Вернуть по умолчанию</button>' : ''}</header>
       <div class="cs-body" id="cs-body">${CS_PANES[s.k]()}</div>
     </section>`);
   if (CS.avatar === undefined) { CS.avatar = null; updateSettingsAvatar(); }
   csPaintAvatars();
   if (document.getElementById('ap-tiles')) paintPatternSwatches();
+  if (main.querySelector('.tm-demo')) TopicsMotion.demoStart();
   // Пароли кладём в поля свойством, а не атрибутом разметки
   [['cs-pw0', 'old'], ['cs-pw1', 'a'], ['cs-pw2', 'b']].forEach(([id, k]) => { const i = document.getElementById(id); if (i) i.value = CS.pw[k]; });
   const body = document.getElementById('cs-body');
@@ -1814,7 +1844,10 @@ function topicRow(s) {
   // Кто написал — как в списке чатов: своё помечаем «Вы»
   const mine = lm && !lm.deleted && lm.sender_id === S.user?.id;
   const who = mine ? 'Вы' : (lm && !lm.deleted ? (lm.sender_name || '').split(' ')[0] : '');
-  const previewHtml = who
+  // Рядом с колонкой чатов строка узкая: отправитель встаёт отдельной строкой
+  const column = TopicsMotion.get() === 'column';
+  const sender = column && lm && !lm.deleted ? (mine ? 'Вы' : lm.sender_name || '') : '';
+  const previewHtml = who && !column
     ? '<span style="color:var(--text2)">' + esc(who) + ':</span> ' + esc(preview)
     : esc(preview);
   const time = lm ? fmtChatListTime(lm.sent_at) : '';
@@ -1833,6 +1866,7 @@ function topicRow(s) {
         '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(s.name) + '</span>' +
         '<span class="ci-time">' + time + '</span>' +
       '</div>' +
+      (sender ? '<div class="tm-sender">' + esc(sender) + '</div>' : '') +
       '<div style="display:flex;align-items:center;gap:6px;margin-top:2px">' +
         '<span class="ci-preview" style="flex:1">' + previewHtml + '</span>' +
         (mentions > 0 ? '<div class="unread-badge" title="Вас упомянули">@</div>' : '') +
@@ -1842,7 +1876,23 @@ function topicRow(s) {
   '</div>';
 }
 
-// Выход из комнаты: список тем уезжает вправо, возвращается строка поиска
+// Строка темы под комнатой («Раскрытие»): значок, название, время и счётчики
+function topicSubRow(s) {
+  const unread = S.unread[s.id] || 0;
+  const mentions = S.unreadMentions[s.id] || 0;
+  const time = s.last_message ? fmtChatListTime(s.last_message.sent_at) : '';
+  const avStyle = s.has_avatar ? ' style="background-image:url(\'' + '/api/chats/' + s.id + '/avatar' + '\');background-size:cover;background-position:center"' : '';
+  return '<div class="chat-item tm-sub' + (S.activeTopicId === s.id ? ' active' : '') + '" data-topic-id="' + s.id + '" role="button" tabindex="0" data-on-click="openTopic" data-a-click="' + esc(JSON.stringify([s.id])) + '">' +
+    '<div class="av-wrap"><div class="av av-md av-round av-' + senderNameClass(s.name) + '"' + avStyle + '>' + (s.has_avatar ? '' : '#') + '</div></div>' +
+    '<div class="info"><div class="ci-name" style="display:flex;align-items:center;gap:6px">' +
+      '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(s.name) + '</span>' +
+      '<span class="ci-time">' + time + '</span>' +
+      (mentions > 0 ? '<div class="unread-badge" title="Вас упомянули">@</div>' : '') +
+      (unread > 0 ? '<div class="unread-badge">' + (unread > 99 ? '99+' : unread) + '</div>' : '') +
+    '</div></div></div>';
+}
+
+// Выход из комнаты: темы закрываются, возвращается список чатов
 function leaveRoom() {
   closeTopicsPanel();
   S.activeRoomId = null;
@@ -1869,22 +1919,22 @@ function renderTopicsPanel(roomId) {
   const panel = document.getElementById('topics-panel');
   const subs = orderedTopics(roomId);
   if (!subs.length) { closeTopicsPanel(); return; }
+  // «Раскрытие» остаётся в списке чатов: отдельного слоя тем у него нет
+  if (TopicsMotion.get() === 'unfold') { TopicsMotion.show(false); panel.innerHTML = ''; renderChatList(); return; }
   // Тот же класс и те же отступы, что у подписи «Комнаты» в списке чатов —
   // поэтому верх первой темы совпадает с верхом первой комнаты и въезд
   // списка тем выглядит бесшовным
-  panel.innerHTML = '<div class="chat-list-section-label">Темы</div>' + subs.map(topicRow).join('');
-  panel.classList.add('open');
+  panel.innerHTML = (TopicsMotion.get() === 'column' ? '' : '<div class="chat-list-section-label">Темы</div>') + subs.map(topicRow).join('');
   const room = S.chats.find(c => c.id === roomId);
   const n = subs.length;
   const word = n % 10 === 1 && n % 100 !== 11 ? 'тема' : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) ? 'темы' : 'тем';
   document.getElementById('room-title').innerHTML =
     `<span class="room-title-name">${esc(room?.name || 'Комната')}</span><span class="room-title-sub">${n} ${word}</span>`;
-  document.getElementById('sidebar-search').classList.add('room-mode');
+  TopicsMotion.show(true);
 }
 
 function closeTopicsPanel() {
-  document.getElementById('topics-panel').classList.remove('open');
-  document.getElementById('sidebar-search').classList.remove('room-mode');
+  TopicsMotion.show(false);
 }
 
 async function openTopic(topicId) {
@@ -2156,7 +2206,7 @@ function renderChatList() {
     } else {
       if (rooms.length) {
         html += `<div class="chat-list-section-label">Комнаты</div>`;
-        html += rooms.map(c => renderChatRow(c)).join('');
+        html += rooms.map(c => renderChatRow(c) + unfoldedTopics(c).map(t => t.html).join('')).join('');
       }
       if (pinned.length) {
         html += `<div class="chat-list-section-label" style="${rooms.length?'padding-top:12px':''}">Закреплённые</div>`;
@@ -2186,7 +2236,7 @@ function renderChatList() {
   } else {
     if (rooms.length) {
       items.push({ key: 'label-rooms', html: '<div class="chat-list-section-label">Комнаты</div>' });
-      rooms.forEach(c => items.push({ key: 'chat-' + c.id, html: renderChatRow(c) }));
+      rooms.forEach(c => items.push({ key: 'chat-' + c.id, html: renderChatRow(c) }, ...unfoldedTopics(c)));
     }
     if (pinned.length) {
       items.push({ key: 'label-pinned', html: `<div class="chat-list-section-label" style="${rooms.length?'padding-top:12px':''}">Закреплённые</div>` });
@@ -2296,10 +2346,14 @@ function renderChatRow(c) {
   // Галочки доставки/прочтения — только если последнее сообщение моё
   const myStatus = (lm && lm.sender_id === S.user?.id && !lm.deleted && !lm.undelivered && lm.status)
     ? renderStatus(lm.status) : '';
-  const isActive = c.id===S.activeChatId || c.id===S.activeRoomId;
+  const motion = TopicsMotion.get();
+  // «Раскрытие»: выбрана тема — подсвечена она, а не комната над ней
+  const unfolded = motion === 'unfold' && c.has_topics && c.id === S.activeRoomId;
+  const isActive = c.id===S.activeChatId || (c.id===S.activeRoomId && !(unfolded && S.activeChatId));
+  const chevron = motion === 'unfold' && c.has_topics ? TM_CHEVRON : '';
   if (c.invite) previewHtml = `<span style="color:var(--accent)">Приглашение в ${fedKind(c)}</span>`;
-  return `<div class="chat-item${isActive?' active':''}${c.invite?' invited':''}" data-chat-id="${c.id}" role="button" tabindex="0" data-on-click="openChat" data-a-click="${esc(JSON.stringify([c.id]))}" data-on-contextmenu="showChatCtx" data-a-contextmenu="${esc(JSON.stringify(["__event", c.id]))}">
-    <div class="av-wrap">
+  return `<div class="chat-item${isActive?' active':''}${c.invite?' invited':''}${unfolded?' tm-open-room':''}" data-chat-id="${c.id}" role="button" tabindex="0" data-on-click="openChat" data-a-click="${esc(JSON.stringify([c.id]))}" data-on-contextmenu="showChatCtx" data-a-contextmenu="${esc(JSON.stringify(["__event", c.id]))}">
+    <div class="av-wrap"${u>0?` data-badge="${u > 99 ? '99+' : u}"`:m>0?' data-badge="@"':''}>
       <div class="av av-md ${chatAvatarClass(c)}${c.type==='room' && c.has_topics?' av-sq':' av-round'}" data-av-chat="${c.id}">${chatIcon(c)}</div>
       ${typeof folderBadgeHtml === 'function' ? folderBadgeHtml(c) : ''}${dot}${fedDotHtml(c)}
     </div>
@@ -2313,9 +2367,18 @@ function renderChatRow(c) {
         <span class="ci-preview ci-last" style="flex:1">${previewHtml}</span>
         ${m>0?`<div class="unread-badge" style="background:var(--accent)" title="Вас упомянули">@</div>`:''}
         ${u>0?`<div class="unread-badge">${u}</div>`:''}
+        ${chevron}
       </div>
     </div>
   </div>`;
+}
+
+const TM_CHEVRON = '<span class="tm-chev"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span>';
+
+// «Раскрытие»: строки тем открытой комнаты, которые встают в списке сразу под ней
+function unfoldedTopics(c) {
+  if (TopicsMotion.get() !== 'unfold' || !c.has_topics || c.id !== S.activeRoomId) return [];
+  return orderedTopics(c.id).map(s => ({ key: 'topic-' + s.id, html: topicSubRow(s) }));
 }
 
 let _searchTimer = null;
@@ -8043,7 +8106,7 @@ function markChatGroups(list) {
   let grp = [], lbl = null;
   const flush = () => {
     grp.forEach((r, i) => { r.classList.toggle('cg-first', i === 0); r.classList.toggle('cg-last', i === grp.length - 1); });
-    if (lbl && grp.length) lbl.dataset.n = grp.length;
+    if (lbl && grp.length) lbl.dataset.n = grp.filter(r => !r.classList.contains('tm-sub')).length;
     grp = []; lbl = null;
   };
   [...list.children].forEach(el => {

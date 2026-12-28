@@ -137,6 +137,8 @@ B.nav = {
     var prev = this.top(); if (!prev) return;
     hideKb(); el.classList.add('enter'); this.el.appendChild(el);
     this.stack.push({ el: el, title: title !== undefined ? title : el._title || '' });
+    // Экран, который проступает на месте, нижний с места не сдвигает
+    if (el.classList.contains('tm-fade')) prev.el.classList.add('tm-still');
     void el.offsetWidth; el._t0 = performance.now();
     el.classList.remove('enter'); prev.el.classList.add('under');
     B.bus.emit('nav:changed');
@@ -146,7 +148,8 @@ B.nav = {
     hideKb();
     var top = this.stack.pop(), under = this.top().el;
     top.el.classList.remove('drag'); under.classList.remove('drag'); void top.el.offsetWidth;
-    top.el.style.transform = 'translateX(100%)'; under.style.transform = ''; under.classList.remove('under');
+    if (top.el.classList.contains('tm-fade')) top.el.style.opacity = '0'; else top.el.style.transform = 'translateX(100%)';
+    under.style.transform = ''; under.classList.remove('under', 'tm-still');
     setTimeout(function () { top.el.remove(); }, 460);
     B.bus.emit('nav:changed', { popped: top.el });
   },
@@ -168,7 +171,7 @@ B.nav = {
         G.m = 1; G.top = N.top().el; G.und = N.stack[N.stack.length - 2].el; G.top.classList.add('drag'); G.und.classList.add('drag');
         try { host.setPointerCapture(e.pointerId); } catch (_) {}
       }
-      var x = Math.max(0, dx); G.top.style.transform = 'translateX(' + x + 'px)'; G.und.style.transform = 'translateX(' + (-28 * (1 - Math.min(1, x / 393))) + '%)';
+      var x = Math.max(0, dx); G.top.style.transform = 'translateX(' + x + 'px)'; G.und.style.transform = G.top.classList.contains('tm-fade') ? '' : 'translateX(' + (-28 * (1 - Math.min(1, x / 393))) + '%)';
     });
     var end = function (e, c) {
       if (!G || e.pointerId !== G.id) return; var g = G; G = null; if (!g.m) return;

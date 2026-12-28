@@ -1,0 +1,64 @@
+/* /m — переход от списка чатов к темам комнаты (выбирается в «Внешнем виде») и выбор картинками там же.
+   «Сдвиг» — обычный переход между экранами, здесь только остальные три. */
+
+/* «Каскад» и «Колонка»: экран проступает на месте, а не выезжает сбоку */
+.page.tm-fade { transition: opacity .24s ease, transform .45s var(--gl-ease); }
+.page.tm-fade.enter { transform: none; opacity: 0; }
+.page.under.tm-still { transform: none; }
+
+/* «Каскад»: темы встают по очереди */
+.page.tm-cascade.tm-fresh #tlist .row { animation: tm-m-in .24s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(.14s + var(--tm-k, 6) * .034s); }
+#tlist .row:nth-child(1) { --tm-k: 0; } #tlist .row:nth-child(2) { --tm-k: 1; } #tlist .row:nth-child(3) { --tm-k: 2; }
+#tlist .row:nth-child(4) { --tm-k: 3; } #tlist .row:nth-child(5) { --tm-k: 4; } #tlist .row:nth-child(6) { --tm-k: 5; }
+@keyframes tm-m-in { from { opacity: 0; transform: translateX(22px); } }
+
+/* «Колонка чатов»: аватарки слева, темы справа */
+.page.tm-column .scroll { display: flex; flex-direction: column; overflow: hidden; padding-left: 0; padding-right: 0; padding-bottom: 0; }
+.page.tm-column .tm-cols { display: flex; flex: 1; min-height: 0; }
+.tm-col { display: flex; flex-direction: column; flex: none; align-items: center; gap: 12px; width: 76px; overflow-y: auto; padding: 6px 0 calc(var(--sab) + 24px); scrollbar-width: none; }
+.tm-cb { position: relative; display: grid; flex: none; place-items: center; width: 76px; height: 50px; }
+.tm-cb .av { width: 48px; height: 48px; font-size: 16px; }
+.tm-cb.on::before { content: ""; position: absolute; left: 0; top: 9px; width: 3px; height: 32px; border-radius: 0 3px 3px 0; background: var(--accent); }
+.tm-cb .bd { position: absolute; right: 7px; bottom: -3px; border: 2px solid var(--side-bg); }
+.tm-main { flex: 1; min-width: 0; overflow-y: auto; border-left: 1px solid var(--gl-lo); padding-bottom: calc(var(--sab) + 24px); scrollbar-width: none; transition: transform .45s var(--gl-ease); }
+.page.tm-column.enter .tm-main { transform: translateX(100%); }
+.tm-main .row { align-items: flex-start; gap: 8px; padding: 9px 12px 9px 10px; }
+.tm-main .row + .row { border-top: 1px solid var(--gl-lo); }
+.tm-main .row .av { width: 18px; height: 18px; font-size: 11px; margin-top: 1px; }
+.tm-main .rt { min-width: 0; }
+
+/* «Раскрытие»: темы прямо в списке, под комнатой */
+.tm-subs { overflow: hidden; }
+.row.tm-sub { padding: 7px 14px 7px 56px; background: linear-gradient(var(--accent), var(--accent)) 40px 0 / 2px 100% no-repeat; }
+.row.tm-sub .av { width: 32px; height: 32px; font-size: 15px; }
+.row.tm-open-room .tm-chev { transform: rotate(90deg); }
+
+/* ── «Внешний вид»: тема и переход к темам картинками ── */
+.tm-themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px; }
+.tm-ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px; }
+.tm-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 6px; border: 2px solid transparent; border-radius: 16px; color: var(--text); text-align: center; }
+.tm-card.on { border-color: var(--accent); }
+.tm-card b { font-size: 13px; font-weight: 600; }
+.tm-ways .tm-card { text-align: left; }
+.tm-ways small { font-size: 12px; line-height: 1.35; color: var(--text2); }
+.tm-win { --w-side: #fdfcfa; --w-chat: #f7f5f1; --w-bub: #ffffff; --w-line: #d9d4cc; position: relative; display: block; height: 66px; overflow: hidden; border-radius: 10px; background: var(--w-chat); }
+.tm-win-navy { --w-side: #18202a; --w-chat: #0f1b27; --w-bub: #213040; --w-line: #3a4858; }
+.tm-win::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 36%; background: var(--w-side); }
+.tm-win::after { content: ""; position: absolute; left: 6%; top: 11px; width: 24%; height: 6px; border-radius: 3px; background: var(--w-line); box-shadow: 0 13px 0 var(--w-line), 0 26px 0 var(--w-line); }
+.tm-win i { position: absolute; height: 13px; border-radius: 6px; }
+.tm-win i:nth-child(1) { left: 43%; top: 14px; width: 34%; background: var(--w-bub); }
+.tm-win i:nth-child(2) { right: 7%; top: 37px; width: 30%; background: var(--accent-fill); z-index: 1; }
+.tm-win i:nth-child(3) { display: none; }
+.tm-win-system i:nth-child(3) { display: block; inset: 0; height: auto; border-radius: 0; background: #18202a; clip-path: polygon(100% 0, 100% 100%, 38% 100%); }
+/* Схема выбранного перехода движется — маленький образец вместо большого */
+.tm-card.on .tm-sc-slide .tm-sc-b, .tm-card.on .tm-sc-column .tm-sc-b { animation: tm-sc-slide 2.6s var(--gl-ease) infinite; }
+.tm-card.on .tm-sc-cascade .tm-r, .tm-card.on .tm-sc-unfold .sub { animation: tm-sc-row 2.6s ease infinite both; }
+.tm-card.on .tm-sc-cascade .s2, .tm-card.on .tm-sc-unfold .sub + .sub { animation-delay: .12s; }
+.tm-card.on .tm-sc-cascade .s3 { animation-delay: .24s; }
+@keyframes tm-sc-slide { 0%, 100% { transform: translateX(100%); } 22%, 80% { transform: none; } }
+@keyframes tm-sc-row { 0%, 100% { opacity: 0; transform: translateX(10px); } 24%, 84% { transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .page.tm-fade, .tm-main, .tm-chev { transition: none; }
+  .page.tm-cascade.tm-fresh #tlist .row, .tm-card.on * { animation: none !important; }
+}
