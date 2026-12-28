@@ -380,6 +380,7 @@ html.dark { --gl-hov: rgba(255, 255, 255, .08); }
 .anx-li[aria-pressed="true"] { background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--accent-border); }
 .anx-li[aria-pressed="true"] .anx-lt span { color:var(--accent-ink); }
 .anx-av { width:36px; height:36px; font-size:13px; flex:none; }
+.anx-av.av-sq { border-radius:12px !important; }
 .anx-lt { flex:1; min-width:0; display:flex; flex-direction:column; }
 .anx-lt b { font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .anx-lt span { font-size:12px; color:var(--text2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

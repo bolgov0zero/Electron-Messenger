@@ -152,7 +152,7 @@ function annItems() {
   if (AN._items?.key === key) return AN._items.list;
   const chat = AN.kind === 'chat';
   const list = (chat
-    ? AN.chats.map(c => ({ id: c.id, name: annChName(c), type: c.type, user: false, sub: c.type === 'room' ? 'комната' : c.type === 'direct' ? 'личный чат' : 'группа', tag: '' }))
+    ? AN.chats.map(c => ({ id: c.id, name: annChName(c), type: c.type, sq: c.type === 'room' && c.has_topics, user: false, sub: c.type === 'room' ? 'комната' : c.type === 'direct' ? 'личный чат' : 'группа', tag: '' }))
     : AN.users.map(u => ({ id: u.id, name: u.display_name || u.username, user: true, sub: '@' + u.username, tag: u.tag || '' })))
     .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   AN._items = { key, list };
@@ -169,7 +169,7 @@ function annAv(p) {
   const init = esc(annInit(p.name)), base = `${httpProto()}://${S.server}/api`;
   if (p.user) return `<span class="pp-av anx-av ${userAvatarColor(p.id, p.tag)}"><span>${init}</span><img src="${base}/users/${p.id}/avatar" loading="lazy" alt="" data-on-error="__h22"></span>`;
   const cls = p.type === 'room' ? 'av-orange' : p.type === 'group' ? 'av-green' : 'av-blue';
-  return `<span class="pp-av anx-av ${cls}"><span>${p.type === 'room' ? roomIcon() : init}</span>${p.type === 'direct' ? '' : `<img src="${base}/chats/${p.id}/avatar" loading="lazy" alt="" data-on-error="__h22">`}</span>`;
+  return `<span class="pp-av anx-av ${cls}${p.sq ? ' av-sq' : ''}"><span>${p.type === 'room' ? roomIcon() : init}</span>${p.type === 'direct' ? '' : `<img src="${base}/chats/${p.id}/avatar" loading="lazy" alt="" data-on-error="__h22">`}</span>`;
 }
 const annTag = p => p.user ? (p.tag ? `<span class="role-pill ${senderNameClass(p.tag)} anx-tg">${esc(p.tag)}</span>` : '') : `<span class="anx-tg2">${esc(p.sub)}</span>`;
 function annRow(p) {

@@ -37,11 +37,12 @@ router.get('/targets', authMiddleware, needRight, async (req, res) => {
   const allowedChats = admin ? null : new Set((await announcements.chatsOfSpaces(myWs, true)));
   const chats = (await dal.all(`
     SELECT c.id, c.type, c.name,
+      EXISTS(SELECT 1 FROM chats t WHERE t.parent_id = c.id) AS has_topics,
       (SELECT GROUP_CONCAT(u.display_name, char(30)) FROM users u JOIN chat_members cm ON cm.user_id = u.id
        WHERE cm.chat_id = c.id) AS member_list
     FROM chats c WHERE c.parent_id IS NULL AND COALESCE(c.is_secret, 0) = 0
   `)).filter(c => !allowedChats || allowedChats.has(c.id))
-    .map(c => ({ id: c.id, type: c.type, name: c.name, member_names: c.member_list ? c.member_list.split('\x1e') : [] }));
+    .map(c => ({ id: c.id, type: c.type, name: c.name, has_topics: !!c.has_topics, member_names: c.member_list ? c.member_list.split('\x1e') : [] }));
   const users = await dal.all(`SELECT id, username, display_name, tag, workspace_id FROM users
     WHERE COALESCE(banned, 0) = 0 AND COALESCE(is_bot, 0) = 0 ${admin ? '' : 'AND id IN (SELECT user_id FROM user_workspaces WHERE workspace_id IN (' + myWsIn + '))'} ORDER BY display_name`);
   const wsList = await dal.all(`SELECT w.id, w.name, (SELECT COUNT(*) FROM user_workspaces m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = w.id AND COALESCE(u.is_bot, 0) = 0) AS users
