@@ -14,6 +14,14 @@ class AppIcon {
   final double stroke;
   final String box;
 
+  // Сравнение по рисунку: по нему ищется готовая картинка. Значок, созданный заново при перерисовке (папка на
+  // аватарке), иначе рисовался бы с нуля — пропадал на кадр и копился в кэше.
+  @override
+  bool operator ==(Object other) => other is AppIcon && other.body == body && other.stroke == stroke && other.box == box;
+
+  @override
+  int get hashCode => Object.hash(body, stroke, box);
+
   static const chevron = AppIcon('<path d="m6 9 6 6 6-6"/>');
   static const chevronLeft = AppIcon('<path d="m15 18-6-6 6-6"/>');
   static const chevronUp = AppIcon('<path d="m18 15-6-6-6 6"/>');

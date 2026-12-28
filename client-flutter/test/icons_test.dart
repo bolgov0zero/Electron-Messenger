@@ -40,4 +40,34 @@ void main() {
     await shot(tester, 2);
     expect(find.byType(SvgPicture), findsOneWidget);
   });
+
+  testWidgets('значок, созданный заново при перерисовке, не пропадает ни на кадр', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(200, 200);
+    addTearDown(tester.view.reset);
+    late StateSetter rebuild;
+    await tester.pumpWidget(Align(
+      alignment: Alignment.topLeft,
+      // Как значок папки на аватарке: объект значка каждый раз новый, а строка списка перерисовывается под мышью
+      child: StatefulBuilder(builder: (context, setState) {
+        rebuild = setState;
+        // ignore: prefer_const_constructors
+        return Ic(AppIcon('<path d="M2 12h20"/>', stroke: 2.4), size: 11, color: const Color(0xFFFFFFFF));
+      }),
+    ));
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    RenderObject icon() => tester.renderObject(find.byElementPredicate((e) => e.widget.runtimeType.toString() == '_CrispIcon'));
+    expect(icon(), paints..drawImageRect());
+
+    for (var i = 0; i < 3; i++) {
+      rebuild(() {});
+      await tester.pump(null, EnginePhase.layout);
+      // Рисует сразу, не дожидаясь новой подготовки картинки
+      expect(icon(), paints..drawImageRect(), reason: 'перерисовка $i');
+      await tester.pump();
+    }
+  });
 }

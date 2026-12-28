@@ -291,6 +291,8 @@ class _NewChatState extends State<_NewChat> {
   final _search = TextEditingController(), _name = TextEditingController();
   final _picked = <int>{};
   String? _avatar;
+  /// Выбранное фото, раскодированное один раз: новые байты при каждой перерисовке — это новая картинка, и она мигала бы.
+  Uint8List? _preview;
   var _busy = false;
   var _secret = false;
 
@@ -307,7 +309,12 @@ class _NewChatState extends State<_NewChat> {
     ]);
     if (file == null) return;
     final jpeg = await avatarJpeg(await file.readAsBytes());
-    if (mounted && jpeg != null) setState(() => _avatar = jpeg);
+    if (mounted && jpeg != null) {
+      setState(() {
+        _avatar = jpeg;
+        _preview = const _Base64().decode(jpeg);
+      });
+    }
   }
 
   Future<void> _create() async {
@@ -385,10 +392,10 @@ class _NewChatState extends State<_NewChat> {
                   height: 44,
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(color: t.surf2, shape: BoxShape.circle),
-                  child: _avatar == null
+                  child: _preview == null
                       // Пока фото нет — первая буква названия
                       ? Avatar(size: 44, fontSize: 16, letters: _name.text.trim().isEmpty ? 'Г' : initials(_name.text), color: 'green')
-                      : Image.memory(const _Base64().decode(_avatar!), fit: BoxFit.cover),
+                      : Image.memory(_preview!, fit: BoxFit.cover, gaplessPlayback: true),
                 ),
               ),
               const SizedBox(width: 10),

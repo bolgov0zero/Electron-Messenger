@@ -23,6 +23,9 @@ class ChatSocket {
   final String Function()? token;
   /// Сервер прежней версии читает токен только из адреса: узнаём это по отказу на заголовок.
   var _inAddress = false;
+  /// Токен отправлен заголовком, ответа сервера ещё не было: связь не считается установленной, и отказ прежнего
+  /// сервера не выглядит обрывом.
+  var _unconfirmed = false;
   final void Function(Map<String, dynamic> event) onEvent;
   final void Function() onRejected;
   final void Function(LinkState state)? onState;
@@ -55,9 +58,11 @@ class ChatSocket {
     _socket = null;
     _set(LinkState.connecting);
     final WebSocket socket;
+    var inHeader = false;
     try {
       var target = url();
       final key = token?.call();
+      inHeader = key != null && !_inAddress;
       if (key != null && _inAddress) target = target.replace(queryParameters: {'token': key, ...target.queryParameters});
       socket = await WebSocket.connect(target.toString(), headers: key == null || _inAddress ? null : {'Authorization': 'Bearer $key'})
           .timeout(const Duration(seconds: 15));
@@ -70,9 +75,8 @@ class ChatSocket {
       return;
     }
     _socket = socket;
-    _attempt = 0;
     _pong = true;
-    _set(LinkState.online);
+    _unconfirmed = inHeader;
     socket.listen(
       (data) {
         if (generation != _generation || data is! String) return;
@@ -83,6 +87,7 @@ class ChatSocket {
           return;
         }
         if (event is! Map<String, dynamic>) return;
+        if (_unconfirmed) _confirm();
         if (event['type'] == 'pong') {
           _pong = true;
         } else {
@@ -91,12 +96,12 @@ class ChatSocket {
       },
       onError: (_) {},
       onDone: () {
-        lastCode = socket.closeCode;
-        if (generation == _generation && !_closed && token != null && !_inAddress && socket.closeCode == WebSocketStatus.policyViolation && socket.closeReason == 'Unauthorized') {
+        if (generation == _generation && !_closed && _unconfirmed && socket.closeCode == WebSocketStatus.policyViolation && socket.closeReason == 'Unauthorized') {
           _inAddress = true;
           _open();
           return;
         }
+        lastCode = socket.closeCode;
         _lost(generation, socket.closeCode);
       },
       cancelOnError: false,
@@ -108,8 +113,20 @@ class ChatSocket {
         return;
       }
       _pong = false;
-      send({'type': 'ping'});
+      socket.add(jsonEncode({'type': 'ping'}));
     });
+    // Ответ на этот ping и подтверждает, что заголовок принят
+    if (_unconfirmed) {
+      socket.add(jsonEncode({'type': 'ping'}));
+    } else {
+      _confirm();
+    }
+  }
+
+  void _confirm() {
+    _unconfirmed = false;
+    _attempt = 0;
+    _set(LinkState.online);
     onOpen?.call();
   }
 
@@ -135,7 +152,7 @@ class ChatSocket {
 
   bool send(Map<String, dynamic> message) {
     final socket = _socket;
-    if (socket == null || socket.readyState != WebSocket.open) return false;
+    if (socket == null || _unconfirmed || socket.readyState != WebSocket.open) return false;
     socket.add(jsonEncode(message));
     return true;
   }

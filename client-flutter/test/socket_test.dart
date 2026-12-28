@@ -96,20 +96,33 @@ void main() {
         final header = request.headers.value('authorization'), query = request.uri.queryParameters['token'];
         seen.add((header, query));
         final ws = await WebSocketTransformer.upgrade(request);
-        if (query == null && (old || header == null)) await ws.close(WebSocketStatus.policyViolation, 'Unauthorized');
+        if (query == null && (old || header == null)) {
+          await ws.close(WebSocketStatus.policyViolation, 'Unauthorized');
+          return;
+        }
+        ws.listen((data) {
+          if ((jsonDecode(data as String) as Map)['type'] == 'ping') ws.add(jsonEncode({'type': 'pong'}));
+        });
       });
+      final states = <LinkState>[];
+      var opened = 0;
       var rejected = 0;
       final socket = ChatSocket(
         url: () => Uri.parse('ws://127.0.0.1:${http.port}/ws?inst=x'),
         token: () => 'abc',
         onEvent: (_) {},
         onRejected: () => rejected++,
+        onState: states.add,
+        onOpen: () => opened++,
         retryStep: const Duration(milliseconds: 20),
       )..connect();
       await until(() => seen.length == (old ? 2 : 1) && socket.state == LinkState.online);
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(seen, old ? [('Bearer abc', null), (null, 'abc')] : [('Bearer abc', null)]);
       expect(rejected, 0);
+      // Отказ прежнего сервера на заголовок не виден: ни обрыва, ни второго «подключился»
+      expect(states, [LinkState.connecting, LinkState.online]);
+      expect(opened, 1);
       socket.close();
       await http.close(force: true);
     }
