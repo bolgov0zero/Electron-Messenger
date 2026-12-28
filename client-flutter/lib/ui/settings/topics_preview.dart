@@ -246,7 +246,6 @@ class _TopicLine extends StatelessWidget {
         height: 74,
         child: Stack(children: [
           Positioned(left: 8, top: 9, child: avatar),
-          Positioned(left: 34, right: 0, bottom: 0, child: Container(height: 1, color: dividerColor(t))),
           Positioned(
             left: 34,
             right: 6,

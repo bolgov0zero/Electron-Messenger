@@ -67,23 +67,25 @@ class Avatar extends StatelessWidget {
           ),
         );
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    // Картинка уже нужного размера и со своим краем: при выводе её не режем и не масштабируем
+    Widget drawn(String? address, {required Widget fallback, Widget Function()? broken}) => PixelSnap(
+          dpr: dpr,
+          child: Image(
+            image: AvatarImage(address,
+                side: (size * dpr).round(), radius: corner * dpr, dpr: dpr, from: from, to: to, letters: address == null && icon == null ? letters : '', fontSize: address == null ? fontSize : 0),
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.low,
+            gaplessPlayback: true,
+            frameBuilder: (_, child, frame, _) => frame == null ? fallback : child,
+            errorBuilder: (_, _, _) => broken?.call() ?? fallback,
+          ),
+        );
+    // Без фото: тот же край, буквы внутри картинки; значок остаётся отдельным поверх
+    Widget plain() => icon == null ? drawn(null, fallback: plate(text)) : Stack(fit: StackFit.expand, children: [drawn(null, fallback: plate(null)), text]);
     return SizedBox(
       width: size,
       height: size,
-      child: url == null
-          ? plate(text)
-          // Фото уже нужного размера и со своим краем: при выводе его не режем и не масштабируем
-          : PixelSnap(
-              dpr: dpr,
-              child: Image(
-                image: AvatarImage(url.toString(), side: (size * dpr).round(), radius: corner * dpr, dpr: dpr, from: from, to: to),
-                fit: BoxFit.contain,
-                filterQuality: FilterQuality.low,
-                gaplessPlayback: true,
-                frameBuilder: (_, child, frame, _) => frame == null ? plate(null) : child,
-                errorBuilder: (_, _, _) => plate(text),
-              ),
-            ),
+      child: url == null ? plain() : drawn(url.toString(), fallback: plate(null), broken: plain),
     );
   }
 }

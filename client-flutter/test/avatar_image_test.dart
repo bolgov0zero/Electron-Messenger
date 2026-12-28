@@ -27,6 +27,21 @@ void main() {
     expect(at(p, 0, 24)[0], closeTo(255 * (1 - avatarRing.a), 8));
   });
 
+  test('буквы встают в середину по своему контуру, а не по полям строки', () {
+    // нарисованное — прямоугольник в стороне от центра крупной картинки
+    final ink = Uint8List(96 * 96 * 4);
+    for (var y = 4; y < 36; y++) {
+      for (var x = 8; x < 48; x++) {
+        ink.fillRange((y * 96 + x) * 4, (y * 96 + x) * 4 + 4, 255);
+      }
+    }
+    final out = Uint8List(24 * 24 * 4);
+    centerInk(out, 24, ink, 96);
+    final xs = [for (var x = 0; x < 24; x++) if (out[(12 * 24 + x) * 4 + 3] > 0) x];
+    final ys = [for (var y = 0; y < 24; y++) if (out[(y * 24 + 12) * 4 + 3] > 0) y];
+    expect((xs.first, xs.last, ys.first, ys.last), (7, 16, 8, 15));
+  });
+
   test('прозрачные места закрываются градиентом', () {
     final p = avatarPixels(white(0), 8, 4, side: 48, radius: 24, ring: 1, from: const Color(0xFF102030), to: const Color(0xFF102030));
     expect(at(p, 24, 24), [16, 32, 48, 255]);

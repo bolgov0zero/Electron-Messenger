@@ -300,7 +300,6 @@ class _SidebarState extends State<Sidebar> {
         child: Stack(children: [
           Positioned.fill(top: 1, bottom: 1, child: rowBack(context, id: topic.id, active: account.conversation?.chatId == topic.id)),
           Positioned(left: 8, top: 9, child: ChatAvatar(account: account, chat: topic, myId: me, size: 18, fontSize: 11, dot: false)),
-          Positioned(left: 34, right: 0, bottom: 0, child: Container(height: 1, color: dividerColor(t))),
           Positioned(
             left: 34,
             right: 6,
