@@ -13,7 +13,7 @@ const maxMessageLength = 4096;
 enum SendState { sending, failed }
 
 class Pending {
-  Pending({required this.clientId, required this.chatId, required this.text, required this.createdAt, this.state = SendState.sending, this.extra = const {}, this.view = const {}});
+  Pending({required this.clientId, required this.chatId, required this.text, required this.createdAt, this.state = SendState.sending, this.extra = const {}, this.view = const {}, this.rejected = false});
 
   /// Что уходит на сервер вместе с текстом (ответ, пересылка) и что показывать, пока сообщение в пути.
   final Map<String, dynamic> extra, view;
@@ -23,11 +23,15 @@ class Pending {
   final String text;
   final int createdAt; // секунды
   SendState state;
+  /// Сервер отказался принять: само после переподключения не уходит, только по «Повторить».
+  bool rejected;
+  /// Ждёт общего повтора по просьбе сервера.
+  bool _held = false;
   Timer? _timeout;
 
   Map<String, dynamic> get payload => {'type': 'message', 'chat_id': chatId, 'text': text, 'client_id': clientId, ...extra};
 
-  Map<String, dynamic> toJson() => {'cid': clientId, 'chat': chatId, 'text': text, 'at': createdAt, if (extra.isNotEmpty) 'extra': extra, if (view.isNotEmpty) 'view': view};
+  Map<String, dynamic> toJson() => {'cid': clientId, 'chat': chatId, 'text': text, 'at': createdAt, if (extra.isNotEmpty) 'extra': extra, if (view.isNotEmpty) 'view': view, if (rejected) 'rejected': true};
 }
 
 class Outbox extends ChangeNotifier {
@@ -40,6 +44,7 @@ class Outbox extends ChangeNotifier {
 
   final _items = <Pending>[];
   final _random = Random();
+  Timer? _resume;
 
   List<Pending> forChat(int chatId) => [for (final p in _items) if (p.chatId == chatId) p];
   bool get isEmpty => _items.isEmpty;
@@ -56,6 +61,7 @@ class Outbox extends ChangeNotifier {
             text: x['text'] as String,
             createdAt: x['at'] as int,
             state: SendState.failed,
+            rejected: x['rejected'] == true,
             extra: (x['extra'] as Map?)?.cast<String, dynamic>() ?? const {},
             view: (x['view'] as Map?)?.cast<String, dynamic>() ?? const {}));
       }
@@ -75,6 +81,7 @@ class Outbox extends ChangeNotifier {
 
   void _flush(Pending item) {
     item._timeout?.cancel();
+    item._held = false;
     if (send(item.payload)) {
       item.state = SendState.sending;
       item._timeout = Timer(failAfter, () {
@@ -91,15 +98,33 @@ class Outbox extends ChangeNotifier {
 
   void retry(String clientId) {
     for (final p in _items) {
-      if (p.clientId == clientId) _flush(p);
+      if (p.clientId != clientId) continue;
+      p.rejected = false;
+      _flush(p);
     }
+    _save();
   }
 
   /// Связь восстановилась: отправляем всё по порядку.
   void retryAll() {
     for (final p in [..._items]) {
-      _flush(p);
+      if (!p.rejected) _flush(p);
     }
+  }
+
+  /// Сервер просит подождать (отправлено слишком много подряд): уйдёт само через [wait].
+  /// Задержанные уходят разом и по порядку: по своим таймерам они обгоняли бы друг друга.
+  void postpone(String clientId, Duration wait) {
+    final item = byId(clientId);
+    if (item == null || item.state != SendState.sending) return;
+    item._timeout?.cancel();
+    item._held = true;
+    _resume?.cancel();
+    _resume = Timer(wait, () {
+      for (final p in [..._items]) {
+        if (p._held) _flush(p);
+      }
+    });
   }
 
   /// Сервер принял сообщение (или человек удалил неотправленное).
@@ -115,14 +140,23 @@ class Outbox extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Сервер отклонил отправку в чат (только чтение, блокировка): уже отправленные в сокет не уйдут никогда.
-  void reject(int chatId) {
+  /// Сервер отклонил отправку (только чтение, блокировка, нет связи с группой): сообщение остаётся
+  /// неотправленным, набранное не пропадает. Без [clientId] (старый сервер) — всё, что ушло в этот чат.
+  void reject(int chatId, [String? clientId]) {
+    var changed = false;
     for (final p in forChat(chatId)) {
-      if (p.state == SendState.sending) remove(p.clientId);
+      if (p.state != SendState.sending || (clientId != null && p.clientId != clientId)) continue;
+      p._timeout?.cancel();
+      p.state = SendState.failed;
+      p.rejected = changed = true;
     }
+    if (!changed) return;
+    _save();
+    notifyListeners();
   }
 
   void clear() {
+    _resume?.cancel();
     for (final p in _items) {
       p._timeout?.cancel();
     }

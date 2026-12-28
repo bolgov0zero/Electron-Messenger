@@ -594,7 +594,8 @@ class _ChatViewState extends State<ChatView> {
       ],
       dangerActions: [if (mine) item('Удалить', AppIcon.trash, () => unawaited(_delete(message)), danger: true)],
       read: mine
-          ? ReadState(direct: chat.type == 'direct', read: n('read'), delivered: n('delivered'), total: n('total'), info: account.readInfo(message.id))
+          ? ReadState(direct: chat.type == 'direct', read: n('read'), delivered: n('delivered'), total: n('total'), info: account.readInfo(message.id),
+              changes: account.events.where((e) => e['type'] == 'status_update' || e['type'] == 'status_range'), reload: () => account.readInfo(message.id))
           : null,
       caption: '${dayLabel(message.time)}, ${clock(message.sentAt)}${message.edited ? ' · изменено' : ''}',
       reacted: {for (final r in message.reactions) if (r.users.contains(account.userId)) r.emoji},

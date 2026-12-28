@@ -415,22 +415,58 @@ Future<void> secretDevicesDialog(BuildContext context, AccountSession account, i
   if (list.error != null) return showActionToast(context, list.error!);
   final mine = await account.deviceId();
   if (!context.mounted) return;
-  final names = {for (final m in account.findChat(chatId)?.members ?? const <Map<String, dynamic>>[]) (m['id'] as num?)?.toInt(): m['display_name']};
-  await showModal<void>(context, (context) {
+  await showModal<void>(context, (_) => _DevicesWindow(account: account, chatId: chatId, rows: list.rows, mine: mine));
+}
+
+class _DevicesWindow extends StatefulWidget {
+  const _DevicesWindow({required this.account, required this.chatId, required this.rows, required this.mine});
+
+  final AccountSession account;
+  final int chatId;
+  final List<Map<String, dynamic>> rows;
+  final String mine;
+
+  @override
+  State<_DevicesWindow> createState() => _DevicesWindowState();
+}
+
+class _DevicesWindowState extends State<_DevicesWindow> {
+  late var _rows = widget.rows;
+  StreamSubscription<Map<String, dynamic>>? _events;
+
+  @override
+  void initState() {
+    super.initState();
+    // Устройство подключили или отключили, пока окно открыто
+    _events = widget.account.events.where((e) => e['type'] == 'reload_chats').listen((_) async {
+      final list = await widget.account.secrets.devices(widget.chatId);
+      if (mounted && list.error == null) setState(() => _rows = list.rows);
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_events?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    final names = {for (final m in widget.account.findChat(widget.chatId)?.members ?? const <Map<String, dynamic>>[]) (m['id'] as num?)?.toInt(): m['display_name']};
     return _window(context, 'Устройства секретного чата', [
       ExactLines(
         line: 19.5,
         child: Text('Здесь видно, на каких устройствах открыт доступ к чату. Ключ не переносится сам: новое устройство подключается только с подтверждения собеседника.',
             style: uiText(13, 400, t.text2, line: 19.5), textScaler: TextScaler.noScaling),
       ),
-      for (final r in list.rows) ...[
+      for (final r in _rows) ...[
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(color: Color.lerp(t.sideBg, t.text.withValues(alpha: 1), .04), borderRadius: BorderRadius.circular(16)),
           child: Text(
-              '${r['device_label'] ?? 'Устройство'} · ${names[(r['user_id'] as num?)?.toInt()] ?? 'Пользователь'}${r['device_id'] == mine ? ' — это устройство' : ''}',
+              '${r['device_label'] ?? 'Устройство'} · ${names[(r['user_id'] as num?)?.toInt()] ?? 'Пользователь'}${r['device_id'] == widget.mine ? ' — это устройство' : ''}',
               style: uiText(14, 600, t.text, line: 18),
               textScaler: TextScaler.noScaling),
         ),
@@ -438,5 +474,5 @@ Future<void> secretDevicesDialog(BuildContext context, AccountSession account, i
       const SizedBox(height: 16),
       Align(alignment: Alignment.centerRight, child: _Button('Закрыть', () => Navigator.of(context).pop(), ghost: true, height: 36, pad: 18, size: 13)),
     ]);
-  });
+  }
 }

@@ -183,6 +183,7 @@ class Conversation extends ChangeNotifier {
     // Удалённое или скрытое: встаём на ближайшее после него
     final target = messages.where((m) => m.id >= id).firstOrNull ?? messages.lastOrNull;
     if (target == null) return;
+    if (target.id != id) account.notice('Сообщение недоступно');
     jumpId = target.id;
     jumpSerial++;
     _changed();

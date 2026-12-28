@@ -1,5 +1,6 @@
 // Меню сообщения, как в клиенте (showCtxMenu, placeMsgCtx, msglift.js): переписка затемняется, само сообщение
 // поднимается над затемнением, над ним капсула реакций, под ним меню. Размеры сняты с нынешнего клиента.
+import 'dart:async';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
@@ -25,12 +26,15 @@ class MenuAction {
 
 /// Строка «Прочитано» своего сообщения.
 class ReadState {
-  const ReadState({required this.direct, required this.read, required this.delivered, required this.total, required this.info});
+  const ReadState({required this.direct, required this.read, required this.delivered, required this.total, required this.info, this.changes, this.reload});
 
   final bool direct;
   final int read, delivered, total;
   /// Кто читал — запрашивается при открытии меню.
   final Future<Map<String, dynamic>?> info;
+  /// Кто-то получил или прочитал, пока меню открыто: список перечитывается.
+  final Stream<void>? changes;
+  final Future<Map<String, dynamic>?> Function()? reload;
 }
 
 class MessageMenuData {
@@ -299,17 +303,27 @@ class _MenuState extends State<_Menu> {
   Map<String, dynamic>? _info;
   var _loaded = false;
   var _fly = false;
+  StreamSubscription<void>? _changes;
 
   @override
   void initState() {
     super.initState();
-    widget.data.read?.info.then((value) {
-      if (mounted) {
-        setState(() {
-          _info = value;
-          _loaded = true;
-        });
-      }
+    widget.data.read?.info.then(_show);
+    _changes = widget.data.read?.changes?.listen((_) => widget.data.read?.reload?.call().then(_show));
+  }
+
+  @override
+  void dispose() {
+    unawaited(_changes?.cancel());
+    super.dispose();
+  }
+
+  void _show(Map<String, dynamic>? value) {
+    // Неудавшееся обновление уже показанный список не стирает
+    if (!mounted || (value == null && _info != null)) return;
+    setState(() {
+      _info = value;
+      _loaded = true;
     });
   }
 

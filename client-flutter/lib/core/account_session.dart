@@ -770,6 +770,8 @@ class AccountSession extends ChangeNotifier {
     'federation_off': 'Нет связи с сервером этого человека',
     'fed_offline': 'Нет связи с сервером этой группы. Писать пока нельзя',
     'gif_off': 'GIF сейчас недоступны',
+    'forward_gone': 'Пересылаемое сообщение удалено или вам недоступно',
+    'maintenance': 'Сервер на обслуживании. Отправьте чуть позже',
   };
 
   // ── Действия над чатом ──
@@ -1567,10 +1569,14 @@ class AccountSession extends ChangeNotifier {
         online[chat] = (online: (event['online'] as num).toInt(), total: (event['total'] as num).toInt());
         _stirred();
       }
+    } else if (type == 'send_throttled') {
+      final id = event['client_id'], wait = (event['retry_in'] as num?)?.toInt() ?? 10000;
+      if (id is String) outbox.postpone(id, Duration(milliseconds: wait.clamp(100, 60000)));
     } else if (type == 'send_rejected') {
       final chat = (event['chat_id'] as num?)?.toInt();
       if (chat != null) {
-        outbox.reject(chat);
+        final id = event['client_id'];
+        outbox.reject(chat, id is String ? id : null);
         if (event['reason'] == 'limit' && event['dm_limit'] is Map) _change(chat, {'dm_limit': event['dm_limit']});
       }
       _notices.add(_rejections[event['reason']] ?? 'Писать сюда нельзя');

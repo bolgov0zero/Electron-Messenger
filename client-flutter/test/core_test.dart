@@ -32,7 +32,9 @@ void main() {
     final local = ServerAddress.parse(' http://192.168.1.2:3000/ ');
     expect(local.value, '192.168.1.2:3000');
     expect(local.api('/chats').toString(), 'http://192.168.1.2:3000/api/chats');
-    expect(local.socket('a b').toString(), 'ws://192.168.1.2:3000/ws?token=a+b');
+    // метка запуска одна на всё приложение: по ней сервер узнаёт переподключение
+      expect(local.socket('a b').toString(), matches(r'^ws://192\.168\.1\.2:3000/ws\?token=a\+b&inst=[0-9a-z]{12}$'));
+      expect(local.socket('x').queryParameters['inst'], ServerAddress.parse('chat.example.com').socket('t').queryParameters['inst']);
     final domain = ServerAddress.parse('chat.example.com');
     expect(domain.api('/x').toString(), 'https://chat.example.com/api/x');
     expect(domain.socket('t').scheme, 'wss');

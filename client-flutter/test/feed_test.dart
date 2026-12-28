@@ -117,7 +117,7 @@ void main() {
       expect(box.forChat(1).single.state, SendState.failed);
     });
 
-    test('переживает перезапуск; отказ сервера убирает только отправленное в сокет', () {
+    test('переживает перезапуск; отклонённое остаётся неотправленным и само не уходит', () {
       make()
         ..add(1, 'первое')
         ..add(2, 'второе');
@@ -127,7 +127,32 @@ void main() {
       expect(next.forChat(1), hasLength(1));
       final live = make()..add(3, 'третье');
       live.reject(3);
-      expect(live.forChat(3), isEmpty);
+      expect([for (final p in live.forChat(3)) (p.text, p.state, p.rejected)], [('третье', SendState.failed, true)]);
+      sent.clear();
+      live.retryAll();
+      expect(sent.where((p) => p['chat_id'] == 3), isEmpty);
+      live.retry(live.forChat(3).single.clientId);
+      expect(sent.where((p) => p['chat_id'] == 3), hasLength(1));
+      // отказ называет сообщение: соседнее не трогаем
+      live.add(3, 'четвёртое');
+      live.reject(3, live.forChat(3).last.clientId);
+      expect([for (final p in live.forChat(3)) p.state], [SendState.sending, SendState.failed]);
+    });
+
+    test('просьба подождать: задержанные уходят повторно сами и по порядку', () async {
+      final box = make()
+        ..add(1, 'раз')
+        ..add(1, 'два');
+      final items = box.forChat(1);
+      sent.clear();
+      // ответ на первое пришёл с большим сроком, чем на второе: порядок всё равно прежний
+      box.postpone(items[0].clientId, const Duration(milliseconds: 60));
+      box.postpone(items[1].clientId, const Duration(milliseconds: 30));
+      expect(sent, isEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect([for (final p in sent) p['text']], ['раз', 'два']);
+      expect(items[0].state, SendState.sending);
+      box.clear();
     });
   });
 }

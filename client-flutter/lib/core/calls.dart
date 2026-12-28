@@ -119,6 +119,8 @@ class Calls extends ChangeNotifier {
   Map<String, dynamic>? incoming;
   Timer? _incomingTimer;
   var _disposed = false;
+  /// Звонки, кончившиеся раньше, чем открылось их окно.
+  final _ended = <String>{};
 
   /// Один звонок на приложение: занят ли он другой учётной записью.
   static final _all = <Calls>{};
@@ -132,6 +134,7 @@ class Calls extends ChangeNotifier {
 
   Future<void> load() async {
     _all.add(this);
+    final before = call?.id;
     final r = await request('GET', '/calls/config');
     if (!r.ok || _disposed) return;
     final m = r.map;
@@ -144,6 +147,12 @@ class Calls extends ChangeNotifier {
     enabled = flag(m['enabled']);
     guest = flag(m['guest']);
     _changed();
+    // Пока связи не было, звонок мог кончиться, а сообщение об этом пропасть: гудки без конца не оставляем.
+    // Идущий разговор не трогаем: он идёт мимо этого сервера и кончается вместе с уходом собеседника
+    final c = call;
+    if (m.containsKey('in_call') && c != null && c.id == before && '${m['in_call']}' != before && (c.phase == 'ringing' || c.phase == 'connecting')) {
+      _finish('Звонок завершён');
+    }
     // Позвонили, пока приложения не было: показать входящий
     final current = m['current'];
     if (current is Map && flag(current['incoming']) && current['from'] is Map && call == null && incoming == null) {
@@ -207,6 +216,10 @@ class Calls extends ChangeNotifier {
     if (!opened) {
       unawaited(request('POST', '/calls/$id/end'));
       return notice(_errors['in_call']!);
+    }
+    if (_ended.remove(id)) {
+      surface?.close();
+      return notice('Звонок отклонён');
     }
     call = ActiveCall(id: id, chatId: chatId, peerId: peerId, peerName: name, video: video, outgoing: true, phase: 'ringing');
     _ring('out');
@@ -288,6 +301,10 @@ class Calls extends ChangeNotifier {
     if (!opened) {
       unawaited(request('POST', '/calls/$id/end'));
       return notice(_errors['in_call']!);
+    }
+    if (_ended.remove(id)) {
+      surface?.close();
+      return notice('Звонок уже завершён');
     }
     call = ActiveCall(id: id, chatId: chatId, peerId: peerId, peerName: name, video: withVideo, outgoing: false, group: conf, conf: conf);
     _changed();
@@ -430,6 +447,7 @@ class Calls extends ChangeNotifier {
         if ('${incoming?['call_id']}' == '${d['call_id']}') _dismiss();
       case 'call_ended':
         final id = '${d['call_id']}';
+        if (call == null) _ended.add(id);
         final reason = d['reason'];
         if ('${incoming?['call_id']}' == id) {
           final name = (incoming!['from'] as Map?)?['name'] ?? '';

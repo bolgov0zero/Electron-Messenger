@@ -1017,7 +1017,7 @@ class _Forward extends StatelessWidget {
           child: Text.rich(
             TextSpan(style: name, children: [
               const TextSpan(text: 'Переслано от '),
-              TextSpan(text: data['name'] as String? ?? '', style: uiText(13, 700, color, line: 18.46)),
+              TextSpan(text: '${data['name'] ?? ''}', style: uiText(13, 700, color, line: 18.46)),
             ]),
             textScaler: TextScaler.noScaling,
           ),
