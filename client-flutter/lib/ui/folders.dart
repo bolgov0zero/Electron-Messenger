@@ -238,9 +238,10 @@ class _AccountButton extends StatelessWidget {
                   decoration: BoxDecoration(color: status == 'away' ? const Color(0xFFFF9F0A) : const Color(0xFF34C759), shape: BoxShape.circle, boxShadow: [BoxShadow(color: t.sideBg, spreadRadius: 2)]),
                 ),
               ),
+            // В правом верхнем углу аватарки, как у папок
             Positioned(
               top: -2,
-              left: 16,
+              right: -2,
               child: PopBadge(
                 label: unread > 0 ? (unread > 99 ? '99+' : '$unread') : null,
                 builder: (label) => Container(
