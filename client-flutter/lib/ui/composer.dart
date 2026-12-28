@@ -15,6 +15,7 @@ import '../core/account_session.dart';
 import '../core/conversation.dart';
 import '../core/format.dart';
 import '../core/markup.dart';
+import '../core/outbox.dart';
 import '../core/recording.dart';
 import '../core/rich_text.dart';
 import '../core/secret_chats.dart';
@@ -203,25 +204,50 @@ class ComposerState extends State<Composer> {
   }
 
   Future<void> _sendVoice(VoiceRecord record) async {
-    final account = widget.account, chatId = widget.chatId, c = conversation;
-    final reply = mounted ? c?.replyTo : null, quote = c?.replyQuote;
-    final Map<String, dynamic> attachment;
-    try {
-      attachment = await account.uploads.voice(record.path, seconds: max(1, record.seconds.round()), wave: record.wave);
-    } catch (e) {
-      if (mounted) showActionToast(context, e is String ? e : 'Не удалось отправить голосовое');
-      return;
-    } finally {
-      File(record.path).delete().ignore();
-    }
-    if (account.findChat(chatId) == null) return;
-    final extra = <String, dynamic>{'attachment': attachment};
-    final view = <String, dynamic>{'attachment': attachment};
-    if (reply != null) _addReply(extra, view, reply, quote);
-    account.sendText(chatId, '', extra: extra, view: view);
-    if (!mounted) return;
+    final account = widget.account, c = conversation;
+    final reply = mounted ? c?.replyTo : null;
+    final extra = <String, dynamic>{}, view = <String, dynamic>{};
+    if (reply != null) _addReply(extra, view, reply, c?.replyQuote);
+    // Ответ уходит вместе с записью, даже если её придётся отправлять повторно
     if (reply != null) c?.cancelReply();
+    await _deliverVoice((chatId: widget.chatId, record: record, extra: extra, view: view), account);
+  }
+
+  Future<void> _deliverVoice(UnsentVoice voice, AccountSession account) async {
+    final c = conversation;
+    final error = await account.sendVoice(voice);
+    if (!mounted) return;
+    setState(() {});
+    if (error != null) return showActionToast(context, error);
     if (c?.hasMoreAfter ?? false) c!.loadLatest();
+  }
+
+  // Плашка неотправленного голосового
+  Widget _voiceBar(Tokens t, UnsentVoice voice) {
+    final seconds = max(1, voice.record.seconds.round());
+    Widget link(String label, VoidCallback onTap, {Color? color}) => Hover(
+          onTap: onTap,
+          builder: (context, hovered) => Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Text(label, style: uiText(12.5, 600, color ?? t.accentInk, line: 16), textScaler: TextScaler.noScaling),
+          ),
+        );
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.only(left: 14, right: 6),
+      decoration: BoxDecoration(color: t.accentSoft, borderRadius: BorderRadius.circular(12)),
+      child: Row(children: [
+        Expanded(child: Line('Голосовое ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')} не отправлено', uiText(12.5, 600, t.text, line: 16))),
+        link('Повторить', () {
+          unawaited(_deliverVoice(voice, widget.account));
+          setState(() {});
+        }),
+        link('Удалить', () {
+          widget.account.dropVoice(voice);
+          setState(() {});
+        }, color: t.danger),
+      ]),
+    );
   }
 
   void _addReply(Map<String, dynamic> extra, Map<String, dynamic> view, Message reply, String? quote) {
@@ -570,6 +596,8 @@ class ComposerState extends State<Composer> {
   /// Выбранная GIF уходит сразу; набранный текст становится подписью.
   void sendGif(Map<String, dynamic> attachment) {
     if (!_gifAllowed) return;
+    // Набранное станет подписью: не влезает — ничего не трогаем
+    if (_tooLong(cleanText(_doc.markup))) return;
     // Приложенные файлы GIF заменяет
     widget.account.uploads.clear();
     _send(gif: attachment);
@@ -587,6 +615,7 @@ class ComposerState extends State<Composer> {
     final reply = c.replyTo;
     final attachment = file == null ? null : {'url': file['url'], 'enc': 1, 'fiv': file['fiv'], 'size': file['size']};
     final payload = SecretPayload(text, file == null ? null : {'n': file['name'], 'm': file['mime'], 's': file['size']});
+    if (!payload.fits) return showActionToast(context, 'Сообщение слишком длинное для секретного чата — разделите его на части');
     final extra = <String, dynamic>{'attachment': ?attachment, 'reply_to_id': ?reply?.id};
     _markup = '';
     _doc.load('');
@@ -608,9 +637,17 @@ class ComposerState extends State<Composer> {
     if (c.hasMoreAfter) unawaited(c.loadLatest());
   }
 
+  // Текст остаётся в поле: иначе сервер молча отрезал бы конец
+  bool _tooLong(String text) {
+    if ((conversation?.secret ?? false) || text.length <= maxMessageLength) return false;
+    showActionToast(context, 'Сообщение слишком длинное: ${text.length} из $maxMessageLength знаков');
+    return true;
+  }
+
   void _send({Map<String, dynamic>? gif}) {
     final account = widget.account, c = conversation;
     final text = cleanText(_doc.markup);
+    if (_tooLong(text)) return;
     if (c?.editing != null) {
       // Пустой текст — правка отменяется (submitEdit)
       // Сравниваем с тем, как поле само записало бы прежний текст: без правок «изменено» не появляется
@@ -949,6 +986,8 @@ class ComposerState extends State<Composer> {
     final bars = [
       if (widget.note != null) SoftNote(widget.note!),
       if (!uploads.empty) AttachStrip(uploads: uploads, onAdd: () => unawaited(_pickFiles())),
+      for (final voice in widget.account.failedVoices)
+        if (voice.chatId == widget.chatId) _voiceBar(t, voice),
       ..._bars(t),
       if (preview != null) _previewBar(t, preview),
       if (_formatting && _previewing)

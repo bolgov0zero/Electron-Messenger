@@ -15,6 +15,7 @@ import 'conversation.dart';
 import 'flag.dart';
 import 'models.dart';
 import 'outbox.dart';
+import 'recording.dart';
 import 'secret_chats.dart';
 import 'secret_store.dart';
 import 'server_address.dart';
@@ -936,6 +937,17 @@ class AccountSession extends ChangeNotifier {
 
   Map<String, dynamic>? person(int id) => people.where((u) => (u['id'] as num?)?.toInt() == id).firstOrNull;
 
+  /// Знаком только по общему чату: такому предлагается «Добавить контакт».
+  bool needsContact(int id) => person(id)?['rel'] == 'chat';
+
+  /// «Добавить контакт» из шапки чата и списка участников; возвращает, что показать.
+  Future<String> addContactOf(int id) async {
+    final username = person(id)?['username'] as String?;
+    if (username == null) return 'Не удалось добавить контакт';
+    final (error, name) = await addContact(username);
+    return error ?? '$name добавлен в контакты';
+  }
+
   /// Те, кого можно выбрать в списках: знакомые только по общему чату туда не попадают.
   List<Map<String, dynamic>> get pickable => [for (final u in people) if (u['rel'] != 'chat' && (u['id'] as num).toInt() != userId) u];
 
@@ -1018,7 +1030,8 @@ class AccountSession extends ChangeNotifier {
     if (r.unreachable) return 'Не удалось подключиться к серверу';
     if (!r.ok) return r.error ?? 'Не удалось сменить пароль';
     await store.delete('device_key');
-    await _ensureKey();
+    // Ключ профиля HA сервер при смене пароля тоже сбрасывает
+    await _ensureKey(newProfile: true);
     return null;
   }
 
@@ -1027,10 +1040,14 @@ class AccountSession extends ChangeNotifier {
     if (!r.ok) return;
     pushPrefs = r.map;
     _notify();
+    // Тихие часы без пояса сервер считает по UTC (так сохраняли прежние версии клиента на Windows) — дописываем
+    if (pushPrefs['quiet_from'] != null && '${pushPrefs['tz'] ?? ''}'.isEmpty && system.timeZone.isNotEmpty) await savePushPrefs(const {});
   }
 
   Future<String?> savePushPrefs(Map<String, dynamic> part) async {
-    final r = await request('PUT', '/push/prefs', {'tz': system.timeZone, ...part});
+    // Неизвестный пояс не отправляется: пустой стёр бы тот, что задал телефон
+    final zone = system.timeZone;
+    final r = await request('PUT', '/push/prefs', {if (zone.isNotEmpty) 'tz': zone, ...part});
     if (!r.ok) return r.error ?? 'Не удалось сохранить';
     pushPrefs = r.map;
     _notify();
@@ -1152,6 +1169,51 @@ class AccountSession extends ChangeNotifier {
     drafts.remove(chatId);
     saveDrafts();
     outbox.add(chatId, text, extra: extra, view: view);
+    _notify();
+  }
+
+  /// «Удалить» у неотправленного: вместе с ним стираются уже загруженные файлы. Отправленное сервер не отдаст (409).
+  void dropPending(String clientId) {
+    final attachment = outbox.byId(clientId)?.extra['attachment'];
+    outbox.remove(clientId);
+    if (attachment is! Map) return;
+    for (final file in [attachment, ...?(attachment['more'] as List?)]) {
+      if (file is Map && file['url'] is String && file['gif'] == null) {
+        unawaited(request('DELETE', '/upload', {'url': file['url'], 'thumb': file['thumb']}));
+      }
+    }
+  }
+
+  // ── Голосовые ──
+
+  /// Неотправленные записи: файл лежит во временной папке, пока человек не повторит или не удалит.
+  final failedVoices = <UnsentVoice>[];
+
+  /// Загрузить и отправить запись; текст ошибки — запись осталась в [failedVoices].
+  Future<String?> sendVoice(UnsentVoice voice) async {
+    failedVoices.remove(voice);
+    final epoch = _epoch;
+    final Map<String, dynamic> attachment;
+    try {
+      attachment = await uploads.voice(voice.record.path, seconds: max(1, voice.record.seconds.round()), wave: voice.record.wave);
+    } catch (e) {
+      if (epoch != _epoch) {
+        File(voice.record.path).delete().ignore();
+        return null;
+      }
+      failedVoices.add(voice);
+      _notify();
+      return e is String ? e : 'Не удалось отправить голосовое';
+    }
+    File(voice.record.path).delete().ignore();
+    if (epoch != _epoch || findChat(voice.chatId) == null) return null;
+    sendText(voice.chatId, '', extra: {...voice.extra, 'attachment': attachment}, view: {...voice.view, 'attachment': attachment});
+    return null;
+  }
+
+  void dropVoice(UnsentVoice voice) {
+    failedVoices.remove(voice);
+    File(voice.record.path).delete().ignore();
     _notify();
   }
 
@@ -1487,6 +1549,12 @@ class AccountSession extends ChangeNotifier {
         if (event['reason'] == 'limit' && event['dm_limit'] is Map) _change(chat, {'dm_limit': event['dm_limit']});
       }
       _notices.add(_rejections[event['reason']] ?? 'Писать сюда нельзя');
+    } else if (type == 'chat_cleared') {
+      final chat = (event['chat_id'] as num?)?.toInt(), s = session;
+      if (chat != null && s != null) {
+        cache.dropTail(chat, server: s.server, userId: s.userId);
+        places.remove(chat);
+      }
     } else if (type == 'chat_limit') {
       final chat = (event['chat_id'] as num?)?.toInt();
       if (chat != null) _change(chat, {'dm_limit': event['dm_limit']});
@@ -1633,6 +1701,9 @@ class AccountSession extends ChangeNotifier {
     saveDrafts();
     _draftsFile = null;
     uploads.forget();
+    for (final voice in [...failedVoices]) {
+      dropVoice(voice);
+    }
     secrets.close();
     calls.reset();
     places.clear();

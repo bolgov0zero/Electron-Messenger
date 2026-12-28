@@ -283,7 +283,7 @@ class _FailNote extends StatelessWidget {
         Text('Не отправлено · ', style: plain, textScaler: TextScaler.noScaling),
         link('Повторить', () => account.outbox.retry(clientId)),
         Text(' · ', style: plain, textScaler: TextScaler.noScaling),
-        link('Удалить', () => account.outbox.remove(clientId)),
+        link('Удалить', () => account.dropPending(clientId)),
       ]),
     );
   }

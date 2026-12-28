@@ -9,7 +9,7 @@ import 'package:http/http.dart' as http;
 var downloads = Downloads();
 
 class Downloads extends ChangeNotifier {
-  Downloads([this.file, this.folder]) {
+  Downloads([this.file, this.folder, this.stall = const Duration(seconds: 30)]) {
     try {
       final json = jsonDecode(file!.readAsStringSync()) as Map<String, dynamic>;
       for (final e in json.entries) {
@@ -21,6 +21,8 @@ class Downloads extends ChangeNotifier {
   }
 
   final File? file;
+  /// Сколько ждать ответа или очередной порции, прежде чем бросить.
+  final Duration stall;
   /// Куда складывать; null — системная папка «Загрузки».
   final Directory? folder;
   final _done = <String, String>{};
@@ -61,22 +63,28 @@ class Downloads extends ChangeNotifier {
     return clean.isEmpty ? 'file' : clean;
   }
 
-  static File _free(Directory dir, String name) {
+  /// Имена, которые уже заняты идущими скачиваниями: самого файла ещё нет.
+  final _reserved = <String>{};
+
+  /// Свободное имя; занято за вызвавшим, пока он не уберёт его из [_reserved].
+  File _free(Directory dir, String name) {
     final dot = name.lastIndexOf('.');
     final stem = dot > 0 ? name.substring(0, dot) : name, ext = dot > 0 ? name.substring(dot) : '';
     var result = File('${dir.path}${Platform.pathSeparator}$name');
-    for (var i = 1; result.existsSync(); i++) {
+    for (var i = 1; result.existsSync() || _reserved.contains(result.path); i++) {
       result = File('${dir.path}${Platform.pathSeparator}$stem ($i)$ext');
     }
+    _reserved.add(result.path);
     return result;
   }
 
   /// Сохранить уже полученное содержимое (расшифрованный файл секретного чата).
   Future<String?> save(Uri url, String name, Uint8List bytes) async {
+    File? target;
     try {
       final dir = folder ?? systemFolder();
       await dir.create(recursive: true);
-      final target = _free(dir, safeName(name));
+      target = _free(dir, safeName(name));
       await target.writeAsBytes(bytes, flush: true);
       _done['$url'] = target.path;
       _save();
@@ -84,6 +92,8 @@ class Downloads extends ChangeNotifier {
       return target.path;
     } on FileSystemException {
       return null;
+    } finally {
+      _reserved.remove(target?.path);
     }
   }
 
@@ -94,17 +104,18 @@ class Downloads extends ChangeNotifier {
     _busy.add(key);
     notifyListeners();
     final client = http.Client();
-    File? part;
+    File? part, target;
     try {
-      final response = await client.send(http.Request('GET', url));
+      // Зависшее соединение не должно оставлять файл «скачивающимся» навсегда
+      final response = await client.send(http.Request('GET', url)).timeout(stall);
       if (response.statusCode != 200) return null;
       final dir = folder ?? systemFolder();
       await dir.create(recursive: true);
-      final target = _free(dir, safeName(name));
+      target = _free(dir, safeName(name));
       part = File('${target.path}.part');
       final sink = part.openWrite();
       try {
-        await sink.addStream(response.stream);
+        await sink.addStream(response.stream.timeout(stall));
       } finally {
         await sink.close();
       }
@@ -121,6 +132,7 @@ class Downloads extends ChangeNotifier {
       return null;
     } finally {
       client.close();
+      _reserved.remove(target?.path);
       _busy.remove(key);
       notifyListeners();
     }

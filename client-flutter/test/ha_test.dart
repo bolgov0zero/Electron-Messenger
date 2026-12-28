@@ -24,9 +24,9 @@ void main() {
     final ha = disk();
     expect(await ha.load(), isNull);
     await ha.save(server: 'a:1', username: 'anna', profileKey: 'p1');
-    await ha.save(server: 'a:2', username: 'anna');
+    await ha.save(server: 'a:2', username: 'anna', profileKey: 'p2');
     final profile = await ha.load();
-    expect((profile!.server, profile.username, profile.key), ('a:2', 'anna', 'p1'));
+    expect((profile!.server, profile.username, profile.key), ('a:2', 'anna', 'p2'));
     final foreign = HaDisk(ha.dir, seal: ha.seal, open: (_, _) async => null);
     expect((await foreign.load())!.key, isNull);
   });
@@ -40,9 +40,40 @@ void main() {
     final file = File('${local.dir.path}${Platform.pathSeparator}profile.json');
     final saved = jsonDecode(file.readAsStringSync()) as Map;
     expect(((saved['key'] as Map)['enc'], saved['server'], saved['username']), (haRoaming, 'a:1', 'anna'));
+    // Адрес сервера переехал внутри зашифрованного вместе с ключом
+    expect((await domain.load())!.server, 'a:1');
     // Компьютер вне домена переписывать не должен
     expect((await HaDisk(local.dir, seal: local.seal, open: (k, d) async => opened(k, d)).load())!.key, 'p1');
     expect(((jsonDecode(file.readAsStringSync()) as Map)['key'] as Map)['enc'], haRoaming);
+  });
+
+  test('подменой файла на диске ключ не выманить и чужой не подсунуть', () async {
+    final ha = disk();
+    await ha.save(server: 'a:1', username: 'anna', profileKey: 'p1');
+    final file = File('${ha.dir.path}${Platform.pathSeparator}profile.json');
+    Map<String, dynamic> saved() => jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    // Открытое поле с адресом подменили: ключ всё равно уйдёт только на свой сервер
+    file.writeAsStringSync(jsonEncode({...saved(), 'server': 'evil:1'}));
+    expect((await ha.load())!.server, 'a:1');
+    // Незашифрованный ключ и ключ без адреса не принимаются
+    for (final kind in ['plain', 'test']) {
+      final data = kind == 'plain' ? 'чужой' : base64Encode(utf8.encode('чужой'));
+      file.writeAsStringSync(jsonEncode({...saved(), 'key': {'enc': kind, 'data': data}}));
+      expect((await ha.load())!.key, isNull);
+    }
+  });
+
+  test('тёзка из другого домена берёт свою папку', () async {
+    expect(haFolderName('ivanov', 'CORP', holder: null, sid: 'S-1'), 'ivanov');
+    expect(haFolderName('ivanov', 'CORP', holder: 'S-1', sid: 'S-1'), 'ivanov');
+    expect(haFolderName('ivanov', 'BRANCH', holder: 'S-1', sid: 'S-2'), 'ivanov.BRANCH');
+    expect(haFolderName('ivanov', 'HOME-PC', holder: 'S-1'), 'ivanov.HOME-PC');
+    final ha = HaDisk(Directory('${dir.path}/owned'), seal: disk().seal, open: disk().open, owner: 'S-1');
+    await ha.save(server: 'a:1', username: 'anna', profileKey: 'p1');
+    expect(haOwnerFile(ha.dir).readAsStringSync(), 'S-1');
+    // Выход стирает профиль, но папка остаётся занятой
+    await ha.clear();
+    expect(haOwnerFile(ha.dir).existsSync(), isTrue);
   });
 
   test('вход по ключу профиля и выход', () async {

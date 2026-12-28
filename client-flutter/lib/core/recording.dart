@@ -75,6 +75,9 @@ class VoiceRecord {
   final List<int> wave;
 }
 
+/// Запись, готовая к отправке: куда и с чем (ответ) она уходит.
+typedef UnsentVoice = ({int chatId, VoiceRecord record, Map<String, dynamic> extra, Map<String, dynamic> view});
+
 class VoiceRecording extends ChangeNotifier {
   VoiceRecording({required this.microphone, required this.file, required this.onSend, required this.say, Duration Function()? clock})
       : _clock = clock ?? _stopwatch();

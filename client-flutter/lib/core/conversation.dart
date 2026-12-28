@@ -168,8 +168,16 @@ class Conversation extends ChangeNotifier {
   /// Перейти к сообщению: если его нет в загруженном, берётся окно истории вокруг него.
   Future<void> jumpToMessage(int id) async {
     if (!messages.any((m) => m.id == id)) {
+      final window = ++_window;
       final page = await _fetch('&around=$id');
-      if (_disposed || page == null) return;
+      if (_disposed || window != _window) return;
+      // Начальную загрузку этот переход отменил: «грузится» снимаем и при неудаче
+      final waiting = loading;
+      loading = false;
+      if (page == null) {
+        if (waiting) _changed();
+        return;
+      }
       _raw = page;
     }
     // Удалённое или скрытое: встаём на ближайшее после него
@@ -182,11 +190,12 @@ class Conversation extends ChangeNotifier {
 
   /// Вернуться к последним сообщениям, если лента ушла в глубь истории.
   Future<void> loadLatest() async {
+    final window = ++_window;
     loading = true;
     _raw = [];
     _changed();
     final page = await _fetch('');
-    if (_disposed) return;
+    if (_disposed || window != _window) return;
     loading = false;
     if (page != null) _raw = page;
     firstUnreadId = null;
@@ -194,6 +203,8 @@ class Conversation extends ChangeNotifier {
   }
 
   var _loadingOlder = false, _loadingNewer = false;
+  /// Растёт, когда показанный кусок истории заменён или урезан: ответ на запрос, отправленный раньше, уже не о нём.
+  var _window = 0;
   var _readSent = 0;
   var _disposed = false;
 
@@ -201,8 +212,9 @@ class Conversation extends ChangeNotifier {
   List<Pending> get pending => hasMoreAfter ? const [] : account.outbox.forChat(chatId);
 
   Future<List<Message>?> _fetch(String query) async {
+    final window = _window;
     final r = await account.request('GET', '/messages/chat/$chatId?limit=$_page$query');
-    if (_disposed) return null;
+    if (_disposed || window != _window) return null;
     if (!r.ok) {
       error = r.error ?? 'Нет соединения с сервером';
       return null;
@@ -247,8 +259,9 @@ class Conversation extends ChangeNotifier {
   /// Первая загрузка: на оставленном месте, иначе на первом непрочитанном, если оно есть.
   Future<void> load() async {
     final place = restore;
+    final window = _window;
     final page = await _fetch(place == null ? '&anchor=unread' : '&around=${place.id}');
-    if (_disposed) return;
+    if (_disposed || window != _window) return;
     loading = false;
     if (page != null) {
       // Сообщения, пришедшие по сокету, пока грузилась страница, не теряются
@@ -273,6 +286,7 @@ class Conversation extends ChangeNotifier {
     if (from <= 0 && to >= _raw.length) return;
     if (from > 0) hasMore = true;
     if (to < _raw.length) hasMoreAfter = true;
+    _window++;
     _raw = _raw.sublist(from < 0 ? 0 : from, to > _raw.length ? _raw.length : to);
     _changed();
   }
@@ -302,10 +316,11 @@ class Conversation extends ChangeNotifier {
     if (loading) return;
     // Лента из сохранённого хвоста или не загрузилась — загружаем заново
     if (stale || _raw.isEmpty) return load();
+    final window = _window;
     await _resync();
-    if (_disposed || hasMoreAfter || _raw.isEmpty) return;
+    if (_disposed || window != _window || hasMoreAfter || _raw.isEmpty) return;
     final r = await account.request('GET', '/messages/chat/$chatId?limit=200&after=${_raw.last.id}');
-    if (_disposed || !r.ok) return;
+    if (_disposed || window != _window || !r.ok) return;
     final fresh = [for (final m in (r.map['messages'] as List).cast<Map<String, dynamic>>()) Message(m)];
     _raw = [..._raw, ...fresh.where((m) => m.id > _raw.last.id)];
     hasMoreAfter = flag(r.map['hasMoreAfter']);
@@ -316,9 +331,10 @@ class Conversation extends ChangeNotifier {
   Future<void> _resync() async {
     final first = _raw.first.id, last = _raw.last.id;
     var after = first - 1;
+    final window = _window;
     for (var page = 0; page < 3; page++) {
       final r = await account.request('GET', '/messages/chat/$chatId?limit=200&after=$after');
-      if (_disposed || !r.ok) return;
+      if (_disposed || window != _window || !r.ok) return;
       final fresh = [for (final m in (r.map['messages'] as List? ?? const []).cast<Map<String, dynamic>>()) Message(m)];
       if (fresh.isEmpty) return;
       final byId = {for (final m in fresh) m.id: m};
@@ -343,6 +359,18 @@ class Conversation extends ChangeNotifier {
       case 'message_deleted':
         final id = (event['message_id'] as num?)?.toInt();
         _raw = [for (final x in _raw) x.id == id ? x.merge({'deleted': 1, 'text': '', 'attachment': null}) : x];
+      // Администратор стёр историю чата
+      case 'chat_cleared':
+        if ((event['chat_id'] as num?)?.toInt() != chatId) return;
+        _window++;
+        _raw = [];
+        _pins = [];
+        loading = stale = hasMore = hasMoreAfter = false;
+        firstUnreadId = null;
+        restore = null;
+        replyTo = null;
+        replyQuote = null;
+        editing = null;
       case 'forward_count':
         final id = (event['message_id'] as num?)?.toInt();
         _raw = [for (final x in _raw) x.id == id ? x.merge({'forward_count': event['count']}) : x];

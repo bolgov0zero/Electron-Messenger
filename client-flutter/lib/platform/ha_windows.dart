@@ -1,4 +1,4 @@
-// Windows-часть «Высокой доступности»: настройка в ProgramData (одна на компьютер, общая с клиентом на Electron),
+// Windows-часть «Высокой доступности»: настройка в ProgramData (одна на компьютер),
 // список дисков и папка пользователя на выбранном диске.
 import 'dart:convert';
 import 'dart:ffi';
@@ -7,10 +7,8 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
-import '../core/electron_import.dart';
 import '../core/ha.dart';
 import 'dpapi_ng.dart';
-import 'electron_secrets.dart';
 import 'key_vault.dart';
 
 File? haConfigFile() {
@@ -45,16 +43,32 @@ bool setHaDrive(String? drive) {
   }
 }
 
+String _folderSafe(String name) => name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+
 HaDisk? openHaDisk({void Function(String)? log}) {
   final drive = haDrive();
   if (drive == null) return null;
-  var user = (Platform.environment['USERNAME'] ?? '').replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+  var user = _folderSafe(Platform.environment['USERNAME'] ?? '');
   if (user.isEmpty) user = 'user';
-  final electron = electronDataDir();
-  SafeDecrypt? safe;
+  final domain = _folderSafe(Platform.environment['USERDOMAIN'] ?? '');
+  String? sid;
+  if (domain.isNotEmpty && domain.toUpperCase() != (Platform.environment['COMPUTERNAME'] ?? '').toUpperCase()) {
+    try {
+      sid = currentUserSid();
+    } catch (e) {
+      log?.call('учётная запись домена не определена: $e');
+    }
+  }
+  String? holder;
+  try {
+    holder = haOwnerFile(Directory('$drive:\\Electron\\$user')).readAsStringSync().trim();
+  } on FileSystemException {
+    // папку ещё никто не занял
+  }
   return HaDisk(
-    Directory('$drive:\\Electron\\$user'),
+    Directory('$drive:\\Electron\\${haFolderName(user, domain, holder: holder, sid: sid)}'),
     log: log,
+    owner: sid,
     // Обращение к контроллеру домена может занять время, поэтому не в потоке окна
     seal: (plain) async {
       try {
@@ -72,8 +86,6 @@ HaDisk? openHaDisk({void Function(String)? log}) {
           return utf8.decode(await Isolate.run(() => ngUnprotect(sealed)));
         }
         if (kind == 'dpapi') return utf8.decode(dpapi(base64Decode(data), protect: false));
-        // Записал клиент на Electron на этом компьютере: его ключ лежит в «Local State»
-        if (kind == 'safe') return await (safe ??= electronDecrypt(electron, log: log))(base64Decode(data));
       } catch (e) {
         log?.call('ключ профиля не расшифрован: $e');
       }

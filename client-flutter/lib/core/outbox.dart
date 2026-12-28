@@ -7,6 +7,9 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+/// Длиннее сервер молча обрезает (ws.js); считается в единицах UTF-16, как там.
+const maxMessageLength = 4096;
+
 enum SendState { sending, failed }
 
 class Pending {
@@ -83,6 +86,8 @@ class Outbox extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  Pending? byId(String clientId) => _items.where((p) => p.clientId == clientId).firstOrNull;
 
   void retry(String clientId) {
     for (final p in _items) {

@@ -75,6 +75,11 @@ class ChatCache {
     _tailWrite ??= Timer(const Duration(milliseconds: 1500), flush);
   }
 
+  /// Забыть сохранённый хвост чата (историю стёрли).
+  void dropTail(int chatId, {required String server, required int userId}) {
+    if ((_readTails(server, userId)['chats'] as Map<String, dynamic>).remove('$chatId') != null) flush();
+  }
+
   /// Записать отложенное сейчас.
   void flush() {
     _tailWrite?.cancel();

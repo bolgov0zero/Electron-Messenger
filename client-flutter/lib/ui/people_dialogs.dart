@@ -724,6 +724,8 @@ class _Group extends StatefulWidget {
 class _GroupState extends State<_Group> {
   var _tab = smokeTab ?? 'members';
   var _renaming = false, _adding = false;
+  /// Кого из участников показывать: all, local, fed или pend.
+  var _filter = 'all';
   final _name = TextEditingController(), _search = TextEditingController();
   final _picked = <int>{};
 
@@ -787,24 +789,58 @@ class _GroupState extends State<_Group> {
     final query = _search.text.trim().toLowerCase();
     final shown = [for (final m in members) if (personMatches(m, query)) m]
       ..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : naturalCompare('${a['display_name']}', '${b['display_name']}'));
+    // Приглашённые с другого сервера, которые ещё не ответили: сервер отдаёт их пригласившему и администратору
+    final pending = (chat.json['pending'] as List? ?? const []).cast<Map<String, dynamic>>();
+    final invited = [for (final m in pending) if (personMatches(m, query)) m];
+
+    // Переключатель «кто откуда» нужен, только когда есть люди с других серверов или неотвеченные приглашения
+    final foreign = members.where((m) => flag(m['federated'])).length;
+    final filters = foreign > 0 || pending.isNotEmpty;
+    if (!filters || (_filter == 'fed' && foreign == 0) || (_filter == 'pend' && pending.isEmpty)) _filter = 'all';
+    bool show(String key) => _filter == 'all' || _filter == key;
+
+    Widget caption(String text, {double top = 12}) => Padding(
+          padding: EdgeInsets.fromLTRB(12, top, 12, 6),
+          child: Text(text, style: uiText(11.5, 600, t.muted, line: 15, spacing: .4), textScaler: TextScaler.noScaling),
+        );
+    Widget card(List<Widget> rows) => Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(color: cardColor(t), borderRadius: BorderRadius.circular(16)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+        );
+
+    // Списки участников и приглашённых под выбранный переключатель и поиск
+    List<Widget> people() {
+      final local = [for (final m in shown) if (!flag(m['federated'])) m];
+      final fed = [for (final m in shown) if (flag(m['federated'])) m];
+      final sections = [
+        if (show('local')) (foreign > 0 ? 'НА ЭТОМ СЕРВЕРЕ' : 'УЧАСТНИКИ', local, false),
+        if (foreign > 0 && show('fed')) ('С ДРУГИХ СЕРВЕРОВ', fed, false),
+        if (pending.isNotEmpty && show('pend')) ('ЖДУТ ОТВЕТА', invited, true),
+      ];
+      return [
+        for (final (i, (title, list, waiting)) in sections.indexed)
+          if (list.isNotEmpty) ...[
+            caption('$title · ${list.length}', top: i == 0 ? 12 : 14),
+            card([for (final m in list) waiting ? _invited(t, chat, m, canEdit) : _member(t, chat, m, canEdit && !room)]),
+          ],
+      ];
+    }
 
     final body = switch (_tab) {
       'members' => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SettingsField(controller: _search, leading: Ic(AppIcon.search, size: 14, color: t.text2), placeholder: 'Найти участника', onChanged: (_) => setState(() {})),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-            child: Text('УЧАСТНИКИ · ${members.length}', style: uiText(11.5, 600, t.muted, line: 15, spacing: .4), textScaler: TextScaler.noScaling),
-          ),
-          Expanded(
-            child: ListView(children: [
-              if (shown.isNotEmpty)
-                Container(
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(color: cardColor(t), borderRadius: BorderRadius.circular(16)),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [for (final m in shown) _member(t, chat, m, canEdit && !room)]),
-                ),
-            ]),
-          ),
+          if (filters)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: _Tabs(value: _filter, onChanged: (v) => setState(() => _filter = v), tabs: [
+                ('all', 'Все ${members.length}', true),
+                ('local', 'Этот сервер ${members.length - foreign}', true),
+                if (foreign > 0) ('fed', 'Другие $foreign', true),
+                if (pending.isNotEmpty) ('pend', 'Ждут ответа ${pending.length}', true),
+              ]),
+            ),
+          Expanded(child: ListView(children: people())),
         ]),
       'topics' => ListView(padding: const EdgeInsets.symmetric(horizontal: 8), children: [
           for (final topic in topics)
@@ -959,6 +995,14 @@ class _GroupState extends State<_Group> {
               Line(status, uiText(12, 400, online ? t.accentInk : t.text2, line: 16)),
             ]),
           ),
+          if (hovered && id != me && account.needsContact(id))
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: SettingsButton('В контакты', small: true, onTap: () async {
+                final message = await account.addContactOf(id);
+                if (context.mounted) showActionToast(context, message);
+              }),
+            ),
           if (id == chat.createdBy)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -976,6 +1020,36 @@ class _GroupState extends State<_Group> {
                 }),
         ]),
       ),
+    );
+  }
+
+  // Приглашённый, ещё не ответивший: переписки с ним нет, приглашение можно отменить
+  Widget _invited(Tokens t, Chat chat, Map<String, dynamic> m, bool canCancel) {
+    final id = (m['id'] as num).toInt();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Row(children: [
+        PersonAvatar(account: account, person: m, size: 40, fontSize: 14, dot: false),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Line('${m['display_name']}', uiText(13.5, 600, t.text, line: 18)),
+            Line('@${m['server_id']}:${m['login']}', uiText(12, 400, t.text2, line: 16)),
+          ]),
+        ),
+        Text('ждёт ответа', style: uiText(11, 600, t.accentInk, line: 14), textScaler: TextScaler.noScaling),
+        if (canCancel) ...[
+          const SizedBox(width: 8),
+          IconBtn(
+              quiet: true,
+              tooltip: 'Отменить приглашение',
+              icon: (color) => Ic(AppIcon.close, size: 16, color: color),
+              onTap: () async {
+                if (!await confirmDialog(context, 'Отменить приглашение для ${m['display_name']}?', ok: 'Отменить приглашение')) return;
+                _error(await account.removeMember(chat.id, id));
+              }),
+        ],
+      ]),
     );
   }
 

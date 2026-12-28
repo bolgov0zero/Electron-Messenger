@@ -388,6 +388,80 @@ class _ProfilePaneState extends State<ProfilePane> {
 
 // ── Основные ──
 
+/// Выбор времени тихих часов; возвращает минуты от полуночи.
+class _TimeDialog extends StatefulWidget {
+  const _TimeDialog({required this.title, required this.minutes});
+
+  final String title;
+  final int minutes;
+
+  @override
+  State<_TimeDialog> createState() => _TimeDialogState();
+}
+
+class _TimeDialogState extends State<_TimeDialog> {
+  static String _two(int n) => n.toString().padLeft(2, '0');
+
+  late final _hours = TextEditingController(text: _two(widget.minutes ~/ 60));
+  late final _minutes = TextEditingController(text: _two(widget.minutes % 60));
+
+  @override
+  void dispose() {
+    _hours.dispose();
+    _minutes.dispose();
+    super.dispose();
+  }
+
+  /// null — введено не время.
+  int? get _value {
+    final h = int.tryParse(_hours.text), m = int.tryParse(_minutes.text);
+    return h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59 ? null : h * 60 + m;
+  }
+
+  void _done() {
+    if (_value case final value?) Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    // Зашли в поле — набранное заменяет прежние цифры целиком
+    Widget field(TextEditingController c, {bool first = false}) => SizedBox(
+        width: 72,
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onFocusChange: (on) {
+            if (!on) return;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) c.selection = TextSelection(baseOffset: 0, extentOffset: c.text.length);
+            });
+          },
+          child: SettingsField(controller: c, maxLength: 2, autofocus: first, bad: _value == null, onChanged: (_) => setState(() {}), onSubmitted: _done),
+        ));
+    return Container(
+      width: 300,
+      padding: const EdgeInsets.all(20),
+      decoration: modalCard(t),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(widget.title, style: uiText(15, 700, t.text, line: 19), textScaler: TextScaler.noScaling),
+        const SizedBox(height: 16),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          field(_hours, first: true),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: Text(':', style: uiText(18, 700, t.text, line: 22), textScaler: TextScaler.noScaling)),
+          field(_minutes),
+        ]),
+        const SizedBox(height: 18),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          SettingsButton('Отмена', onTap: () => Navigator.of(context).pop()),
+          const SizedBox(width: 8),
+          SettingsButton('Готово', kind: ButtonKind.solid, onTap: _value == null ? null : _done),
+        ]),
+      ]),
+    );
+  }
+}
+
 class GeneralPane extends StatelessWidget {
   const GeneralPane({super.key, required this.account});
 
@@ -409,8 +483,8 @@ class GeneralPane extends StatelessWidget {
       final label = '${(minutes ~/ 60).toString().padLeft(2, '0')}:${(minutes % 60).toString().padLeft(2, '0')}';
       return Hover(
         onTap: () async {
-          final picked = await showTimePicker(context: context, initialTime: TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60));
-          if (picked != null && context.mounted) await _save(context, {key: picked.hour * 60 + picked.minute});
+          final picked = await showModal<int>(context, (_) => _TimeDialog(title: key == 'quiet_from' ? 'Начало тихих часов' : 'Конец тихих часов', minutes: minutes));
+          if (picked != null && context.mounted) await _save(context, {key: picked});
         },
         builder: (context, hovered) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),

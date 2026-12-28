@@ -1218,6 +1218,28 @@ class _Header extends StatelessWidget {
               ),
             ),
           ),
+          if (chat.type == 'direct' && !chat.system)
+            if ((chat.peer(me)?['id'] as num?)?.toInt() case final peer? when account.needsContact(peer))
+              Padding(
+                padding: const EdgeInsets.only(left: 4, right: 6),
+                child: Hover(
+                  key: const ValueKey('add-contact'),
+                  onTap: () async {
+                    final message = await account.addContactOf(peer);
+                    if (context.mounted) showActionToast(context, message);
+                  },
+                  builder: (context, hovered) => Container(
+                    height: 32,
+                    padding: const EdgeInsets.only(left: 10, right: 12),
+                    decoration: BoxDecoration(color: hovered ? t.sel : t.accentSoft, borderRadius: BorderRadius.circular(16)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Ic(AppIcon.userPlus, size: 14, color: t.accentInk),
+                      const SizedBox(width: 6),
+                      Text('Добавить контакт', style: uiText(12.5, 600, t.accentInk, line: 16), textScaler: TextScaler.noScaling),
+                    ]),
+                  ),
+                ),
+              ),
           // В секретном чате нет ни звонков, ни поиска: текст на сервере не индексируется
           ...callHeaderButtons(context, account, chat),
           // Открытый поиск подсвечен

@@ -1,4 +1,7 @@
+import 'dart:ffi';
 import 'dart:io';
+
+import 'package:ffi/ffi.dart';
 
 import '../core/format.dart';
 
@@ -31,9 +34,9 @@ class SystemInfo {
     }
   }
 
-  /// Часовой пояс для тихих часов на сервере (IANA); на Windows неизвестен — пустая строка.
+  /// Часовой пояс для тихих часов на сервере (IANA, «Europe/Samara»); не определился — пустая строка.
   String get timeZone {
-    if (Platform.isWindows) return '';
+    if (Platform.isWindows) return _windowsTimeZone();
     try {
       final path = Link('/etc/localtime').resolveSymbolicLinksSync();
       final i = path.indexOf('zoneinfo/');
@@ -49,6 +52,26 @@ class SystemInfo {
         osUser: Platform.environment['USERNAME'] ?? Platform.environment['USER'] ?? '',
         osRelease: RegExp(r'\d+(\.\d+)+').firstMatch(Platform.operatingSystemVersion)?.group(0) ?? '',
       );
+}
+
+typedef _DefaultZoneC = Int32 Function(Pointer<Utf16> result, Int32 capacity, Pointer<Int32> status);
+typedef _DefaultZone = int Function(Pointer<Utf16> result, int capacity, Pointer<Int32> status);
+
+// Windows называет пояса по-своему; имя IANA даёт системная библиотека ICU (Windows 10 1903 и новее)
+String _windowsTimeZone() {
+  try {
+    final zone = DynamicLibrary.open('icu.dll').lookupFunction<_DefaultZoneC, _DefaultZone>('ucal_getDefaultTimeZone');
+    return using((arena) {
+      final buffer = arena<Uint16>(128).cast<Utf16>();
+      final status = arena<Int32>();
+      final length = zone(buffer, 128, status);
+      if (status.value > 0 || length <= 0 || length >= 128) return '';
+      final name = buffer.toDartString(length: length);
+      return name == 'Etc/Unknown' ? '' : name;
+    });
+  } on ArgumentError {
+    return ''; // на этой Windows такой библиотеки нет
+  }
 }
 
 /// Папка данных клиента. Своя, отдельно от папки клиента на Electron: тот продолжает работать рядом.
