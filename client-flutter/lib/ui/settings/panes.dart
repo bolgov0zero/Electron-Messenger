@@ -51,16 +51,22 @@ class SettingsPane extends StatelessWidget {
     return Column(key: ValueKey(section), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 16, 8, 10),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(section.label, style: uiText(22, 700, t.text, line: 28), textScaler: TextScaler.noScaling),
-          const SizedBox(height: 2),
-          Text(section.about, style: uiText(13, 400, t.text2, line: 17), textScaler: TextScaler.noScaling),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(section.label, style: uiText(22, 700, t.text, line: 28), textScaler: TextScaler.noScaling),
+              const SizedBox(height: 2),
+              Text(section.about, style: uiText(13, 400, t.text2, line: 17), textScaler: TextScaler.noScaling),
+            ]),
+          ),
+          if (section == SettingsSection.appearance) const SettingsButton('Вернуть по умолчанию', key: ValueKey('appearance-reset'), onTap: resetAppearance),
         ]),
       ),
       Expanded(
         child: Material(
           type: MaterialType.transparency,
-          child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(8, 4, 8, 28), child: body),
+          // «Внешний вид» прокручивает настройки и образец по отдельности
+          child: section == SettingsSection.appearance ? body : SingleChildScrollView(padding: const EdgeInsets.fromLTRB(8, 4, 8, 28), child: body),
         ),
       ),
     ]);

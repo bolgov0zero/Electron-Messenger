@@ -14,6 +14,17 @@ enum ThemeChoice {
   final String label;
 }
 
+/// Как список чатов переходит к темам комнаты.
+enum TopicsMotion {
+  slide('Сдвиг', 'Темы наезжают справа поверх списка'),
+  cascade('Каскад', 'Чаты гаснут, темы выезжают по очереди'),
+  unfold('Раскрытие', 'Темы открываются под комнатой'),
+  column('Колонка чатов', 'Чаты остаются аватарками слева');
+
+  const TopicsMotion(this.label, this.about);
+  final String label, about;
+}
+
 /// Цвета акцента: (светлая тема, тёмная тема).
 const accents = <String, ({String name, int light, int dark})>{
   'teal': (name: 'Бирюзовый', light: 0xFF1DA88C, dark: 0xFF29D6B8),
@@ -47,6 +58,7 @@ class Appearance extends ChangeNotifier {
       if (chatPatterns.containsKey(json['pattern'])) pattern = json['pattern'] as String;
       if (const [1, 2, 3].contains(json['patternLevel'])) patternLevel = json['patternLevel'] as int;
       hideSidebar = json['hideSidebar'] == true;
+      topicsMotion = TopicsMotion.values.asNameMap()[json['topicsMotion']] ?? topicsMotion;
     } catch (_) {
       // файла нет или он испорчен — настройки по умолчанию
     }
@@ -64,11 +76,12 @@ class Appearance extends ChangeNotifier {
   var pattern = '';
   var patternLevel = 2;
   var hideSidebar = false;
+  var topicsMotion = TopicsMotion.slide;
 
   /// Размер шрифта сообщений относительно обычного (--font-size 13, 14 и 16).
   double get textFactor => (textSize == 'small' ? 13 : textSize == 'large' ? 16 : 14) / 14;
 
-  void change({ThemeChoice? theme, String? accent, String? textSize, int? scale, String? pattern, int? patternLevel, bool? hideSidebar}) {
+  void change({ThemeChoice? theme, String? accent, String? textSize, int? scale, String? pattern, int? patternLevel, bool? hideSidebar, TopicsMotion? topicsMotion}) {
     this.theme = theme ?? this.theme;
     this.accent = accent ?? this.accent;
     this.textSize = textSize ?? this.textSize;
@@ -76,6 +89,7 @@ class Appearance extends ChangeNotifier {
     this.pattern = pattern ?? this.pattern;
     this.patternLevel = patternLevel ?? this.patternLevel;
     this.hideSidebar = hideSidebar ?? this.hideSidebar;
+    this.topicsMotion = topicsMotion ?? this.topicsMotion;
     try {
       file?.parent.createSync(recursive: true);
       file?.writeAsStringSync(jsonEncode({
@@ -86,6 +100,7 @@ class Appearance extends ChangeNotifier {
         'pattern': this.pattern,
         'patternLevel': this.patternLevel,
         'hideSidebar': this.hideSidebar,
+        'topicsMotion': this.topicsMotion.name,
       }));
       roaming?.parent.createSync(recursive: true);
       roaming?.writeAsStringSync(jsonEncode({
@@ -95,6 +110,7 @@ class Appearance extends ChangeNotifier {
         'uiScale': this.scale,
         'chatPattern': this.pattern,
         'chatPatternLevel': this.patternLevel,
+        'topicsMotion': this.topicsMotion.name,
       }));
     } on FileSystemException {
       // не записалось — выбор не переживёт перезапуск
@@ -117,5 +133,7 @@ Map<String, Object> appearanceFromElectron(Map<String, dynamic> old) {
     if (scale is num) 'scale': scale < 85 ? 80 : scale < 95 ? 90 : 100,
     if (old['chatPattern'] is String) 'pattern': old['chatPattern'] as String,
     if (old['chatPatternLevel'] is int) 'patternLevel': old['chatPatternLevel'] as int,
+    // У прежнего клиента этой настройки не было; поле пишет этот клиент в копию «Высокой доступности»
+    if (old['topicsMotion'] is String) 'topicsMotion': old['topicsMotion'] as String,
   };
 }

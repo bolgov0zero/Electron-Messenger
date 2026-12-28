@@ -230,10 +230,12 @@ class _PopBadgeState extends State<PopBadge> with SingleTickerProviderStateMixin
 /// Столбец строк: новые разворачиваются, исчезнувшие сворачиваются, переставленные переезжают.
 /// При смене [view] (фильтр, папка, поиск) список просто заменяется. У каждой строки должен быть ключ.
 class AnimatedRows extends StatefulWidget {
-  const AnimatedRows({super.key, required this.view, required this.rows});
+  const AnimatedRows({super.key, required this.view, required this.rows, this.wrap});
 
   final Object view;
   final List<Widget> rows;
+  /// Обёртка строки по её месту в списке (появление по очереди). Должна быть одной и той же всегда.
+  final Widget Function(int index, Widget child)? wrap;
 
   @override
   State<AnimatedRows> createState() => _AnimatedRowsState();
@@ -322,7 +324,8 @@ class _AnimatedRowsState extends State<AnimatedRows> with TickerProviderStateMix
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final line in _lines) _Moving(key: line.key is GlobalKey ? ObjectKey(line.key) : line.key, order: _order, child: _sized(line)),
+          for (final (i, line) in _lines.indexed)
+            _Moving(key: line.key is GlobalKey ? ObjectKey(line.key) : line.key, order: _order, child: widget.wrap?.call(i, _sized(line)) ?? _sized(line)),
         ],
       );
 

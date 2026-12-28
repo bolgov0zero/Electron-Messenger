@@ -23,6 +23,7 @@ import 'contacts.dart';
 import 'nav.dart';
 import '../core/appearance.dart';
 import 'popup.dart';
+import 'topics_motion.dart';
 import 'announce.dart';
 import 'people_dialogs.dart';
 import 'folders.dart';
@@ -167,14 +168,18 @@ class _SidebarState extends State<Sidebar> {
     final pinned = [for (final c in rest) if (c.pinned) c];
     final other = [for (final c in rest) if (!c.pinned) c];
 
+    final motion = appearance.topicsMotion;
+    final unfold = motion == TopicsMotion.unfold;
     Widget row(Chat c) => ChatRow(
           key: _rows.putIfAbsent(c.id, GlobalKey.new),
+          expanded: unfold && c.hasTopics ? account.activeRoom == c.id : null,
           account: account,
           chat: c,
           myId: me,
           selected: account.conversation?.chatId == c.id || account.activeRoom == c.id,
           onTap: c.hasTopics
-              ? () => account.openRoom(c.id)
+              // Повторное нажатие закрывает темы: в «Раскрытии» и «Колонке» комната остаётся на виду
+              ? () => account.activeRoom == c.id ? account.leaveRoom() : account.openRoom(c.id)
               : () {
                   account.activeRoom = null;
                   account.openChat(c.id);
@@ -194,7 +199,13 @@ class _SidebarState extends State<Sidebar> {
         for (final (label, group) in [('Комнаты', rooms), ('Закреплённые', pinned), (!searching && folder != null ? '${folder['name']}' : 'Все чаты', other)])
           if (group.isNotEmpty) ...[
             SectionLabel(key: ValueKey('section-$label'), label: label, count: group.length),
-            for (final c in group) row(c),
+            for (final c in group) ...[
+              row(c),
+              if (unfold && c.hasTopics)
+                Unfold(key: ValueKey('unfold-${c.id}'), open: account.activeRoom == c.id, children: [
+                  for (final topic in account.topics[c.id] ?? const <Chat>[]) _unfoldedTopic(t, topic),
+                ]),
+            ],
           ],
       if (_found != null) ...[
         SectionLabel(key: const ValueKey('section-found'), label: 'Сообщения', count: _found!.length),
@@ -240,38 +251,136 @@ class _SidebarState extends State<Sidebar> {
     );
   }
 
-  // Темы комнаты (renderTopicsPanel)
-  List<Widget> _topics(Tokens t) {
-    final list = account.topics[account.activeRoom] ?? const <Chat>[];
+  // Что показать в строке темы: кто написал, начало сообщения и время
+  ({String sender, String who, String text, String time}) _topicLast(Chat topic) {
+    final m = topic.lastMessage;
+    var text = m == null ? 'Нет сообщений' : previewText({...m, 'forward_data': null});
+    if (text.length > 38) text = '${text.substring(0, 38)}…';
+    final deleted = m != null && (flag(m['deleted']));
+    final mine = m != null && (m['sender_id'] as num?)?.toInt() == account.userId;
+    final sender = m == null || deleted ? '' : '${m['sender_name'] ?? ''}';
+    final who = sender.isEmpty && !mine ? '' : (mine ? 'Вы' : sender.split(' ').first);
+    return (sender: mine ? 'Вы' : sender, who: deleted || m == null ? '' : who, text: text, time: m == null ? '' : listTime(topic.lastSentAt));
+  }
+
+  // Темы комнаты (renderTopicsPanel); [column] — узкие строки рядом с колонкой чатов
+  List<Widget> _topics(Tokens t, int room, {required bool column}) {
+    final list = account.topics[room] ?? const <Chat>[];
     final me = account.userId;
     final preview = uiText(13, 400, t.text2, line: 17);
     return [
-      if (list.isNotEmpty) SectionLabel(key: const ValueKey('section-topics'), label: 'Темы', count: list.length),
+      if (list.isNotEmpty && !column) SectionLabel(key: const ValueKey('section-topics'), label: 'Темы', count: list.length),
       for (final topic in list)
         Builder(key: ValueKey('topic-${topic.id}'), builder: (context) {
-          final m = topic.lastMessage;
-          var text = m == null ? 'Нет сообщений' : previewText({...m, 'forward_data': null});
-          if (text.length > 38) text = '${text.substring(0, 38)}…';
-          final deleted = m != null && (flag(m['deleted']));
-          final who = m == null || deleted
-              ? ''
-              : (m['sender_id'] as num?)?.toInt() == me
-                  ? 'Вы'
-                  : '${m['sender_name'] ?? ''}'.split(' ').first;
+          final last = _topicLast(topic);
+          if (column) return _columnTopic(t, topic, last);
           return _Row(
             id: topic.id,
             selected: account.conversation?.chatId == topic.id,
             onTap: () => account.openChat(topic.id),
             avatar: ChatAvatar(account: account, chat: topic, myId: me),
             title: topic.title(me),
-            time: m == null ? '' : listTime(topic.lastSentAt),
+            time: last.time,
             unread: topic.unread,
             mentions: topic.unreadMentions,
-            preview: Line(text, preview, prefix: who.isEmpty ? null : '$who: ', prefixStyle: preview),
+            preview: Line(last.text, preview, prefix: last.who.isEmpty ? null : '${last.who}: ', prefixStyle: preview),
           );
         }),
     ];
   }
+
+  // Узкая строка темы: маленький значок у названия, отправитель и начало сообщения
+  Widget _columnTopic(Tokens t, Chat topic, ({String sender, String who, String text, String time}) last) {
+    final me = account.userId;
+    final unread = topic.unread, mentions = topic.unreadMentions;
+    return Hover(
+      onTap: () => account.openChat(topic.id),
+      builder: (context, hovered) => SizedBox(
+        height: 74,
+        child: Stack(children: [
+          Positioned.fill(top: 1, bottom: 1, child: rowBack(context, id: topic.id, active: account.conversation?.chatId == topic.id)),
+          Positioned(left: 8, top: 9, child: ChatAvatar(account: account, chat: topic, myId: me, size: 18, fontSize: 11, dot: false)),
+          Positioned(left: 34, right: 0, bottom: 0, child: Container(height: 1, color: dividerColor(t))),
+          Positioned(
+            left: 34,
+            right: 6,
+            top: 8,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(
+                height: 19,
+                child: Row(children: [
+                  Expanded(child: Line(topic.title(me), uiText(14, 600, t.text, line: 19))),
+                  const SizedBox(width: 5),
+                  Text(last.time, style: tabular(uiText(11.6, 600, unread > 0 ? t.accentInk : t.muted, line: 15)), textScaler: TextScaler.noScaling),
+                ]),
+              ),
+              // Без отправителя (пустая тема) подпись встаёт сразу под название
+              if (last.sender.isNotEmpty) SizedBox(height: 17, child: Line(last.sender, uiText(13, 500, t.text, line: 17))),
+              SizedBox(
+                height: 22,
+                child: Row(children: [
+                  Expanded(child: Line(last.text, uiText(13, 400, t.muted, line: 17))),
+                  rowBadge(mentions > 0 ? '@' : null),
+                  rowBadge(unread > 0 ? (unread > 99 ? '99+' : '$unread') : null),
+                ]),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  // Строка темы под комнатой
+  Widget _unfoldedTopic(Tokens t, Chat topic) {
+    final me = account.userId;
+    final unread = topic.unread, mentions = topic.unreadMentions;
+    return Hover(
+      key: ValueKey('topic-${topic.id}'),
+      onTap: () => account.openChat(topic.id),
+      builder: (context, hovered) => SizedBox(
+        height: 48,
+        child: Stack(children: [
+          Positioned.fill(left: 44, top: 1, bottom: 1, child: rowBack(context, id: topic.id, active: account.conversation?.chatId == topic.id)),
+          Positioned(left: 52, top: 8, child: ChatAvatar(account: account, chat: topic, myId: me, size: 32, fontSize: 15, dot: false)),
+          Positioned(
+            left: 94,
+            right: 12,
+            top: 0,
+            bottom: 0,
+            child: Row(children: [
+              Expanded(child: Line(topic.title(me), uiText(14, 600, t.text, line: 19))),
+              const SizedBox(width: 5),
+              Text(_topicLast(topic).time, style: tabular(uiText(11.6, 600, unread > 0 ? t.accentInk : t.muted, line: 15)), textScaler: TextScaler.noScaling),
+              rowBadge(mentions > 0 ? '@' : null),
+              rowBadge(unread > 0 ? (unread > 99 ? '99+' : '$unread') : null),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  // Прокручиваемый список строк с переезжающей плашкой выбора
+  Widget _scroll(Tokens t, {Key? key, required Object? selected, required Object view, required List<Widget> rows}) => ScrollGutter(
+        key: key,
+        builder: (context, gutter) => SingleChildScrollView(
+          padding: EdgeInsets.only(left: 8, right: 8 + gutter),
+          child: Builder(builder: (context) {
+            // В колонке аватарок плашку заменяет полоска у края
+            final shown = 1 - ChatColumn.of(context);
+            final pill = rowPill(t);
+            return SlideSelection(
+              selected: selected,
+              decoration: shown == 1
+                  ? pill
+                  : BoxDecoration(color: t.sel.withValues(alpha: t.sel.a * shown), borderRadius: pill.borderRadius),
+              // Новый вид (фильтр, папка, поиск) подменяется целиком; внутри одного вида строки переезжают
+              child: AnimatedRows(view: view, rows: rows, wrap: (i, child) => CascadeRow(index: i, child: child)),
+            );
+          }),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -296,33 +405,40 @@ class _SidebarState extends State<Sidebar> {
             ),
           ),
         ] else ...[
-          if (room != null) _roomHeader(t, room) else ...[_searchField(t), Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 8), child: _segments(t))],
           Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 300),
-              switchInCurve: const Cubic(.22, 1, .36, 1),
-              // Оба вида занимают всё место: по умолчанию короткий список встал бы посередине
-              layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
-              // Темы въезжают справа
-              transitionBuilder: (child, animation) => FadeTransition(
-                opacity: animation,
-                child: SlideTransition(position: Tween(begin: const Offset(.08, 0), end: Offset.zero).animate(animation), child: child),
-              ),
-              child: ScrollGutter(
-                key: ValueKey(room?.id),
-                builder: (context, gutter) => SingleChildScrollView(
-                  padding: EdgeInsets.only(left: 8, right: 8 + gutter),
-                  child: SlideSelection(
-                    selected: account.conversation?.chatId ?? account.activeRoom,
-                    decoration: rowPill(t),
-                    // Новый вид (фильтр, папка, поиск) подменяется целиком; внутри одного вида строки переезжают
-                    child: AnimatedRows(
-                      view: (account, room?.id, _filter, account.folder, account.space, _search.text.trim(), _found == null),
-                      rows: room != null ? _topics(t) : _list(t),
+            child: ListenableBuilder(
+              listenable: appearance,
+              builder: (context, _) {
+                final motion = appearance.topicsMotion;
+                return TopicsStage(
+                  motion: motion,
+                  // «Раскрытие» остаётся в списке чатов: отдельной панели тем у него нет
+                  room: motion == TopicsMotion.unfold ? null : room?.id,
+                  chatsHead: (column) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    _searchField(t, column),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                      child: IgnorePointer(ignoring: column > 0, child: Opacity(opacity: 1 - motionSpan(column, 0, .5), child: _segments(t))),
                     ),
+                  ]),
+                  chats: _scroll(
+                    t,
+                    selected: account.conversation?.chatId ?? account.activeRoom,
+                    view: (account, _filter, account.folder, account.space, _search.text.trim(), _found == null),
+                    rows: _list(t),
                   ),
-                ),
-              ),
+                  topicsHead: (id) {
+                    final shown = account.chats.where((c) => c.id == id).firstOrNull;
+                    return shown == null ? const SizedBox.shrink() : _roomHeader(t, shown);
+                  },
+                  topics: (id) => _scroll(
+                    t,
+                    selected: account.conversation?.chatId,
+                    view: (account, id, motion),
+                    rows: _topics(t, id, column: motion == TopicsMotion.column),
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -415,28 +531,47 @@ class _SidebarState extends State<Sidebar> {
     );
   }
 
-  // Поиск 54
-  Widget _searchField(Tokens t) => _field(t, _search, 'Поиск чатов...', _query, _clearSearch);
+  // Поиск 54; в колонке чатов сжимается в кнопку, которая возвращает список
+  Widget _searchField(Tokens t, double column) => _field(t, _search, 'Поиск чатов...', _query, _clearSearch, column: column);
 
-  Widget _field(Tokens t, TextEditingController controller, String placeholder, ValueChanged<String> onChanged, VoidCallback onClear) => Padding(
-        padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
-        child: Container(
-          height: 40,
-          decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
-          padding: const EdgeInsets.only(left: 15, right: 12),
-          child: Row(children: [
-            Ic(AppIcon.search, size: 14, color: t.text2),
-            const SizedBox(width: 8),
-            Expanded(child: PlainInput(key: ValueKey(placeholder), controller: controller, style: uiText(13, 400, t.text, line: 17), placeholder: placeholder, onChanged: onChanged)),
-            if (controller.text.trim().isNotEmpty)
-              Hover(
-                key: const ValueKey('search-clear'),
-                onTap: onClear,
-                builder: (context, hovered) => Padding(padding: const EdgeInsets.only(left: 8), child: Ic(AppIcon.close, size: 16, color: hovered ? t.text : t.muted)),
-              ),
-          ]),
+  Widget _field(Tokens t, TextEditingController controller, String placeholder, ValueChanged<String> onChanged, VoidCallback onClear, {double column = 0}) {
+    final field = Container(
+      height: 40,
+      decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+      padding: EdgeInsets.only(left: 15, right: 12 * (1 - column)),
+      child: Row(children: [
+        Ic(AppIcon.search, size: 14, color: t.text2),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Opacity(
+            opacity: 1 - motionSpan(column, 0, .4),
+            child: PlainInput(key: ValueKey(placeholder), controller: controller, style: uiText(13, 400, t.text, line: 17), placeholder: placeholder, onChanged: onChanged),
+          ),
         ),
-      );
+        if (controller.text.trim().isNotEmpty && column == 0)
+          Hover(
+            key: const ValueKey('search-clear'),
+            onTap: onClear,
+            builder: (context, hovered) => Padding(padding: const EdgeInsets.only(left: 8), child: Ic(AppIcon.close, size: 16, color: hovered ? t.text : t.muted)),
+          ),
+      ]),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+      child: LayoutBuilder(
+        builder: (context, box) => Align(
+          alignment: Alignment.centerLeft,
+          child: SizedBox(
+            width: box.maxWidth + (48 - box.maxWidth) * column,
+            child: Stack(children: [
+              field,
+              if (column == 1) Positioned.fill(child: Hover(key: const ValueKey('search-collapsed'), onTap: account.leaveRoom, builder: (context, hovered) => const SizedBox.expand())),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 
   List<Widget> _contacts(Tokens t) {
     final query = _people.text.trim().toLowerCase();
@@ -570,16 +705,28 @@ class SectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    final column = ChatColumn.of(context);
+    // В колонке аватарок подписи нет: строки смыкаются
     return SizedBox(
-      height: 31,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-        child: Row(children: [
-          Text(label.toUpperCase(), style: uiText(11.5, 600, t.muted, line: 15, spacing: .4), textScaler: TextScaler.noScaling),
-          const Spacer(),
-          Text('$count',
-              style: tabular(uiText(11.5, 500, t.muted.withValues(alpha: t.muted.a * .8), line: 15, spacing: .4)), textScaler: TextScaler.noScaling),
-        ]),
+      height: 31 * (1 - column),
+      child: ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.topCenter,
+          minHeight: 31,
+          maxHeight: 31,
+          child: Opacity(
+            opacity: 1 - motionSpan(column, 0, .5),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+              child: Row(children: [
+                Text(label.toUpperCase(), style: uiText(11.5, 600, t.muted, line: 15, spacing: .4), textScaler: TextScaler.noScaling),
+                const Spacer(),
+                Text('$count',
+                    style: tabular(uiText(11.5, 500, t.muted.withValues(alpha: t.muted.a * .8), line: 15, spacing: .4)), textScaler: TextScaler.noScaling),
+              ]),
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -12,15 +12,18 @@ import 'design/emoji.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
 import 'folders.dart';
+import 'topics_motion.dart';
 
 class ChatRow extends StatelessWidget {
-  const ChatRow({super.key, required this.account, required this.chat, required this.myId, this.onTap, this.onMenu, this.selected});
+  const ChatRow({super.key, required this.account, required this.chat, required this.myId, this.onTap, this.onMenu, this.selected, this.expanded});
 
   final VoidCallback? onTap;
   /// Правая кнопка мыши: где нажали.
   final ValueChanged<Offset>? onMenu;
   /// Подсветить строку; по умолчанию — если чат открыт.
   final bool? selected;
+  /// У комнаты, темы которой раскрываются под ней: раскрыта ли; null — без стрелки.
+  final bool? expanded;
 
   final AccountSession account;
   final Chat chat;
@@ -36,6 +39,9 @@ class ChatRow extends StatelessWidget {
     final preview = uiText(13, 400, t.text2, line: 17);
     final active = selected ?? account.conversation?.chatId == chat.id;
     final draft = active ? null : account.drafts[chat.id];
+    // Свёрнут в колонку аватарок: текст гаснет, счётчик переезжает на аватарку
+    final column = ChatColumn.of(context);
+    final textShown = 1 - motionSpan(column, 0, .6);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onSecondaryTapDown: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
@@ -46,16 +52,39 @@ class ChatRow extends StatelessWidget {
         margin: EdgeInsets.zero,
         child: Stack(children: [
           Positioned.fill(top: 1, bottom: 1, child: rowBack(context, id: chat.id, active: active)),
+          if (column > 0 && active)
+            Positioned(
+              left: 0,
+              top: 17,
+              width: 3,
+              height: 32,
+              child: DecoratedBox(
+                  decoration: BoxDecoration(color: t.accent.withValues(alpha: column), borderRadius: const BorderRadius.horizontal(right: Radius.circular(3)))),
+            ),
           Positioned(left: 12, top: 9, child: ChatAvatar(account: account, chat: chat, myId: myId)),
           // Внутри папки значок лишний: и так понятно, где вы
           if (account.folder == null)
             if (account.folderOf(chat.id) case final folder?) Positioned(left: 9, top: 6, child: FolderBadge(folder: folder)),
+          if (column > 0 && (unread > 0 || mentions > 0))
+            Positioned(
+              left: 38,
+              top: 37,
+              child: Opacity(
+                opacity: motionSpan(column, .4, 1),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(13)),
+                  child: Padding(padding: const EdgeInsets.all(2), child: UnreadBadge(label: unread > 0 ? (unread > 99 ? '99+' : '$unread') : '@')),
+                ),
+              ),
+            ),
           Positioned(
             left: 72,
             right: 12,
             top: 0,
             bottom: 0,
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            child: Opacity(
+              opacity: textShown,
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               SizedBox(
                 height: 19,
                 child: Row(children: [
@@ -95,9 +124,18 @@ class ChatRow extends StatelessWidget {
                   // «Вас упомянули» — отдельным значком перед счётчиком
                   rowBadge(mentions > 0 ? '@' : null),
                   rowBadge(unread > 0 ? '$unread' : null),
+                  if (expanded case final open?) ...[
+                    const SizedBox(width: 6),
+                    AnimatedRotation(
+                      turns: open ? 0 : -.25,
+                      duration: const Duration(milliseconds: 300),
+                      child: Ic(AppIcon.chevron, size: 14, color: t.muted),
+                    ),
+                  ],
                 ]),
               ),
             ]),
+            ),
           ),
         ]),
       ),
