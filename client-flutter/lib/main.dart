@@ -179,7 +179,7 @@ Future<void> main(List<String> args) async {
         for (final entry in accounts.listed)
           if (entry.session.session case final s?) UpdateServer(s.server, s.token),
       ];
-  updater.onChannel = () {
+  updater.onPreferences = () {
     for (final entry in accounts.listed) {
       entry.session.sendClientInfo();
     }

@@ -23,7 +23,8 @@ void main() {
     late String publicKey;
     final body = List<int>.generate(100000, (i) => i % 251);
     var state = <String, Object?>{};
-    var github = 0;
+    var github = 0, listed = 0;
+    var broken = false;
     final tokens = <String?>[];
 
     Future<Map<String, Object?>> release(String version, {String channel = 'stable', KeyPair<EcdsaPrivateKey, EcdsaPublicKey>? by, String? sha}) async {
@@ -39,20 +40,32 @@ void main() {
       publicKey = base64.encode(await ours.publicKey.exportSpkiKey());
       dir = await Directory.systemTemp.createTemp('update');
       github = 0;
+      listed = 0;
+      broken = false;
       tokens.clear();
       http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       http.listen((request) async {
         final path = request.uri.path, base = 'http://127.0.0.1:${http.port}';
+        final latest = {
+          'tag_name': 'c4.1.0',
+          'assets': [for (final s in ['exe', 'dmg', 'deb']) {'name': 'a.$s', 'browser_download_url': '$base/file', 'digest': 'sha256:${sha256.convert(body)}'}],
+        };
         if (path == '/latest') {
           github++;
-          request.response.write(jsonEncode({
-            'tag_name': 'c4.1.0',
-            'assets': [for (final s in ['exe', 'dmg', 'deb']) {'name': 'a.$s', 'browser_download_url': '$base/file', 'digest': 'sha256:${sha256.convert(body)}'}],
-          }));
+          request.response.write(jsonEncode(latest));
+        } else if (path == '/') {
+          listed++;
+          request.response.write(jsonEncode([latest]));
+        } else if (path == '/file') {
+          request.response.add(body);
         } else {
           tokens.add(request.headers.value(HttpHeaders.authorizationHeader));
           if (path.contains('/file/')) {
-            request.response.add(body);
+            if (broken) {
+              request.response.statusCode = 502;
+            } else {
+              request.response.add(body);
+            }
           } else if (state['status'] case final int status) {
             request.response.statusCode = status;
           } else {
@@ -122,17 +135,61 @@ void main() {
       expect(github, 2);
     });
 
-    test('начавший раздавать сервер замолчал — в обход него на GitHub не идём', () async {
-      state = await release('4.3.0');
-      await make().check();
+    test('сервер недоступен или отвечает ошибкой — берём с GitHub', () async {
       state = {'status': 500};
+      var updater = make();
+      await updater.check();
+      expect((updater.available?.version, github), ('4.1.0', 1));
+      // не отвечает вовсе
+      updater = make(withServer: false)..servers = () => [const UpdateServer('127.0.0.1:1', 't')];
+      await updater.check();
+      expect((updater.available?.version, github), ('4.1.0', 2));
+    });
+
+    test('источник «GitHub»: сервер не спрашиваем, выбор запоминается', () async {
+      state = await release('4.3.0');
+      var told = 0;
+      final updater = make()..onPreferences = () => told++;
+      await updater.check();
+      expect(updater.available?.version, '4.3.0');
+      await updater.setSource(UpdateSource.github);
+      expect((updater.available?.version, told), ('4.1.0', 1));
+      tokens.clear();
+      final again = make();
+      expect(again.source, UpdateSource.github);
+      await again.check();
+      expect(again.available?.version, '4.1.0');
+      expect(tokens, isEmpty);
+    });
+
+    test('сервер назвал версию, но файл не отдал — та же версия с GitHub', () async {
+      state = await release('4.1.0');
       final updater = make();
       await updater.check();
-      expect((updater.available, updater.status, github), (null, 'Ошибка проверки', 0));
-      // перестал раздавать — снова GitHub
-      state = {'managed': false, 'version': null};
-      await updater.check();
-      expect(updater.available?.version, '4.1.0');
+      expect(updater.available?.url, contains('/api/client-update/'));
+      broken = true;
+      await updater.install();
+      expect(updater.error, isNull);
+      expect(listed, 1);
+    });
+
+    test('команда админа идёт с сервера при любом источнике, а без него — та же версия с GitHub', () async {
+      final reports = <String>[];
+      final updater = make();
+      await updater.setSource(UpdateSource.github);
+      final server = UpdateServer('127.0.0.1:${http.port}', 'token-1');
+      Future<void> force(String version, UpdateServer from) =>
+          updater.force(null, version: version, server: from, report: (_, status, error) => reports.add(error ?? status), notice: (_) {});
+      tokens.clear();
+      state = await release('4.5.0');
+      await force('4.5.0', server);
+      expect(reports.last, 'restarting');
+      expect(tokens, ['Bearer token-1', 'Bearer token-1']);
+      const gone = UpdateServer('127.0.0.1:1', 't');
+      await force('4.1.0', gone);
+      expect(reports.last, 'restarting');
+      await force('4.9.0', gone);
+      expect(reports.last, 'не удалось получить версию 4.9.0');
     });
 
     test('раздавать нечего — обновления нет, и на GitHub не идём', () async {
@@ -154,11 +211,11 @@ void main() {
       expect(reports.last, 'Установлена более новая версия');
       state = await release('4.5.0', by: foreign);
       await force('4.5.0');
-      expect(reports.last, 'сервер не отдал версию 4.5.0');
+      expect(reports.last, 'не удалось получить версию 4.5.0');
       // сервер прислал не ту версию, что назвал
       state = await release('4.6.0');
       await force('4.5.0');
-      expect(reports.last, 'сервер не отдал версию 4.5.0');
+      expect(reports.last, 'не удалось получить версию 4.5.0');
     });
   });
 }

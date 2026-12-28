@@ -2,9 +2,13 @@
 // установка на каждой системе и дистанционные команды из админки.
 // Каналов два: стабильный и бета (самый новый из стабильных и бета-релизов).
 //
-// Откуда брать: с сервера первой учётной записи, если он раздаёт обновления сам (server/src/updates.js) —
-// тогда версию и суммы берём только из подписанного описания (update_manifest.dart). Иначе (сервер старый или
-// ничего не загружено) — как раньше: стабильный releases/latest, бета — pre-release с тегом b… своего репозитория.
+// Откуда брать — выбирает человек в настройках (UpdateSource):
+//   «Сервер» (по умолчанию) — с сервера первой учётной записи, если он раздаёт обновления сам (server/src/updates.js):
+//   тогда версию и суммы берём только из подписанного описания (update_manifest.dart). Сервер недоступен, старый или
+//   ничего не загружено — с GitHub.
+//   «GitHub» — только оттуда: стабильный releases/latest, бета — pre-release с тегом b… своего репозитория.
+// Выбор действует на обновление из настроек (и проверки самого приложения). Команда из админки всегда идёт
+// с того сервера, что её прислал, а на GitHub — только если он недоступен.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -19,6 +23,8 @@ const _repo = 'bolgov0zero/Electron-Messenger';
 const _releases = 'https://api.github.com/repos/$_repo/releases/latest';
 
 enum UpdateChannel { stable, beta }
+
+enum UpdateSource { server, github }
 
 /// Сервер учётной записи — возможный источник обновлений.
 class UpdateServer {
@@ -107,8 +113,8 @@ class Updater extends ChangeNotifier {
   final String publicKey;
   /// Серверы учётных записей по порядку добавления: обновления берутся с первого.
   List<UpdateServer> Function() servers = () => const [];
-  /// Канал сменили: серверам надо сообщить заново.
-  void Function()? onChannel;
+  /// Канал или источник сменили: серверам надо сообщить заново.
+  void Function()? onPreferences;
 
   /// Бета-сборка стоит на канале беты, пока человек не выбрал другой.
   final bool betaByDefault;
@@ -174,8 +180,22 @@ class Updater extends ChangeNotifier {
   Future<void> setChannel(UpdateChannel value) async {
     if (value == channel) return;
     _save('channel', value.name);
-    onChannel?.call();
     log('Обновление: канал — ${value == UpdateChannel.beta ? 'бета' : 'стабильный'}');
+    await _recheck();
+  }
+
+  UpdateSource get source => _saved['source'] == 'github' ? UpdateSource.github : UpdateSource.server;
+
+  Future<void> setSource(UpdateSource value) async {
+    if (value == source) return;
+    _save('source', value.name);
+    log('Обновление: источник — ${value == UpdateSource.github ? 'GitHub' : 'сервер'}');
+    await _recheck();
+  }
+
+  /// Настройку сменили: найденное прежней забывается, новая проверяется сразу.
+  Future<void> _recheck() async {
+    onPreferences?.call();
     available = null;
     badge = false;
     status = '';
@@ -221,27 +241,22 @@ class Updater extends ChangeNotifier {
     }
   }
 
-  /// Что предлагает сервер по адресу [path]. null — он обновлениями не занимается, идём на GitHub.
-  /// Однажды начав раздавать, сервер остаётся единственным источником: молчит он — не обходим его через GitHub.
+  /// Что предлагает сервер по адресу [path]. null — взять у него нечего (недоступен, старый или сам не раздаёт):
+  /// тогда идём на GitHub. Чужая подпись — не «недоступен»: это ошибка, о которой надо сказать.
   Future<({Release? release})?> _offered(UpdateServer server, String path, UpdateChannel channel) async {
-    final managed = _saved['managed'] == server.address;
     final (int, Object?) answer;
     try {
       answer = await _get(server.api(path), token: server.token);
     } catch (e) {
-      if (managed) throw HttpException('сервер обновлений не отвечает ($e)');
+      log('Обновление: сервер недоступен ($e), проверяю на GitHub');
       return null;
     }
     final (status, data) = answer;
     if (status != 200 || data is! Map) {
-      if (managed) throw HttpException('сервер обновлений ответил $status');
+      if (status != 404) log('Обновление: сервер ответил $status, проверяю на GitHub');
       return null;
     }
-    if (data['managed'] != true) {
-      if (managed) _save('managed', '');
-      return null;
-    }
-    if (!managed) _save('managed', server.address);
+    if (data['managed'] != true) return null;
     if (data['version'] == null) return (release: null);
     final SignedRelease signed;
     try {
@@ -269,7 +284,7 @@ class Updater extends ChangeNotifier {
 
   /// Новее [current] в канале; null — такого нет.
   Future<Release?> _find(UpdateChannel channel, String current) async {
-    final server = servers().firstOrNull;
+    final server = source == UpdateSource.server ? servers().firstOrNull : null;
     if (server != null) {
       final offered = await _offered(server, '/client-update?channel=${channel.name}', channel);
       if (offered != null) {
@@ -278,6 +293,19 @@ class Updater extends ChangeNotifier {
       }
     }
     return _newest(channel, current);
+  }
+
+  /// Релиз на GitHub с этой версией (стабильный или бета); null — такого нет среди последних.
+  Future<Release?> _githubVersion(String wanted) async {
+    final latest = Uri.parse(releasesUrl ?? _releases);
+    final (_, data) = await _get(latest.replace(pathSegments: latest.pathSegments.sublist(0, latest.pathSegments.length - 1), queryParameters: {'per_page': '30'}));
+    if (data is! List) return null;
+    for (final item in data.whereType<Map>()) {
+      if (item['draft'] == true || (item['prerelease'] == true && !RegExp(r'^b\d').hasMatch('${item['tag_name']}'))) continue;
+      final release = parseRelease(item.cast<String, dynamic>(), '0.0.0');
+      if (release?.version == wanted) return release;
+    }
+    return null;
   }
 
   /// Новее [current] в канале на GitHub; null — такого нет. [where] отбирает нужный релиз.
@@ -379,13 +407,15 @@ class Updater extends ChangeNotifier {
     if (version != null && server != null) {
       try {
         // бету ставим, только когда админ назвал её сам
-        target = (await _offered(server, '/client-update/v/${Uri.encodeComponent(version)}', UpdateChannel.beta))?.release;
+        final offered = await _offered(server, '/client-update/v/${Uri.encodeComponent(version)}', UpdateChannel.beta);
+        // сервер ничего не ответил по существу — ту же версию берём с GitHub
+        target = offered == null ? await _githubVersion(version) : offered.release;
       } catch (e) {
-        log('ОШИБКА: сервер не отдал версию $version ($e)');
+        log('ОШИБКА: не удалось получить версию $version ($e)');
       }
       if (target == null || target.version != version) {
-        notice('Обновление недоступно: сервер не отдал версию $version');
-        report(0, 'error', 'сервер не отдал версию $version');
+        notice('Обновление недоступно: не удалось получить версию $version');
+        report(0, 'error', 'не удалось получить версию $version');
         return;
       }
       url = target.url;
@@ -467,7 +497,15 @@ class Updater extends ChangeNotifier {
       final folder = await _freshFolder();
       final file = File('${folder.path}${Platform.pathSeparator}${service ? 'setup.exe' : 'electron-update$_assetSuffix'}');
       log('Обновление: начата загрузка установочного файла${release.server == null ? '' : ' с сервера'}');
-      await _download(url, file, onProgress, token: release.server?.token);
+      try {
+        await _download(url, file, onProgress, token: release.server?.token);
+      } catch (e) {
+        final spare = release.server == null ? null : await _githubVersion(release.version).catchError((_) => null);
+        if (spare == null) rethrow;
+        log('Обновление: сервер не отдал файл ($e), беру эту версию с GitHub');
+        _busy = false;
+        return await _install(spare.url, known: spare, onProgress: onProgress, onRestarting: onRestarting);
+      }
       final digest = await sha256.bind(file.openRead()).first;
       if (digest.toString() != expected) {
         await file.delete();

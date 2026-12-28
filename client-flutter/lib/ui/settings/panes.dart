@@ -739,6 +739,15 @@ class UpdatePane extends StatelessWidget {
       if (updater != null) ...[
         SettingsCard(children: [
           SettingsRow(
+            title: 'Источник обновлений',
+            about: updater.source == UpdateSource.github ? 'Только с GitHub' : 'Ваш сервер, а если он недоступен — GitHub',
+            trailing: Segmented<UpdateSource>(
+              items: [(UpdateSource.server, segmentLabel('Сервер'), null), (UpdateSource.github, segmentLabel('GitHub'), null)],
+              value: updater.source,
+              onChanged: (value) => unawaited(updater.setSource(value)),
+            ),
+          ),
+          SettingsRow(
             title: 'Канал обновлений',
             about: updater.channel == UpdateChannel.beta ? 'Новые версии раньше, в них возможны ошибки' : 'Только проверенные версии',
             trailing: Segmented<UpdateChannel>(
@@ -748,6 +757,7 @@ class UpdatePane extends StatelessWidget {
             ),
           ),
         ]),
+        const SettingsHint('Источник действует при обновлении из настроек; обновление по команде администратора идёт с сервера.'),
         const SettingsHint('Версия не откатывается: после перехода на стабильный канал обновление придёт, когда там выйдет версия новее установленной.'),
       ],
     ]);
