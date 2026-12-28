@@ -185,6 +185,10 @@ router.patch('/:id', authMiddleware, staffMiddleware, async (req, res) => {
   let newWs = (req.body.workspace_ids !== undefined || req.body.workspace_id !== undefined) ? (await parseWsIds(req.body, null)) : undefined;
   if (is_service ?? wasService) newWs = undefined;   // служебный администратор не состоит ни в одном пространстве
   if (newWs === null) return res.status(400).json({ error: 'Пространство не найдено' });
+  // Без администратора в админку не войти никому: вернуть права было бы некому
+  if (user.is_admin && is_admin !== undefined && !is_admin && !(await dal.get('SELECT 1 FROM users WHERE is_admin = 1 AND COALESCE(banned, 0) = 0 AND id != ?', user.id))) {
+    return res.status(400).json({ error: 'Это единственный администратор: сначала назначьте другого' });
+  }
   try {
     const nu = { username: username?.trim() || user.username, display_name: display_name?.trim() || user.display_name, is_admin: is_admin !== undefined ? (is_admin ? 1 : 0) : user.is_admin };
     const diff = [];
@@ -317,6 +321,7 @@ router.delete('/:id', authMiddleware, staffMiddleware, async (req, res) => {
   })());
   try { await require('../fedspaces').membersChanged(); } catch {}   // люди других серверов уберут его из общих пространств
   sendTo(userId, { type: 'force_logout' });
+  require('../ws').dropSessions(userId);
   try { fs.unlinkSync(path2.join(AVATAR_DIR, `${userId}.jpg`)); } catch {}
   peers.forEach(uid => sendTo(uid, { type: 'reload_chats' }));
   broadcastAll({ type: 'directory_changed' });

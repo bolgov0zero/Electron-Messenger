@@ -261,3 +261,12 @@
 .dv-leg2 div:hover { background: var(--hover-row); }
 .dv-leg2 i { width: 10px; height: 10px; }
 .dv-leg2 b { font: 600 13px var(--ff); color: var(--text); }
+
+/* Узкий экран: слово и число не рвутся посередине, имя сервера не сжимается под кнопкой */
+.cdv-ttl b { white-space: nowrap; }
+.dv-big small { display: inline-block; white-space: nowrap; overflow-wrap: normal; }
+/* Карточка сервера на телефоне имеет постоянную высоту, переносить кнопку некуда: имени место освобождают значок и поля кнопки */
+@media (max-width: 420px) {
+  html body .xh-row .xh-ico { display: none; }
+  html body .xh-row .xh-act .xh-btn, html body .xh-row .xh-act .btn { padding: 0 10px; font-size: 12.5px; }
+}

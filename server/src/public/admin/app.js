@@ -56,7 +56,7 @@ applyAdminAccent((() => { try { return localStorage.getItem(ACCENT_KEY); } catch
 
 /* ── API ── */
 let _sessionExpired = false;
-const api = async (method, path, body) => {
+const apiCall = async (method, path, body) => {
   const url = method === 'GET' ? `${path}${path.includes('?')?'&':'?'}_t=${Date.now()}` : path;
   let res;
   try {
@@ -86,6 +86,11 @@ const api = async (method, path, body) => {
   if (path === '/api/admin/users') AvColor.remember(data);   // теги людей нужны для цвета аватарок
   return data;
 };
+const api = async (method, path, body) => {
+  const data = await apiCall(method, path, body);
+  if (method === 'POST' && /\/avatar$/.test(path)) await avIndex();
+  return data;
+};
 
 /* ── HELPERS ── */
 // Цвета аватарок — из палитры макета главной
@@ -100,6 +105,18 @@ function jesc(s) { return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;')
 function fmtDate(ts) { return ts ? new Date(ts*1000).toLocaleDateString('ru',{day:'2-digit',month:'2-digit',year:'numeric'}) : '—'; }
 
 
+// У кого на сервере есть фото: за остальными не ходим, иначе на каждого без фото уходит запрос с ответом «не найдено»
+let AVIDX = null;
+async function avIndex() {
+  if (!token) return;
+  try {
+    const r = await fetch('/api/users/avatars/index', { headers: { Authorization: 'Bearer ' + token } });
+    if (!r.ok) return;
+    const j = await r.json();
+    AVIDX = { u: new Set(j.u.map(Number)), c: new Set(j.c.map(Number)) };
+  } catch {}
+}
+
 function avHtml(name, size=32, radius=8, userId=null, connected=false, _hasAvatar=false, chatId=null, kind='group') {
   // Люди и чаты красятся так же, как в клиентах (shared/avcolor.js)
   const bg = userId ? AvColor.person(userId) : chatId ? AvColor[kind === 'room' ? 'room' : 'group'] : AvColor.forName(name) || avColor(name);
@@ -109,7 +126,7 @@ function avHtml(name, size=32, radius=8, userId=null, connected=false, _hasAvata
   const dotHtml = connected
     ? `<div class="status-dot ${connected === 'away' ? 'away' : 'connected'}" style="width:${dotSz}px;height:${dotSz}px"></div>` : '';
   const src = userId ? `/api/users/${userId}/avatar` : (chatId ? `/api/chats/${chatId}/avatar` : null);
-  if (src) {
+  if (src && (!AVIDX || (userId ? AVIDX.u.has(Number(userId)) : AVIDX.c.has(Number(chatId))))) {
     // Инициалы видны сразу (не мерцают), картинка накрывает их когда догрузится.
     // При ошибке — прячем img, инициалы остаются на месте.
     const inits = `<span>${esc(initials(name))}</span>`;
@@ -149,6 +166,9 @@ async function enterApp(user) {
   // До первой отрисовки узнаём теги: без них цвет аватарки не совпал бы с клиентами
   AvColor.remember([user]);
   try { await api('GET', '/api/admin/users'); } catch {}
+  await avIndex();
+  clearInterval(window._avInterval);
+  window._avInterval = setInterval(avIndex, 30000);   // фото, поставленные из клиентов
   sbInit(user);
   startBgClientsPolling();
   startBgDashPolling();

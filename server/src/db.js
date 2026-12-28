@@ -836,6 +836,8 @@ tryAlter('ALTER TABLE messages ADD COLUMN hide_dk INTEGER');   // уведомл
 tryAlter('ALTER TABLE messages ADD COLUMN reply_quote TEXT');
 // Сервер получателя не принял сообщение: причина отказа; у остальных NULL (federation.js, recvReject)
 tryAlter('ALTER TABLE messages ADD COLUMN undelivered TEXT');
+// Боты удалённых вебхуков больше не участники чатов; их сообщения и учётные записи остаются
+db.exec("DELETE FROM chat_members WHERE user_id IN (SELECT id FROM users WHERE is_bot = 1 AND substr(username, 1, 4) = 'bot_' AND id NOT IN (SELECT user_id FROM webhooks))");
 
 // Системный пользователь для объявлений (is_bot=1, скрыт из обычных списков)
 const sysExists = db.prepare("SELECT id FROM users WHERE username = '__system__'").get();

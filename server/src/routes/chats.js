@@ -603,8 +603,11 @@ router.delete('/admin/:id', authMiddleware, staffMiddleware, async (req, res) =>
 // Admin: clear history
 router.delete('/admin/:id/messages', authMiddleware, adminMiddleware, async (req, res) => {
   const chatId = Number(req.params.id);
+  const chat = await dal.get('SELECT name, type, is_secret FROM chats WHERE id = ?', chatId);
+  if (!chat) return res.status(404).json({ error: 'Not found' });
   await deleteChatFiles(chatId); // иначе вложения остаются на диске сиротами
-  await dal.run('DELETE FROM messages WHERE chat_id = ?', chatId);
+  const gone = (await dal.run('DELETE FROM messages WHERE chat_id = ?', chatId)).changes;
+  logAudit(req, chat.is_secret || chat.type === 'direct' ? 'security' : 'rooms', 'Очистка истории', `${chat.name ? `«${chat.name}»` : 'личный чат'} #${chatId}, сообщений: ${gone}`);
   // Уведомляем всех участников чата — очистить историю и обновить превью в списке
   const members = await dal.all('SELECT user_id FROM chat_members WHERE chat_id = ?', chatId);
   members.forEach(m => sendTo(m.user_id, { type: 'chat_cleared', chat_id: chatId }));

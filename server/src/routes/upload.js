@@ -58,7 +58,7 @@ const upload = multer({ storage, limits: { fileSize: 500 * 1024 * 1024 } });
 async function startCleanupJob() {
   const run = async () => {
     const lifetimeDays = parseInt((await getSetting('upload_file_lifetime', '0')));
-    if (!lifetimeDays) return;
+    if (!(lifetimeDays > 0)) return;   // отрицательный срок стёр бы все файлы
     const cutoffMs = Date.now() - lifetimeDays * 86_400_000;
     try {
       for (const filename of fs.readdirSync(FILES_DIR)) {

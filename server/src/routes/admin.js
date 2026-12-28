@@ -18,15 +18,30 @@ const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', '..', '..', 'c
 const FILES_DIR = path.join(path.dirname(DB_PATH), 'files');
 const { logAudit } = require('../audit');
 
-function getDirSize(dir) {
-  let total = 0;
+const breathe = () => new Promise(setImmediate);   // пропустить вперёд ждущие запросы
+async function getDirSize(dir) {
+  let total = 0, n = 0;
   try {
     for (const f of fs.readdirSync(dir)) {
       try { total += fs.statSync(path.join(dir, f)).size; } catch {}
+      if (++n % 500 === 0) await breathe();
     }
   } catch {}
   return total;
 }
+
+// Главная и значки меню спрашивают это каждые несколько секунд, а полный пересчёт перебирает все сообщения с вложениями
+// и все файлы. Считаем не чаще раза в минуту; пока идёт пересчёт, отдаём прежнее
+let _files = null, _filesAt = 0, _filesJob = null;
+function filesSummary() {
+  if (_files && Date.now() - _filesAt < 60_000) return _files;
+  _filesJob ||= (async () => ({ count: (await collectFiles()).length, bytes: await getDirSize(FILES_DIR) }))()
+    .then(v => { _files = v; _filesAt = Date.now(); return v; })
+    .catch(e => { console.warn('[Файлы] пересчёт:', e.message); return _files || { count: 0, bytes: 0 }; })
+    .finally(() => { _filesJob = null; });
+  return _files || _filesJob;
+}
+const forgetFiles = () => { _files = null; };
 
 async function deleteChatFiles(chatId) {
   const rows = await dal.all('SELECT attachment FROM messages WHERE chat_id = ? AND attachment IS NOT NULL', chatId);
@@ -143,7 +158,7 @@ router.get('/stats', async (req, res) => {
       groups:   (await dal.get("SELECT COUNT(*) as c FROM chats WHERE type='group'")).c,
       rooms:    (await dal.get("SELECT COUNT(*) as c FROM chats WHERE type='room' AND parent_id IS NULL")).c,
       messages: (await dal.get('SELECT COUNT(*) as c FROM messages WHERE deleted = 0')).c,
-      filesCount: (await collectFiles()).length,
+      filesCount: (await filesSummary()).count,
     });
   }
   const dbBytes = dal.pg ? (await dal.get('SELECT pg_database_size(current_database()) AS b')).b
@@ -158,9 +173,9 @@ router.get('/stats', async (req, res) => {
     messages: (await dal.get('SELECT COUNT(*) as c FROM messages WHERE deleted = 0')).c,
     uptimeSeconds: Math.floor(process.uptime()),
     dbBytes,
-    filesBytes: getDirSize(FILES_DIR),
+    filesBytes: (await filesSummary()).bytes,
     // тот же счёт, что и во вкладке «Файлы»: без миниатюр и без дублей
-    filesCount: (await collectFiles()).length,
+    filesCount: (await filesSummary()).count,
     wsConnections: getConnCount(),
     serverVersion: getLocalVersion(),
     pushSubscriptions: await (async () => { try { return (await dal.get('SELECT COUNT(*) as c FROM push_subscriptions')).c; } catch { return 0; } })(),
@@ -231,6 +246,9 @@ router.post('/rooms', async (req, res) => {
   const { name, member_ids, read_only } = req.body;
   if (!name?.trim()) return res.status(400).json({ error: 'Missing name' });
   if (nameError(name)) return res.status(400).json({ error: nameError(name) });
+  for (const uid of Array.isArray(member_ids) ? member_ids : []) {
+    if (!(await dal.get('SELECT 1 FROM users WHERE id = ?', Number(uid) || 0))) return res.status(400).json({ error: 'Среди участников есть несуществующий пользователь' });
+  }
   const result = await dal.run("INSERT INTO chats (type, name, created_by, read_only) VALUES ('room', ?, ?, ?)", name.trim(), req.user.id, read_only ? 1 : 0);
   const chatId = result.lastInsertRowid;
   if (Array.isArray(member_ids) && member_ids.length) {
@@ -276,6 +294,7 @@ router.post('/chats/:id/members', async (req, res) => {
   // Личную и секретную переписку ведут двое: добавить третьего значило бы дать ему прочитать всю историю
   if (chat.type === 'direct') return res.status(403).json({ error: 'В личном чате участников не меняют' });
   if (chat.fed_instance) return res.status(403).json({ error: 'Группа находится на другом сервере: состав меняет её владелец' });
+  if (!(await dal.get('SELECT 1 FROM users WHERE id = ?', userId || 0))) return res.status(404).json({ error: 'Пользователь не найден' });
   if ((await require('../spaces').isService(userId))) return res.status(400).json({ error: 'Служебный администратор не участвует в чатах' });
   if ((await require('../spaces').isFed(userId))) {
     // Человека с другого сервера приглашают (он сам соглашается)
@@ -526,6 +545,23 @@ router.get('/settings', async (req, res) => {
   res.json(settings);
 });
 
+// Что можно записать в настройку. Пустая строка стирает значение (для списков «не разрешено ничего»)
+const wholeIn = (min, max) => v => /^\d+$/.test(v) && Number(v) >= min && Number(v) <= max;
+const extList = v => v.split(',').every(x => !x.trim() || /^\.?[a-z0-9]{1,10}$/i.test(x.trim()));
+const SETTING_RULES = {
+  edit_time_limit: [wholeIn(1, 315360000), 'Срок правки — целое число секунд'],
+  upload_image_max_size: [wholeIn(1, 500), 'Размер картинок — от 1 до 500 МБ'],
+  upload_video_max_size: [wholeIn(1, 500), 'Размер видео — от 1 до 500 МБ'],
+  upload_file_max_size: [wholeIn(1, 500), 'Размер файлов — от 1 до 500 МБ'],
+  upload_image_extensions: [extList, 'Расширения — латиница и цифры через запятую'],
+  upload_video_extensions: [extList, 'Расширения — латиница и цифры через запятую'],
+  upload_file_extensions: [extList, 'Расширения — латиница и цифры через запятую'],
+  upload_file_lifetime: [wholeIn(0, 3650), 'Срок хранения файлов — от 0 до 3650 дней'],
+  backup_retention_days: [wholeIn(0, 3650), 'Срок хранения копий — от 0 до 3650 дней'],
+  backup_schedule_days: [v => v.split(',').every(d => /^[0-6]$/.test(d.trim())), 'Дни копий — числа от 0 до 6'],
+  backup_schedule_time: [v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v), 'Время копий — ЧЧ:ММ'],
+};
+
 router.put('/settings', async (req, res) => {
   const allowed = ['github_token', 'edit_time_limit', 'status_window_days',
     'upload_image_max_size', 'upload_image_extensions',
@@ -538,14 +574,22 @@ router.put('/settings', async (req, res) => {
   // «Окно времени статуса»: допустимо только целое число дней от 0 (0 — время не хранить)
   const statusDays = 'status_window_days' in req.body ? Math.floor(Number(req.body.status_window_days)) : null;
   if (statusDays !== null && !(statusDays >= 0 && statusDays <= 365)) return res.status(400).json({ error: 'Окно времени статуса — от 0 до 365 дней' });
+  // Всё проверяется до записи: неверное значение не должно сохранить половину запроса
+  const values = {};
+  for (const key of allowed) {
+    if (!(key in req.body)) continue;
+    const raw = req.body[key];
+    if (raw !== null && typeof raw !== 'string' && typeof raw !== 'number') return res.status(400).json({ error: `Неверное значение: ${key}` });
+    const val = String(raw ?? '').trim();
+    const rule = SETTING_RULES[key];
+    if (val && rule && !rule[0](val)) return res.status(400).json({ error: rule[1] });
+    values[key] = val;
+  }
   const prevStatusDays = statusDays !== null ? Number((await dal.get("SELECT value FROM settings WHERE key = 'status_window_days'"))?.value ?? require('../statusmarks').DEFAULT_DAYS) : null;
   const keepEmpty = ['upload_image_extensions', 'upload_video_extensions', 'upload_file_extensions', 'upload_file_lifetime', 'backup_retention_days'];
-  for (const key of allowed) {
-    if (key in req.body) {
-      const val = req.body[key]?.trim() ?? '';
-      if (val || keepEmpty.includes(key)) await dal.run(upsert, key, val);
-      else await dal.run(del, key);
-    }
+  for (const [key, val] of Object.entries(values)) {
+    if (val || keepEmpty.includes(key)) await dal.run(upsert, key, val);
+    else await dal.run(del, key);
   }
   if (statusDays !== null) await require('../statusmarks').windowChanged(prevStatusDays, statusDays);
   _versionCache = { version: null, fetchedAt: 0 }; // сбросить кэш
@@ -593,9 +637,11 @@ router.get('/updates/progress', (req, res) => {
 // не дойдёт, а при следующем запуске старый токен уже не подойдёт.
 router.post('/users/:id/logout', async (req, res) => {
   const userId = Number(req.params.id);
+  if (!(await dal.get('SELECT 1 FROM users WHERE id = ?', userId || 0))) return res.status(404).json({ error: 'Пользователь не найден' });
   await dal.run('UPDATE users SET sessions_valid_from = unixepoch() WHERE id = ?', userId);
   await require('../devices').revokeAll(userId);   // иначе устройства тут же вошли бы обратно по своим ключам
   sendTo(userId, { type: 'force_logout' });
+  require('../ws').dropSessions(userId);   // и соединения без ключа устройства: команду выхода можно не выполнить
   const name = (await dal.get('SELECT display_name FROM users WHERE id = ?', userId))?.display_name || '—';
   logAudit(req, 'security', 'Завершение всех сессий', name);
   res.json({ ok: true });
@@ -639,9 +685,12 @@ router.post('/users/:id/devices/:keyId/delete', async (req, res) => {
 // Блокировка / разблокировка пользователя
 router.post('/users/:id/ban', async (req, res) => {
   const userId = Number(req.params.id);
+  if (userId === req.user.id) return res.status(400).json({ error: 'Себя заблокировать нельзя' });
+  if (!(await dal.get('SELECT 1 FROM users WHERE id = ?', userId))) return res.status(404).json({ error: 'Пользователь не найден' });
   await dal.run('UPDATE users SET banned = 1, sessions_valid_from = unixepoch() WHERE id = ?', userId);
   await require('../devices').revokeAll(userId);
   sendTo(userId, { type: 'force_logout' });
+  require('../ws').dropSessions(userId);
   try { await require('../fedspaces').membersChanged(); } catch {}
   const name = (await dal.get('SELECT display_name FROM users WHERE id = ?', userId))?.display_name || '—';
   logAudit(req, 'moderation', 'Блокировка пользователя', name);
@@ -1009,7 +1058,7 @@ router.get('/overview', async (req, res) => {
       groups: (await count("SELECT COUNT(*) AS c FROM chats WHERE type='group'")),
       chats: (await count("SELECT COUNT(*) AS c FROM chats WHERE type='direct' AND system_kind IS NULL")),
       messages: (await count('SELECT COUNT(*) AS c FROM messages WHERE deleted = 0')),
-      files: (await collectFiles()).length,
+      files: (await filesSummary()).count,
     }, online });
   }
 
@@ -1088,9 +1137,14 @@ router.post('/webhooks', async (req, res) => {
 });
 
 router.delete('/webhooks/:id', async (req, res) => {
-  const wh = await dal.get('SELECT w.id, u.display_name AS bot, c.name AS chat FROM webhooks w LEFT JOIN users u ON u.id = w.user_id LEFT JOIN chats c ON c.id = w.chat_id WHERE w.id = ?', Number(req.params.id));
+  const wh = await dal.get('SELECT w.id, w.user_id, w.chat_id, u.display_name AS bot, c.name AS chat FROM webhooks w LEFT JOIN users u ON u.id = w.user_id LEFT JOIN chats c ON c.id = w.chat_id WHERE w.id = ?', Number(req.params.id));
   if (!wh) return res.status(404).json({ error: 'Not found' });
   await dal.run('DELETE FROM webhooks WHERE id = ?', wh.id);
+  // Бот заведён только ради этого вебхука: из комнаты (и её тем) он уходит, его сообщения остаются с именем
+  await dal.run('DELETE FROM chat_members WHERE user_id = ?', wh.user_id);
+  (await dal.all('SELECT user_id FROM chat_members WHERE chat_id = ?', wh.chat_id)).forEach(({ user_id }) => sendTo(user_id, { type: 'reload_chats' }));
+  const home = await dal.get('SELECT * FROM chats WHERE id = ?', wh.chat_id);
+  if (home) await require('../fedgroups').sendState(home);
   logAudit(req, 'security', 'Удалён вебхук', `«${wh.bot || ''}» → ${wh.chat || '—'}`);
   res.json({ ok: true });
 });
@@ -1221,7 +1275,9 @@ async function collectFiles() {
   `);
 
   const fileMap = new Map();
+  let seen = 0;
   for (const msg of msgs) {
+    if (++seen % 500 === 0) await breathe();
     try {
       // Сообщение с несколькими вложениями: каждый файл — отдельная строка
       for (const att of require('../attach').list(JSON.parse(msg.attachment))) {
@@ -1256,6 +1312,7 @@ async function collectFiles() {
     WHERE m.forward_data IS NOT NULL AND m.deleted = 0
   `);
   for (const msg of fwds) {
+    if (++seen % 500 === 0) await breathe();
     try {
       const fa = JSON.parse(msg.forward_data)?.attachment;
       if (!fa) continue;
@@ -1306,6 +1363,7 @@ async function collectFiles() {
   // «отсутствует» и завышала счётчик
   const out = [];
   for (const f of fileMap.values()) {
+    if (++seen % 500 === 0) await breathe();
     let stat;
     try { stat = fs.statSync(path.join(FILES_DIR, f.filename)); } catch { continue; }
     // Админка не получает ни настоящего имени файла на диске (по нему он открывается по адресу /files/…), ни миниатюры, ни волны голосового:
@@ -1329,6 +1387,7 @@ router.delete('/files/:filename', async (req, res) => {
   if (!filename) return res.status(404).json({ error: 'Файл не найден' });
 
   logAudit(req, 'moderation', 'Удалён файл', fileKey(filename));
+  forgetFiles();
   const withAtt = await dal.all('SELECT id, chat_id FROM messages WHERE deleted = 0 AND attachment LIKE ?', `%${filename}%`);
   const withFwd = await dal.all('SELECT id, chat_id, forward_data FROM messages WHERE deleted = 0 AND forward_data LIKE ?', `%${filename}%`);
 
@@ -1436,7 +1495,7 @@ async function createBackup(kind = 'man') {
 // на случай, если новых копий долго не было, а старые всё равно должны истечь.
 async function pruneBackups() {
   const days = parseInt((await dal.get("SELECT value FROM settings WHERE key = 'backup_retention_days'"))?.value || '0');
-  if (!days) return;
+  if (!(days > 0)) return;
   const cutoff = Date.now() - days * 86_400_000;
   for (const b of listBackups()) {
     if (b.created_at * 1000 < cutoff) {

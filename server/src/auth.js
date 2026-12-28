@@ -86,6 +86,7 @@ const PANEL_ROUTES = [
   ['POST', /^\/api\/users\/me\/password$/],
   ['DELETE', /^\/api\/chats\/admin\/\d+(\/messages)?$/],
   ['GET', /^\/api\/push\/subscriptions$/],
+  ['GET', /^\/api\/users\/avatars\/index$/],
   ['DELETE', /^\/api\/push\/subscriptions\/\d+$/],
   ['POST', /^\/api\/push\/test\/\d+$/],
 ];
