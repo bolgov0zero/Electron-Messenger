@@ -260,8 +260,8 @@ B.ui.chat = (function () {
   function pageFor(cid) { var s = B.nav.stack.find(function (x) { return x.el.dataset.cid == cid; }); return s && s.el; }
   function activePage() { var t = B.nav.top(); return t && t.el.dataset.cid ? t.el : null; }
   function othersUnread(cid) { return B.S.chats.filter(function (c) { return !c.parent_id && !c.muted && c.id !== cid; }).reduce(function (s, c) { return s + (c.unread || 0); }, 0); }
-  function statusOf(chat) {
-    var ty = B.typing.names(chat.id);
+  function statusOf(chat, inHead) {
+    var ty = inHead ? B.typing.names(chat.id) : [];
     if (chat.type === 'direct') {
       if (B.isSys(chat)) return { t: 'Служебные уведомления' };
       if (ty.length) return { t: B.typing.label(ty, false, chat.id), live: 1 };
@@ -342,7 +342,7 @@ B.ui.chat = (function () {
   }
   function updateHeader(el) {
     var chat = B.find(+el.dataset.cid); if (!chat) return;
-    var st = statusOf(chat), s = $('.who small', el);
+    var st = statusOf(chat, B.ui.composer.typingInHead(el)), s = $('.who small', el);
     if (s) { s.textContent = st.t; s.classList.toggle('on', !!st.live); }
     var b = $('.who span b', el); if (b) b.textContent = B.chatName(chat);
     var n = othersUnread(chat.id), c = $('.nb .cnt', el); if (c) c.textContent = n ? (n > 99 ? '99+' : n) : '';
@@ -630,8 +630,9 @@ B.ui.chat = (function () {
     var scr = $('.scroll', el);
     if (d.detached || scr.scrollHeight - scr.scrollTop - scr.clientHeight > 200) { var cid = +el.dataset.cid; away[cid] = (away[cid] || 0) + 1; badge(el); }
   });
-  function refreshTyping(cid) { var el = pageFor(cid); if (el) updateHeader(el); }
+  function refreshTyping(cid) { var el = pageFor(cid); if (el) { B.ui.composer.typing(el); updateHeader(el); } }
   B.bus.on('typing:changed', function (d) { refreshTyping(d.chatId); });
+  B.bus.on('typing:elsewhere', function (d) { var el = pageFor(d.chatId); if (el) updateHeader(el); });
   // Клавиатура или панель смайлов сдвинули поле ввода: держим ленту у низа, если она там и была
   B.bus.on('kbd:changed', function () { var el = activePage(); if (!el) return; var scr = $('.scroll', el); if (scr && scr.scrollHeight - scr.scrollTop - scr.clientHeight < 400) { scr.scrollTop = scr.scrollHeight; setTimeout(function () { scr.scrollTop = scr.scrollHeight; }, 60); } });
   B.bus.on('presence:changed', function () { var el = activePage(); if (el) updateHeader(el); });

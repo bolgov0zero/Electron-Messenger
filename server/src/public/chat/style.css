@@ -1223,25 +1223,7 @@ input:not([type]) {
 .send-btn:disabled { background: var(--border); box-shadow: none; cursor: not-allowed; }
 .send-btn svg { width: 16px; height: 16px; }
 
-/* Typing indicator */
-/* «Печатает» показано в двух местах: в шапке вместо подписи и строкой над полем ввода.
-   Строка входит в высоту полосы ввода (она растёт на 24 px), а лента отступает на эту высоту
-   (--composer-h), поэтому подсказка не закрывает сообщения. Фон у плашки свой: при чтении
-   истории под ней видна лента. */
-.typing-indicator {
-  display: flex; align-items: center;
-  height: 0; overflow: hidden; opacity: 0; padding-left: 4px;
-  pointer-events: none;
-  transition: height .22s var(--ease, ease), opacity .22s;
-}
-.typing-indicator.show { height: 24px; opacity: 1; }
-.typing-pill {
-  display: flex; align-items: center; gap: 6px;
-  padding: 2px 10px 3px;
-  border-radius: 9px;
-  background: var(--chat-bg);
-}
-.typing-text { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* «Печатает»: в поле ввода (shared/typefield.css), а когда там негде — подписью в шапке */
 .typing-dots { display: flex; align-items: center; gap: 2px; }
 .typing-dots span {
   width: 3px; height: 3px; border-radius: 50%;

@@ -34,6 +34,7 @@ B.ui.composer = (function () {
       '<button class="sendb glass gi" data-k="send" aria-label="Отправить">' + I('send', 's') + '</button>' +
       '<div class="lkb" hidden></div><input type="file" multiple style="display:none">';
     xtraFit(c);
+    el._tf = window.TypeField ? TypeField.attach($('.cin', c), ta(el), $('.em', c), function () { B.bus.emit('typing:elsewhere', { chatId: +el.dataset.cid }); }) : null;
     mountVoice(el, c);
     var t = ta(el), file = $('input[type=file]', c), cst = cs(el);
     Fmt.init(t);
@@ -68,6 +69,7 @@ B.ui.composer = (function () {
         return !!chat && !c.classList.contains('lk') && !s.edit && !s.fwd && !s.atts.length && Fmt.isBlank(ta(el).value) && !B.S.secretChatIds.has(chat.id);
       },
       onState: function (on) {
+        if (el._tf) el._tf.busy(on);
         clearInterval(voiceTimer); if (!on) return;
         var ping = function () { B.presence.sendTyping(+el.dataset.cid, true); }; ping(); voiceTimer = setInterval(ping, 2500);
       },
@@ -365,5 +367,23 @@ B.ui.composer = (function () {
   B.bus.on('auth:logout', function () { B.drafts = {}; });
   B.bus.on('secret:ready', function (d) { var el = B.ui.chat && B.ui.chat.pageFor(d.chatId); if (el && el._cs) { sync(el); if (B.msgs.chatId === d.chatId) B.msgs.open(d.chatId); } });
 
-  return { mount: mount, sync: sync, mention: mention, reply: reply, forward: forward, edit: startEdit, send: send, closePanel: closePanel };
+  // Кто печатает — внутри поля ввода (shared/typefield.js)
+  function typing(el) {
+    var chat = chatOf(el); if (!chat || !el._tf) return;
+    var names = B.typing.names(chat.id), group = chat.type !== 'direct', v = B.typing._v[chat.id];
+    el._tf.set(names.length ? {
+      group: group,
+      voice: !!v && names.every(function (n) { return v[n]; }),
+      label: B.typing.label(names, group, chat.id).replace('…', ''),
+      total: names.length,
+      people: names.slice(0, 3).map(function (n) {
+        var id = (B.typing._u[chat.id] || {})[n];
+        return { text: B.fmt.initials(n), bg: B.avatar.color({ id: id || 0 }), url: id && !B.avatar._missing(B.http() + '://' + B.S.server + '/api/users/' + id + '/avatar') ? B.http() + '://' + B.S.server + '/api/users/' + id + '/avatar' : '' };
+      })
+    } : null);
+  }
+  // Писать «печатает» под названием чата: в поле негде или поля нет
+  function typingInHead(el) { return !el._tf || el._tf.elsewhere || comp(el).classList.contains('lk'); }
+
+  return { typing: typing, typingInHead: typingInHead, mount: mount, sync: sync, mention: mention, reply: reply, forward: forward, edit: startEdit, send: send, closePanel: closePanel };
 })();

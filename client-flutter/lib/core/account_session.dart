@@ -160,6 +160,8 @@ class AccountSession extends ChangeNotifier {
   final typing = <int, Map<String, Timer>>{};
   /// Кто из них записывает голосовое.
   final typingVoice = <int, Set<String>>{};
+  /// Их номера — для аватарок в поле ввода: чат → имя → номер.
+  final typingUsers = <int, Map<String, int>>{};
   /// «в сети N из M» открытой группы.
   final online = <int, ({int online, int total})>{};
   /// Когда человека видели в последний раз, секунды.
@@ -1533,12 +1535,15 @@ class AccountSession extends ChangeNotifier {
     names.remove(name)?.cancel();
     names[name] = Timer(const Duration(seconds: 5), () => _stopTyping(chat, name));
     final voice = typingVoice.putIfAbsent(chat, () => {});
+    final user = (event['user_id'] as num?)?.toInt();
+    if (user != null) typingUsers.putIfAbsent(chat, () => {})[name] = user;
     flag(event['voice']) ? voice.add(name) : voice.remove(name);
     _stirred();
   }
 
   void _stopTyping(int chat, String name) {
     typing[chat]?.remove(name)?.cancel();
+    typingUsers[chat]?.remove(name);
     if (typing[chat]?.isEmpty ?? false) typing.remove(chat);
     _stirred();
   }

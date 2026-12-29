@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -84,6 +85,8 @@ class _ChatViewState extends State<ChatView> {
   int? _split;
   var _frameQueued = false;
   final _composer = GlobalKey<ComposerState>();
+  // «Печатает» живёт в поле ввода; шапка пишет его, только когда там негде
+  final _typingElsewhere = ValueNotifier(false);
   final _banner = GlobalKey<SecretBannerState>();
 
   // Поиск по чату
@@ -143,6 +146,7 @@ class _ChatViewState extends State<ChatView> {
     if (smokeEnabled) smokeCommand.removeListener(_smoke);
     _removeMenu();
     _highlightTimer?.cancel();
+    _typingElsewhere.dispose();
     _stuckIdle?.cancel();
     _searchTimer?.cancel();
     _trimTimer?.cancel();
@@ -973,6 +977,12 @@ class _ChatViewState extends State<ChatView> {
     return peer == null ? null : () => unawaited(profileDialog(context, account, peer, null));
   }
 
+  /// Писать нельзя: вместо поля ввода плашка или приглашение.
+  bool get _locked {
+    final chat = widget.chat;
+    return chat.invited || (chat.secret && !account.secrets.unlocked(chat.id)) || (account.composerNote(chat)?.soft == false);
+  }
+
   // Низ переписки: поле ввода, а где писать нельзя — плашка или приглашение
   Widget _bottom(Tokens t) {
     final chat = widget.chat;
@@ -997,6 +1007,8 @@ class _ChatViewState extends State<ChatView> {
       members: chat.type == 'direct' || chat.type == 'group' || chat.type == 'room' ? chat.members : const [],
       mentions: _mentionColors(),
       note: note?.text,
+      group: chat.type != 'direct',
+      typingElsewhere: _typingElsewhere,
     );
   }
 
@@ -1124,6 +1136,8 @@ class _ChatViewState extends State<ChatView> {
           top: 0,
           height: _headerHeight,
           child: _Header(
+              typingElsewhere: _typingElsewhere,
+              locked: _locked,
               account: account,
               chat: widget.chat,
               searching: _searching,
@@ -1149,7 +1163,6 @@ class _ChatViewState extends State<ChatView> {
             ),
           ),
         ),
-        _Typing(account: account, chat: widget.chat, bottom: _composerHeight - 8),
         // «К упоминанию» — над кнопкой «вниз»
         if (widget.chat.unreadMentions > 0)
           Positioned(
@@ -1211,7 +1224,12 @@ class _ChatViewState extends State<ChatView> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.account, required this.chat, required this.searching, this.onSearch, this.onMenu, this.onTitle});
+  const _Header({required this.account, required this.chat, required this.searching, required this.typingElsewhere, required this.locked, this.onSearch, this.onMenu, this.onTitle});
+
+  final ValueListenable<bool> typingElsewhere;
+
+  /// Поля ввода нет.
+  final bool locked;
 
   /// Клик по шапке: профиль человека или окно группы.
   final VoidCallback? onTitle;
@@ -1227,7 +1245,7 @@ class _Header extends StatelessWidget {
   // Подпись под названием: «печатает», «в сети» — меняется чаще всего остального в шапке
   Widget _subtitle(Tokens t, int me) {
     final sub = uiText(12.5, 400, t.text2, line: 15);
-    final typing = account.typing[chat.id]?.keys.toList();
+    final typing = locked || typingElsewhere.value ? account.typing[chat.id]?.keys.toList() : null;
     final Widget subtitle;
     if (typing != null) {
       subtitle = Text(typingLabel(typing, withName: chat.type != 'direct', voice: account.typingVoice[chat.id] ?? const {}), style: sub.copyWith(color: t.accentInk), textScaler: TextScaler.noScaling);
@@ -1265,7 +1283,7 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     final me = account.userId;
-    final subtitle = ListenableBuilder(listenable: account.activity, builder: (context, _) => _subtitle(t, me));
+    final subtitle = ListenableBuilder(listenable: Listenable.merge([account.activity, typingElsewhere]), builder: (context, _) => _subtitle(t, me));
     return DecoratedBox(
       decoration: BoxDecoration(color: t.sideBg, boxShadow: t.headerShadow),
       child: Padding(
@@ -1345,36 +1363,4 @@ class _Header extends StatelessWidget {
       ),
     );
   }
-}
-
-/// «… печатает» плашкой над полем ввода.
-class _Typing extends StatelessWidget {
-  const _Typing({required this.account, required this.chat, required this.bottom});
-
-  final AccountSession account;
-  final Chat chat;
-  final double bottom;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: account.activity,
-        builder: (context, _) {
-          final t = Tokens.of(context);
-          final names = account.typing[chat.id]?.keys.toList();
-          if (names == null) return const SizedBox.shrink();
-          return Positioned(
-            left: 18,
-            bottom: bottom + 8,
-            child: Container(
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(color: t.chip, borderRadius: BorderRadius.circular(10)),
-              child: Center(
-                widthFactor: 1,
-                child: Text(typingLabel(names, withName: true, voice: account.typingVoice[chat.id] ?? const {}), style: uiText(12, 400, t.muted, line: 16), textScaler: TextScaler.noScaling),
-              ),
-            ),
-          );
-        },
-      );
 }

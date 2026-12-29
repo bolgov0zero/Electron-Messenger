@@ -1,0 +1,59 @@
+/* «Печатает» внутри поля ввода, typefield.js. Цвет поля под аватарками — --tf-field, значка — --tf-chip */
+.tf-box { position: relative; --tf-field: var(--surf2); --tf-chip: var(--side-bg); }
+
+/* Строка в пустом поле. Отступ 10 px — чтобы мигающий курсор не лежал на аватарке */
+.tf-hint {
+  position: absolute; height: 24px; display: flex; align-items: center; gap: 8px; padding-left: 10px; box-sizing: border-box;
+  overflow: hidden; white-space: nowrap; pointer-events: none; color: var(--muted); font-size: inherit;
+  opacity: 0; transform: translateY(100%); --tf-ring: var(--tf-field);
+}
+.tf-empty > .tf-hint { opacity: 1; transform: none; transition: opacity .25s, transform .25s cubic-bezier(.22, 1, .36, 1); }
+.tf-leave > .tf-hint { transition: opacity .2s, transform .2s; }
+.tf-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
+
+/* Значок при набранном тексте */
+.tf-chip {
+  position: absolute; height: 28px; min-width: 40px; box-sizing: border-box; padding: 0 10px 0 4px;
+  display: flex; align-items: center; justify-content: center; gap: 7px; border-radius: 14px; background: var(--tf-chip);
+  pointer-events: none; opacity: 0; transform: scale(.8); --tf-ring: var(--tf-chip);
+}
+.tf-chip.tf-bare, .tf-chip.tf-compact { padding: 0 10px; }
+.tf-chip.tf-compact > .tf-faces { display: none; }
+.tf-chipped > .tf-chip { opacity: 1; transform: none; transition: opacity .2s, transform .25s cubic-bezier(.22, 1, .36, 1); }
+.tf-leave > .tf-chip { transition: opacity .2s, transform .2s; }
+
+.tf-faces { display: inline-flex; flex: none; }
+.tf-face {
+  position: relative; width: 18px; height: 18px; border: 2px solid var(--tf-ring); border-radius: 50%; box-sizing: content-box; overflow: hidden;
+  display: grid; place-items: center; flex: none; margin-left: -6px; color: #fff; font-size: 8px; font-weight: 700; line-height: 1;
+}
+.tf-face:first-child { margin-left: 0; }
+.tf-face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+.tf-more { background: var(--chip-bg, var(--surf2)); color: var(--text2); }
+
+/* Точки одного размера и яркости: различаются только высотой в прыжке */
+.tf-dots { display: inline-flex; flex: none; gap: 3px; align-items: center; height: 12px; }
+.tf-dots b { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); animation: tf-dot 1.2s infinite ease-in-out; }
+.tf-dots b:nth-child(2) { animation-delay: .18s; }
+.tf-dots b:nth-child(3) { animation-delay: .36s; }
+@keyframes tf-dot { 0%, 60%, 100% { transform: translateY(1.5px); } 30% { transform: translateY(-2.5px); } }
+.tf-wave { display: inline-flex; flex: none; gap: 2.5px; align-items: center; height: 14px; }
+.tf-wave b { width: 2.5px; height: 4px; border-radius: 2px; background: var(--accent); animation: tf-wave .9s infinite ease-in-out; }
+.tf-wave b:nth-child(2) { animation-delay: .12s; }
+.tf-wave b:nth-child(3) { animation-delay: .24s; }
+.tf-wave b:nth-child(4) { animation-delay: .36s; }
+.tf-wave b:nth-child(5) { animation-delay: .48s; }
+@keyframes tf-wave { 0%, 100% { height: 4px; } 50% { height: 13px; } }
+.tf-box:not(.tf-empty):not(.tf-chipped) b { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .tf-dots b, .tf-wave b { animation: none; }
+  .tf-wave b { height: 9px; }
+  .tf-hint, .tf-chip { transition: none !important; }
+}
+
+/* Обычная подсказка уезжает вверх, уступая место */
+.tf-box .fmt-ce::before { position: relative; top: 0; }
+.tf-leave .fmt-ce:empty::before, .tf-empty .fmt-ce:empty::before { transition: opacity .2s, top .25s; }
+.tf-empty .fmt-ce:empty::before { opacity: 0; top: -20px; }
+.tf-box > .ph { transition: opacity .2s, transform .25s; }
+.tf-empty > .ph { opacity: 0; transform: translateY(-20px); }

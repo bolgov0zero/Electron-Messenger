@@ -2606,12 +2606,6 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
       ${inviteBarHtml(chat)}
       ${readOnlyBannerHtml(chat)}
       <div class="composer-inner"${composerLocked(chat) ? ' hidden' : ''}>
-        <div id="typing-indicator" class="typing-indicator">
-          <span class="typing-pill">
-            <span class="typing-dots"><span></span><span></span><span></span></span>
-            <span class="typing-text"></span>
-          </span>
-        </div>
         <div class="composer-pill" id="composer-pill">
           <div class="composer-main">
             <button class="composer-icon-btn composer-attach" id="up-btn" title="Прикрепить, форматирование" aria-haspopup="menu" aria-expanded="false" data-on-click="toggleUpMenu" data-a-click='["__event"]'>
@@ -2698,6 +2692,7 @@ async function openChat(chatId, aroundId = null, forceBottom = false) {
 
   requestAnimationFrame(syncInputBarHeight);
   initComposerSlot();
+  initTypingField();
   initComposerFmt();
   initVoice();
   scApplyComposerState(chatId);
@@ -3614,6 +3609,7 @@ function syncReadOnlyUi() {
   const dm = document.getElementById('dm-bar');
   if (dm) { dm.style.display = n?.soft ? '' : 'none'; const t = document.getElementById('dm-text'); if (t && n?.soft) t.textContent = n.text; }
   document.querySelector('#input-wrap .composer-inner')?.toggleAttribute('hidden', composerLocked(chat));
+  renderTypingHead(S.activeChatId);
 }
 
 // ── ПОИСК В ЧАТЕ ──
@@ -4922,6 +4918,15 @@ function pinMessagesBottom() {
 
 const typingVoice = {}; // chatId -> Set(имя): кто из печатающих записывает голосовое
 const typingNames = {}; // chatId -> Map(имя -> таймер сброса): в группе могут печатать несколько человек сразу
+const typingUsers = {}; // chatId -> Map(имя -> номер): для аватарок в поле ввода
+let typingField = null; // «печатает» внутри поля ввода открытого чата (shared/typefield.js)
+
+function initTypingField() {
+  const row = document.querySelector('#input-wrap .composer-field-row');
+  typingField = row && window.TypeField
+    ? TypeField.attach(row, row.querySelector('#msg-input'), row.querySelector('#emoji-btn'), () => renderTypingHead(S.activeChatId))
+    : null;
+}
 
 // «Имя печатает…», «Имя и Имя печатают…», «Имя и ещё N печатают…». withName=false — для шапки личного чата, там имя и так видно
 function typingLabel(names, withName, voice) {
@@ -4942,26 +4947,39 @@ function pinMessagesBottomFor(ms) {
   (function step() { pinMessagesBottom(); if (performance.now() - t0 < ms) requestAnimationFrame(step); })();
 }
 
-// Подсказка живёт в двух местах: подпись в шапке (вместо «в сети» / «N участников») и строка над полем ввода.
-// Лента её не перекрывает: строка входит в высоту полосы ввода, а лента отступает на эту высоту
+// «Печатает» — внутри поля ввода; подпись в шапке занимает, только когда в поле показать негде
+function typingState(chatId) {
+  const names = typingList(chatId);
+  if (!names.length) return null;
+  const chat = S.chats.find(c => c.id === chatId) || findChatAny(chatId);
+  const group = chat?.type !== 'direct', voice = typingVoice[chatId];
+  return {
+    group,
+    voice: !!voice && names.every(n => voice.has(n)),
+    label: typingLabel(names, group, voice).replace('…', ''),
+    total: names.length,
+    people: names.slice(0, 3).map(name => {
+      const id = typingUsers[chatId]?.get(name);
+      const url = id ? `${httpProto()}://${S.server}/api/users/${id}/avatar?t=${S.avatarTs || 1}` : '';
+      return { text: initials(name), cls: userAvatarColor(id || 0), url: url && !avatarMissing(url) ? url : '' };
+    }),
+  };
+}
+
+function renderTypingHead(chatId) {
+  const head = document.querySelector('.chat-header-info');
+  if (!head || chatId !== S.activeChatId) return;
+  const names = typingList(chatId), chat = S.chats.find(c => c.id === chatId) || findChatAny(chatId);
+  const on = names.length > 0 && (!typingField || typingField.elsewhere || composerLocked(chat));
+  const t = head.querySelector('.ch-typing-text');
+  if (t && names.length) t.textContent = typingLabel(names, chat?.type !== 'direct', typingVoice[chatId]);
+  head.classList.toggle('typing', on);
+}
+
 function renderTyping(chatId) {
   if (chatId !== S.activeChatId) return;
-  const names = typingList(chatId), on = names.length > 0;
-  const chat = S.chats.find(c => c.id === chatId);
-  const stick = atMessagesBottom();
-  const head = document.querySelector('.chat-header-info');
-  if (head) {
-    head.classList.toggle('typing', on);
-    const t = head.querySelector('.ch-typing-text');
-    if (t && on) t.textContent = typingLabel(names, chat?.type !== 'direct', typingVoice[chatId]);
-  }
-  const row = document.getElementById('typing-indicator');
-  if (row) {
-    row.classList.toggle('show', on);
-    const t = row.querySelector('.typing-text');
-    if (t && on) t.textContent = typingLabel(names, true, typingVoice[chatId]);
-  }
-  if (stick) pinMessagesBottomFor(300);
+  typingField?.set(typingState(chatId));
+  renderTypingHead(chatId);
 }
 
 // В списке чатов под названием вместо последнего сообщения
@@ -4980,7 +4998,8 @@ function renderTypingPreview(chatId) {
   }
 }
 
-function showTyping(chatId, senderName, voice) {
+function showTyping(chatId, senderName, voice, userId) {
+  if (userId) (typingUsers[chatId] || (typingUsers[chatId] = new Map())).set(senderName, userId);
   const vs = typingVoice[chatId] || (typingVoice[chatId] = new Set());
   if (voice) vs.add(senderName); else vs.delete(senderName);
   const m = typingNames[chatId] || (typingNames[chatId] = new Map());
@@ -5138,6 +5157,7 @@ function initVoice() {
       _voiceChat = S.activeChatId; return true;
     },
     onState: on => {
+      typingField?.busy(on);
       clearInterval(_voiceTyping);
       if (!on) return;
       const ping = () => { if (S.ws?.readyState === 1) S.ws.send(JSON.stringify({ type: 'typing', chat_id: _voiceChat, voice: true })); };
@@ -6637,7 +6657,7 @@ function connectWS() {
       }
     }
 
-    if (data.type==='typing') { showTyping(data.chat_id, data.sender_name, !!data.voice); }
+    if (data.type==='typing') { showTyping(data.chat_id, data.sender_name, !!data.voice, data.user_id); }
 
     if (data.type==='presence') {
       S.presence[data.user_id] = data.status;

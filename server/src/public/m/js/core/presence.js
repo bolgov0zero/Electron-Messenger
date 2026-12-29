@@ -38,7 +38,7 @@ B.presence = {
 
 // Кто сейчас печатает в каком чате: имя → таймер сброса (5 с без новых событий). Об изменениях сообщает событие typing:changed
 B.typing = {
-  _m: {}, _v: {},   // _v: чат → имена тех, кто записывает голосовое
+  _m: {}, _v: {}, _u: {},   // _v: чат → имена тех, кто записывает голосовое; _u: чат → имя → номер
   names: function (cid) { return Object.keys(B.typing._m[cid] || {}); },
   // «Имя печатает…», «Имя и Имя печатают…», «Имя и ещё N печатают…»; withName=false — для шапки личного чата, там имя и так видно
   label: function (names, withName, cid) {
@@ -66,5 +66,9 @@ B.typing = {
     B.bus.emit('typing:changed', { chatId: cid });
   }
 };
-B.bus.on('typing', function (d) { B.typing.set(d.chatId, d.senderName || 'Кто-то', d.voice); });
+B.bus.on('typing', function (d) {
+  var name = d.senderName || 'Кто-то';
+  if (d.userId) (B.typing._u[d.chatId] || (B.typing._u[d.chatId] = {}))[name] = d.userId;   // номер — для аватарки в поле ввода
+  B.typing.set(d.chatId, name, d.voice);
+});
 B.bus.on('auth:logout', function () { Object.keys(B.typing._m).forEach(function (cid) { Object.keys(B.typing._m[cid]).forEach(function (n) { clearTimeout(B.typing._m[cid][n]); }); }); B.typing._m = {}; B.typing._v = {}; });

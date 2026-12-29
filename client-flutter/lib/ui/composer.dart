@@ -35,6 +35,7 @@ import 'emoji_picker.dart';
 import 'format_bar.dart';
 import 'message_view.dart' show PreviewBubble;
 import 'rich_input.dart';
+import 'typing.dart';
 import 'voice_bar.dart';
 
 /// Текст сообщения для плашек и цитат; у вложения без подписи — его название.
@@ -48,7 +49,14 @@ String messageSnippet(Message message) {
 }
 
 class Composer extends StatefulWidget {
-  const Composer({super.key, required this.account, required this.chatId, this.conversation, this.members = const [], this.mentions = const {}, this.note});
+  const Composer(
+      {super.key, required this.account, required this.chatId, this.conversation, this.members = const [], this.mentions = const {}, this.note, this.group = false, this.typingElsewhere});
+
+  /// Группа или комната: «печатает» с именем и аватаркой.
+  final bool group;
+
+  /// Сюда пишется true, когда «печатает» в поле показать негде, — тогда это делает шапка.
+  final ValueNotifier<bool>? typingElsewhere;
 
   /// Подсказка над полем: сколько сообщений без ответа уже отправлено.
   final String? note;
@@ -1023,14 +1031,24 @@ class ComposerState extends State<Composer> {
                     duration: const Duration(milliseconds: 250),
                     child: Row(children: [
                 Expanded(
-                  child: Padding(
+                  child: TypingField(
+                    account: widget.account,
+                    chatId: widget.chatId,
+                    group: widget.group,
+                    members: widget.members,
+                    document: _doc,
+                    style: style.copyWith(fontFamilyFallback: [...uiFontFallback, ...emojiFamilies]),
                     padding: EdgeInsets.fromLTRB(20, _multi ? 11 : 14, 4, _multi ? 11 : 14),
-                    child: KeyedSubtree(
+                    multiline: _multi,
+                    hidden: _voice.active,
+                    elsewhere: widget.typingElsewhere,
+                    hint: 'Сообщение…',
+                    field: (hint) => KeyedSubtree(
                       key: _field,
                       child: RichInput(
                           document: _doc,
                           style: style.copyWith(fontFamilyFallback: [...uiFontFallback, ...emojiFamilies]),
-                          hint: 'Сообщение…',
+                          hint: hint,
                           onPaste: () => unawaited(_paste())),
                     ),
                   ),
