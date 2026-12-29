@@ -121,6 +121,7 @@ B.ui.chatlist = (function () {
       items.push({ sp: 1 });
       items.push({ l: 'Удалить', i: 'trash', d: 1, f: function () { askDelete(c); } });
     }
+    if (c.unread || c.unread_mentions) items.unshift({ l: 'Прочитать', i: 'checks', f: async function () { if (!(await B.chats.markRead(c.id))) B.toast.show('Нет связи с сервером', 'x'); } });
     try { navigator.vibrate && navigator.vibrate(10); } catch (_) {}
     B.menu.open(row, items);
   }

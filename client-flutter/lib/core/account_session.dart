@@ -1509,6 +1509,23 @@ class AccountSession extends ChangeNotifier {
     _notify();
   }
 
+  /// «Прочитать» в меню чата. У комнаты с темами непрочитанное складывается из тем — отмечается каждая.
+  /// false — нет связи, ничего не отмечено.
+  Future<bool> markChatRead(Chat chat) async {
+    if (link != LinkState.online) return false;
+    final ids = [chat.id];
+    if (chat.hasTopics) {
+      await loadTopics(chat.id); // свежий список: в тему могли написать, пока меню было открыто
+      ids.addAll((topics[chat.id] ?? const <Chat>[]).where((t) => t.unread > 0 || t.unreadMentions > 0).map((t) => t.id));
+    }
+    for (final id in ids) {
+      if (!send({'type': 'read', 'chat_id': id})) return false;
+      // Своему соединению сервер «прочитано» не повторяет — счётчик убираем сами
+      clearUnread(id);
+    }
+    return true;
+  }
+
   void _typing(Map<String, dynamic> event) {
     final chat = (event['chat_id'] as num?)?.toInt(), name = event['sender_name'] as String?;
     if (chat == null || name == null) return;

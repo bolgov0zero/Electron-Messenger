@@ -7769,6 +7769,8 @@ function showChatCtx(e, chatId) {
   const isGroup = chat?.type === 'group';
 
   // pin/delete/leave скрыты для комнат (управляются через админку)
+  const readBtn = document.getElementById('ctx-chat-read');
+  if (readBtn) readBtn.style.display = chat && chatUnreadTotal(chat) ? '' : 'none';
   const pinBtn = document.getElementById('ctx-chat-pin');
   const pinLabel = document.getElementById('ctx-chat-pin-label');
   if (pinBtn) pinBtn.style.display = isRoom ? 'none' : '';
@@ -7802,6 +7804,27 @@ async function ctxChatLeave() {
   hideChatCtx();
   if (!S.ctxChatId) return;
   await leaveGroup(S.ctxChatId);
+}
+
+// «Прочитать». У комнаты с темами непрочитанное складывается из тем — отмечается каждая
+async function ctxChatRead() {
+  hideChatCtx();
+  const chat = S.chats.find(c => c.id === S.ctxChatId);
+  if (!chat) return;
+  if (!S.ws || S.ws.readyState !== 1) { showActionToast('Нет связи с сервером'); return; }
+  const ids = [chat.id];
+  if (chat.has_topics) {
+    await loadTopics(chat.id);   // свежий список: в тему могли написать, пока меню было открыто
+    ids.push(...(S.topics[chat.id] || []).filter(s => S.unread[s.id] || S.unreadMentions[s.id]).map(s => s.id));
+  }
+  for (const id of ids) {
+    S.ws.send(JSON.stringify({ type: 'read', chat_id: id }));
+    // Своему соединению сервер «прочитано» не повторяет — счётчик убираем сами
+    S.unread[id] = 0; S.unreadMentions[id] = 0;
+  }
+  updateUnreadTotal();
+  renderChatList();
+  if (chat.has_topics && S.activeRoomId === chat.id) renderTopicsPanel(chat.id);
 }
 
 async function ctxChatPin() {

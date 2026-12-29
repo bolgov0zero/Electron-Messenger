@@ -79,6 +79,24 @@ B.chats = {
     });
     B.chats.onChanged();
   },
+  // «Прочитать». У комнаты с темами непрочитанное складывается из тем — отмечается каждая
+  markRead: async function (id) {
+    var c = B.find(id); if (!c) return false;
+    if (!B.ws.isOpen()) return false;
+    var ids = [id];
+    if (c.has_topics) {
+      await B.chats.loadTopics(id);   // свежий список: в тему могли написать, пока меню было открыто
+      (B.S.topics[id] || []).forEach(function (t) { if (t.unread || t.unread_mentions) ids.push(t.id); });
+    }
+    for (var i = 0; i < ids.length; i++) {
+      if (!B.ws.send({ type: 'read', chat_id: ids[i] })) return false;
+      // Своему соединению сервер «прочитано» не повторяет — счётчик убираем сами
+      var zero = function (o) { if (o && o.id === ids[i]) { o.unread = 0; o.unread_mentions = 0; } };
+      zero(B.find(ids[i])); (B.S.topics[id] || []).forEach(zero);
+    }
+    B.chats.onChanged();
+    return true;
+  },
   // Бейдж комнаты — сумма непрочитанного её тем. Считаем локально, сразу после изменения темы:
   // серверный агрегат сразу после «прочитано» ещё старый
   syncRoomUnread: function (roomId) {

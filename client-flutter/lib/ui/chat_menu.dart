@@ -154,7 +154,15 @@ class _ChatMenuState extends State<_ChatMenu> {
     final peerName = chat.peer(account.userId)?['display_name'] as String? ?? 'собеседника';
     final blocked = peer != null && account.blocked.contains(peer);
 
+    final unread = account.unreadOf(chat);
+    final canRead = unread.unread > 0 || unread.mentions > 0;
+    // С пунктом «Прочитать» остальные, а с ними и подменю, стоят на строку ниже
+    final shift = canRead ? 1 : 0;
     final items = <Widget>[
+      if (canRead)
+        _item(t, AppIcon.read, 'Прочитать', () => _run((host) async {
+              if (!await account.markChatRead(chat) && host.mounted) showActionToast(host, 'Нет связи с сервером');
+            })),
       // Комнатами управляет администратор: закрепить и удалить их нельзя
       if (!room)
         _item(t, AppIcon.pin, chat.pinned ? 'Открепить' : 'Закрепить', () => _run((host) async {
@@ -218,7 +226,7 @@ class _ChatMenuState extends State<_ChatMenu> {
     final left = max(_gap, min(x, window.width - _width - _gap));
     final top = max(_gap, min(y, window.height - height - _gap));
     // «Уведомления» — третий пункт (второй у комнаты); выбор срока справа, у края окна — слева
-    final muteTop = top + 5 + (room ? 1 : 2) * 35.0;
+    final muteTop = top + 5 + (shift + (room ? 1 : 2)) * 35.0;
     final flyLeft = window.width - left - _width >= _flyWidth + _gap ? left + _width - 2 : left - _flyWidth + 2;
 
     Widget card(Widget child, double width) => Container(
@@ -248,7 +256,7 @@ class _ChatMenuState extends State<_ChatMenu> {
         if (_fly == _Fly.folder)
           Positioned(
             left: flyLeft,
-            top: max(_gap, min(top + 5 + (room ? 0 : 1) * 35.0 - 7, window.height - (account.folders.length + 1) * 32 - 19 - _gap)),
+            top: max(_gap, min(top + 5 + (shift + (room ? 0 : 1)) * 35.0 - 7, window.height - (account.folders.length + 1) * 32 - 19 - _gap)),
             child: MouseRegion(
               onEnter: (_) => _flyHover(_Fly.folder, true),
               onExit: (_) => _flyHover(_Fly.folder, false),
