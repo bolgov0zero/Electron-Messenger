@@ -13,6 +13,7 @@ const https = require('https');
 const tls = require('tls');
 const crypto = require('crypto');
 const dal = require('./dal');
+const callNote = require('./callnote');
 
 const RING_MS = 45 * 1000;     // сколько звонит, пока не ответили
 const TOKEN_TTL = 6 * 3600;    // токен комнаты, секунд: хватает на любой звонок, дольше не живёт
@@ -176,12 +177,13 @@ function note(c, k, u, a) {
 }
 const other = (c, uid) => (uid === c.callerId ? c.calleeId : c.callerId);
 
-// Запись о звонке в переписке: обычное сообщение от звонящего (его видят оба, а при звонке на другой сервер оно уходит
-// через федерацию). Текст нейтральный, потому что один и тот же для обоих: «Звонок без ответа», «Видеозвонок · 2:14»
-const fmtDur = s => { const m = Math.floor(s / 60), h = Math.floor(m / 60); return (h ? h + ':' + String(m % 60).padStart(2, '0') : String(m)) + ':' + String(s % 60).padStart(2, '0'); };
-async function chatRecord(chatId, senderId, text) {
+// Запись о звонке в переписке: сообщение от звонящего с пометкой call_info (его видят оба, а при звонке на другой сервер
+// оно уходит через федерацию). Текст и пометка — callnote.js
+async function chatRecord(chatId, senderId, info) {
   try {
-    const r = await dal.run('INSERT INTO messages (chat_id, sender_id, text) VALUES (?, ?, ?)', chatId, senderId, text);
+    const note = callNote.clean(info);
+    if (!note) return;
+    const r = await dal.run('INSERT INTO messages (chat_id, sender_id, text, call_info) VALUES (?, ?, ?, ?)', chatId, senderId, callNote.textOf(note), JSON.stringify(note));
     await ws().finishMessage(r.lastInsertRowid, chatId, senderId);
     const isGroup = (await dal.get('SELECT type FROM chats WHERE id = ?', chatId))?.type === 'group';
     if (isGroup) await fedMod().onGroupMessage(r.lastInsertRowid); else await fedMod().onLocalMessage(r.lastInsertRowid);
@@ -189,9 +191,8 @@ async function chatRecord(chatId, senderId, text) {
 }
 function recordOf(c, reason, duration) {
   if (reason === 'disabled' || (c.fed && c.fed.role === 'callee')) return;   // запись делает сервер звонящего
-  const kind = c.video ? 'Видеозвонок' : 'Аудиозвонок';
-  const text = c.startedAt ? (duration >= 1 ? kind + ' · ' + fmtDur(duration) : null) : ({ declined: 'Звонок отклонён', missed: 'Звонок без ответа', cancelled: 'Звонок отменён' }[reason] || null);
-  if (text) chatRecord(c.chatId, c.callerId, text);
+  if (c.startedAt && duration < 1) return;
+  chatRecord(c.chatId, c.callerId, { video: c.video, result: c.startedAt ? 'ok' : reason, duration: c.startedAt ? duration : 0 });
 }
 
 // Журнал звонков для админки: кто, кому, когда, личный или групповой, сколько, была ли запись. Записывать звонки сервер не умеет,
@@ -430,7 +431,7 @@ async function confEnd(cf, reason) {
   if (reason !== 'disabled') {
     const real = cf.firstCaller && !cf.remote.has(cf.firstCaller) ? cf.firstCaller : (members.find(u => !cf.remote.has(u)) || null);
     logCall({ callerId: real, video: cf.video, startedAt: cf.createdAt, answered: true, duration, reason: 'group', chatId: cf.chatId, kind: 'conf', det: cf.det, members: [...cf.names.values()], peerServer: peers || null });
-    if (duration >= 3 && real && cf.firstCaller === real) chatRecord(cf.chatId, real, (cf.video ? 'Групповой видеозвонок' : 'Групповой аудиозвонок') + ' · ' + fmtDur(duration));
+    if (duration >= 3 && real && cf.firstCaller === real) chatRecord(cf.chatId, real, { video: cf.video, group: true, result: 'ok', duration });
   }
 }
 async function confLeave(userId, id, reason) {
@@ -588,7 +589,7 @@ function rcFinish(rc, reason) {
   if (reason === 'disabled' || !rc.startedAt) return;
   const duration = Math.round((Date.now() - rc.startedAt) / 1000);
   logCall({ callerId: rc.recordBy || [...rc.names.keys()][0] || null, video: rc.video, startedAt: rc.createdAt, answered: true, duration, reason: 'group', chatId: rc.chatId || null, kind: 'conf', members: [...rc.names.values()], peerServer: peerLabel(rc.peer) || null });
-  if (duration >= 3 && rc.recordBy && rc.chatId) chatRecord(rc.chatId, rc.recordBy, (rc.video ? 'Групповой видеозвонок' : 'Групповой аудиозвонок') + ' · ' + fmtDur(duration));
+  if (duration >= 3 && rc.recordBy && rc.chatId) chatRecord(rc.chatId, rc.recordBy, { video: rc.video, group: true, result: 'ok', duration });
 }
 async function remoteConfAccept(user, id) {
   const rc = remoteConfs.get(id), p = rc && rc.pending.get(user.id);
@@ -836,7 +837,7 @@ async function groupLeave(userId, id, reason) {
   logCall({ callerId: g.firstLocal || g.startedBy, video: g.video, startedAt: g.createdAt, answered: true, duration, reason: reason === 'dropped' ? 'ended' : 'group', chatId: g.chatId, kind: 'group', det: g.det, members: [...(g.names || new Map()).values()] });
   await groupTell(g, 'ended');
   // Запись в группе делает свой человек: сообщение гостя хозяин сам не рассылает
-  if (duration >= 3 && g.firstLocal) chatRecord(g.chatId, g.firstLocal, (g.video ? 'Групповой видеозвонок' : 'Групповой аудиозвонок') + ' · ' + fmtDur(duration));
+  if (duration >= 3 && g.firstLocal) chatRecord(g.chatId, g.firstLocal, { video: g.video, group: true, result: 'ok', duration });
 }
 
 // ── Идущие звонки для админки и принудительное завершение ──
@@ -1169,6 +1170,7 @@ const LOG_KEEP_DAYS = 365;
 const cleanup = () => dal.run('DELETE FROM call_log WHERE started_at < unixepoch() - ?', LOG_KEEP_DAYS * 86400).catch(e => console.warn('[Звонки] очистка журнала:', e.message));
 function init() {
   cleanup(); setInterval(cleanup, 24 * 3600 * 1000).unref();
+  callNote.markOld(dal).catch(e => console.warn('[Звонки] пометка прежних записей:', e.message));
   setInterval(() => guard().catch(e => console.warn('[Звонки] проверка комнат:', e.message)), GUARD_MS).unref();
 }
 

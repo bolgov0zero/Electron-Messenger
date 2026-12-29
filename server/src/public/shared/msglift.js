@@ -87,7 +87,7 @@
     layer.classList.add('on');
     if (shift && clone.animate) clone.animate([{ transform: `translateY(${-shift / k}px)` }, { transform: 'none' }], { duration: MOVE, easing: EASE });
 
-    const bub = row.querySelector('.msg-bubble'), br = (bub || row).getBoundingClientRect();
+    const bub = row.querySelector('.msg-bubble, .cn-box'), br = (bub || row).getBoundingClientRect();
     const bottom = Math.min(br.bottom + shift, top + showH);
     return { bubble: { left: br.left, right: br.right, top: br.top + shift, bottom }, bottom, cur: c };
   }

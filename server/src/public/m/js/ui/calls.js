@@ -45,6 +45,11 @@ B.ui.calls = (function () {
     });
   }
   B.bus.on('ws:connected', function () { init(); Calls.load().then(rehead); });
+  // Нажали на запись о звонке (callnote.js): перезваниваем тем же видом, если отсюда вообще можно позвонить
+  if (window.CallNote) CallNote.onCall = function (video, row) {
+    var page = row.closest('.page.chat'), chat = page && B.find(+page.dataset.cid);
+    if (chat && window.Calls && Calls.canCall(chat, chat.type === 'direct' && !B.isSys(chat) ? B.peerId(chat) : null)) Calls.start(chat.id, video);
+  };
   // Нажали на уведомление, когда приложение уже открыто в фоне
   B.onOpenCall = function (callId) { init(); B.S.pendingCall = callId || null; if (window.Calls) Calls.load().then(rehead); };
   ['incoming', 'accepted', 'answered', 'ended', 'group', 'prefs', 'config', 'conf', 'audio', 'link', 'quality'].forEach(function (t) { B.bus.on('ws:call_' + t, function (d) { if (window.Calls) Calls.onWs(d); }); });

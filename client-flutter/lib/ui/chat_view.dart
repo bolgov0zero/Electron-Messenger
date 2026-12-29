@@ -22,6 +22,7 @@ import '../core/uploads.dart';
 import '../platform/open_url.dart';
 import '../smoke.dart';
 import 'attachments.dart' show attImage;
+import 'call_note.dart';
 import 'call_ui.dart';
 import 'chat_row.dart' show ChatAvatar;
 import 'chat_menu.dart';
@@ -107,6 +108,8 @@ class _ChatViewState extends State<ChatView> {
   List<_Entry> _list = const [];
   // Что нужно, чтобы нарисовать копию сообщения под меню
   final _series = <int, ({Message message, bool first, bool tail})>{};
+  /// Раскрытые серии звонков: номера их записей.
+  final _openCalls = <int>{};
 
   OverlayEntry? _menu;
   final _menuKey = GlobalKey<MessageMenuState>();
@@ -441,6 +444,7 @@ class _ChatViewState extends State<ChatView> {
     conversation.restore = null;
     _split = id;
     _atBottom = false;
+    if (conversation.messages.any((m) => m.id == id && m.call != null)) _openCalls.add(id);
     _highlighted = id;
     _highlightTimer?.cancel();
     _highlightTimer = Timer(const Duration(seconds: 2), () {
@@ -544,6 +548,15 @@ class _ChatViewState extends State<ChatView> {
     _menu = null;
   }
 
+  // Карточка выше 40 точек, строка списка ниже — по этому видно, что копировать
+  Widget _callClone(Message message, bool mine, bool card) => Builder(builder: (context) {
+        final t = Tokens.of(context);
+        return DecoratedBox(
+          decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(card ? 16 : 10), border: Border.all(color: t.line)),
+          child: card ? CallCard(message: message, mine: mine) : CallLine(message: message, mine: mine),
+        );
+      });
+
   void _openMenu(Message message, String? selected) {
     if (_menu != null || message.system || message.deleted) return;
     final overlay = Overlay.of(context, rootOverlay: true);
@@ -553,9 +566,12 @@ class _ChatViewState extends State<ChatView> {
       return box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero, ancestor: space) & box.size;
     }
 
-    final panel = rectOf(context), row = rectOf(_rows[message.id]?.currentContext), bubble = rectOf(_bubbles[message.id]?.currentContext);
+    final call = message.call;
+    final bubble = rectOf(_bubbles[message.id]?.currentContext);
+    // У записи о звонке копия под меню — сама карточка или строка блока
+    final panel = rectOf(context), row = call == null ? rectOf(_rows[message.id]?.currentContext) : bubble;
     final series = _series[message.id];
-    if (panel == null || row == null || bubble == null || series == null) return;
+    if (panel == null || row == null || bubble == null || (series == null && call == null)) return;
 
     final mine = message.senderId == account.userId;
     final chat = widget.chat;
@@ -579,24 +595,26 @@ class _ChatViewState extends State<ChatView> {
       row: row,
       bubble: bubble,
       mine: mine,
-      clone: MessageRow(
-        account: account,
-        message: series.message,
-        mine: mine,
-        first: series.first,
-        tail: series.tail,
-        group: chat.type != 'direct',
-        mentions: _mentionColors(),
-      ),
+      clone: series == null || call != null
+          ? _callClone(message, mine, row.height > 40)
+          : MessageRow(
+              account: account,
+              message: series.message,
+              mine: mine,
+              first: series.first,
+              tail: series.tail,
+              group: chat.type != 'direct',
+              mentions: _mentionColors(),
+            ),
       actions: [
         item('Ответить', AppIcon.reply, () => conversation.setReply(message)),
         if (quote.isNotEmpty && !chat.secret) item('Цитировать', AppIcon.quote, () => conversation.setReply(message, quote: quote)),
-        if (!chat.secret) item('Переслать', AppIcon.forward, () => unawaited(_forward(message))),
+        if (!chat.secret && call == null) item('Переслать', AppIcon.forward, () => unawaited(_forward(message))),
         item('Скопировать', AppIcon.copy, () => unawaited(Clipboard.setData(ClipboardData(text: _copyText(message))))),
       ],
       pinActions: [
         item(pinned ? 'Открепить' : 'Закрепить', AppIcon.pin, () => offline(pinned ? account.unpin(message.id) : account.pin(message.id))),
-        if (canEdit) item('Изменить', AppIcon.edit, () => conversation.setEditing(message)),
+        if (canEdit && call == null) item('Изменить', AppIcon.edit, () => conversation.setEditing(message)),
       ],
       dangerActions: [if (mine) item('Удалить', AppIcon.trash, () => unawaited(_delete(message)), danger: true)],
       read: mine
@@ -930,6 +948,18 @@ class _ChatViewState extends State<ChatView> {
         entries.add(_Entry(const DividerPill('Непрочитанные сообщения', unread: true), message: m, day: day));
         previous = null;
       }
+      if (m.call != null && i < conversation.messages.length) {
+        final run = [m];
+        while (i + 1 < conversation.messages.length) {
+          final next = all[i + 1];
+          if (next.call == null || !next.sameDay(m) || next.id == conversation.firstUnreadId) break;
+          run.add(next);
+          i++;
+        }
+        entries.add(_callEntry(run, day));
+        previous = run.last;
+        continue;
+      }
       final first = !m.follows(previous);
       final tail = i + 1 >= all.length || !all[i + 1].follows(m);
       final waiting = i >= conversation.messages.length ? pending.keys.elementAt(i - conversation.messages.length) : null;
@@ -966,6 +996,37 @@ class _ChatViewState extends State<ChatView> {
       previous = m;
     }
     return entries;
+  }
+
+  // Звонки подряд — один блок. Пока он свёрнут, лента находит его по последней записи, раскрытый — по строкам
+  _Entry _callEntry(List<Message> run, DateTime day) {
+    final last = run.last;
+    final open = run.length > 1 && run.any((m) => _openCalls.contains(m.id));
+    final canCall = account.calls.canCall(widget.chat);
+    final since = _arrivals[_key(last, null)];
+    final Widget block = CallBlock(
+      calls: run,
+      myId: account.userId,
+      open: open,
+      onToggle: () => setState(() {
+        final ids = run.map((m) => m.id);
+        open ? _openCalls.removeAll(ids) : _openCalls.addAll(ids);
+      }),
+      onCall: canCall ? (video) => unawaited(account.calls.start(widget.chat.id, video)) : null,
+      onMenu: (m) => _openMenu(m, null),
+      rowKey: (m) => _rows.putIfAbsent(m.id, GlobalKey.new),
+      cardKey: (m) => _bubbles.putIfAbsent(m.id, GlobalKey.new),
+      highlighted: _highlighted,
+      hidden: _menuFor,
+    );
+    return _Entry(
+      KeyedSubtree(
+        key: open ? ValueKey('calls-${run.first.id}') : _rows.putIfAbsent(last.id, GlobalKey.new),
+        child: since == null ? block : Arrive(since: since, child: block),
+      ),
+      message: last,
+      day: day,
+    );
   }
 
   // Клик по шапке (openProfile / openGroupInfo): у темы, приглашения и служебного чата окна нет

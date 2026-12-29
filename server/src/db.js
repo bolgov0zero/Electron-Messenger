@@ -864,6 +864,7 @@ tryAlter('ALTER TABLE messages ADD COLUMN hide_dk INTEGER');   // уведомл
 tryAlter('ALTER TABLE messages ADD COLUMN reply_quote TEXT');
 // Сервер получателя не принял сообщение: причина отказа; у остальных NULL (federation.js, recvReject)
 tryAlter('ALTER TABLE messages ADD COLUMN undelivered TEXT');
+tryAlter('ALTER TABLE messages ADD COLUMN call_info TEXT');     // пометка записи о звонке (callnote.js); PostgreSQL — migrations/pg/025
 // Боты удалённых вебхуков больше не участники чатов; их сообщения и учётные записи остаются
 db.exec("DELETE FROM chat_members WHERE user_id IN (SELECT id FROM users WHERE is_bot = 1 AND substr(username, 1, 4) = 'bot_' AND id NOT IN (SELECT user_id FROM webhooks))");
 

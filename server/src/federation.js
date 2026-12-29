@@ -24,6 +24,9 @@ const { WebSocketServer, WebSocket } = require('ws');
 const dal = require('./dal');
 const spaces = require('./spaces');
 const gifLib = require('./gif');
+const callNote = require('./callnote');
+// Пометка записи о звонке с другого сервера — только известные поля
+const callJson = x => { const c = callNote.clean(x); return c ? JSON.stringify(c) : null; };
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', '..', 'chat_db', 'chat.db');
 const FILES_DIR = path.join(path.dirname(DB_PATH), 'files');
@@ -877,7 +880,7 @@ async function onLocalMessage(msgId) {
   let fwd = null;
   try { const f = m.forward_data ? JSON.parse(m.forward_data) : null; if (f) fwd = describeFwd(f); } catch {}
   const reply = m.reply_to_id ? (await dal.get('SELECT fed_uid FROM messages WHERE id = ?', m.reply_to_id))?.fed_uid || null : null;
-  await enqueue(ps.peer.id, { k: 'msg', uid, from: u.username, to: ps.shadow.fed_login, name: u.display_name, av: avatarVersion(m.sender_id), text: m.text, ts: m.sent_at, reply, fwd, att });
+  await enqueue(ps.peer.id, { k: 'msg', uid, from: u.username, to: ps.shadow.fed_login, name: u.display_name, av: avatarVersion(m.sender_id), text: m.text, ts: m.sent_at, reply, fwd, att, call: callNote.parse(m.call_info) || undefined });
 }
 async function msgPeer(m) { return await peerAndShadowOfChat(m.chat_id, m.sender_id || 0); }
 const isGroupChat = async chatId => { const t = (await dal.get('SELECT type FROM chats WHERE id = ?', chatId))?.type; return t === 'group' || t === 'room'; };
@@ -1024,7 +1027,7 @@ async function recvMessage(peer, ev) {
   const ts = Math.min(Math.floor(Number(ev.ts)) || Math.floor(Date.now() / 1000), Math.floor(Date.now() / 1000));
   const online = wsm().hasOpenConnection(local.id);
   const msgId = await dal.tx(() => (async () => {
-    const r = await dal.run('INSERT INTO messages (chat_id, sender_id, text, sent_at, reply_to_id, attachment, forward_data, fed_uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', chatId, shadow.id, text, ts, replyTo, attachment ? JSON.stringify(attachment) : null, fwdJson, uid);
+    const r = await dal.run('INSERT INTO messages (chat_id, sender_id, text, sent_at, reply_to_id, attachment, forward_data, fed_uid, call_info) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', chatId, shadow.id, text, ts, replyTo, attachment ? JSON.stringify(attachment) : null, fwdJson, uid, callJson(ev.call));
     if (online) await require('./statusmarks').delivered(chatId, [local.id], r.lastInsertRowid);
     return r.lastInsertRowid;
   })());
@@ -1481,5 +1484,5 @@ module.exports = {
   setShadowTag, lookupRemote, peerOfUser, peerByInstance, realPeerByInstance, ownVersion, peerRow, clearVirtualRow, endVirtual, virtualTick, isOnline,
   onLocalMessage, onGroupMessage, onPin, onEdit, onDelete, onReact, onStatus, onTyping, onPresence, onProfile, onContactAdded, onContactRemoved, afterContactChange,
   // для fedgroups.js
-  enqueue, sendLive, rpc, directChat, ensureDirect, fetchFile, isRelatedTo: isRelated, ensureShadow, remoteUser, shadowByAddr: shadowRow, findLocalUser, avatarVersion, receiveAttachment, receiveAttachments, describeAtt, describeFwd, removeMessageFiles,
+  enqueue, sendLive, rpc, directChat, ensureDirect, fetchFile, isRelatedTo: isRelated, ensureShadow, remoteUser, shadowByAddr: shadowRow, findLocalUser, avatarVersion, receiveAttachment, receiveAttachments, describeAtt, describeFwd, removeMessageFiles, callJson,
 };

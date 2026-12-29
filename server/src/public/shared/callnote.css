@@ -1,0 +1,39 @@
+/* Записи о звонках (callnote.js). Общие для веб- и мобильной версии */
+[data-cn] .cn-box {
+  width: min(300px, 100%); margin: 0 auto; box-sizing: border-box; overflow: hidden;
+  background: var(--side-bg, var(--card)); border: solid var(--border, rgba(127,127,127,.18)); border-width: 0 1px;
+}
+[data-cn].cn-top .cn-box { margin-top: 3px; border-top-width: 1px; border-radius: 16px 16px 0 0; }
+[data-cn].cn-bottom .cn-box { margin-bottom: 3px; border-bottom-width: 1px; border-radius: 0 0 16px 16px; }
+[data-cn].cn-top.cn-bottom .cn-box { border-radius: 16px; }
+[data-cn].cn-shut { height: 0 !important; min-height: 0 !important; margin: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; overflow: hidden; visibility: hidden; }
+/* Стили кнопок не зависят от блока: в мобильной версии меню поднимает копию одной строки */
+button.cn-card, button.cn-head, button.cn-line { box-sizing: border-box; background: var(--side-bg, var(--card)); border-radius: 14px; }
+.cn-box button.cn-card, .cn-box button.cn-head, .cn-box button.cn-line { border-radius: 0; background: none; }
+button.cn-card, button.cn-head, button.cn-line { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0; border: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+@media (hover: hover) { .cn-box .cn-main button:hover { background: var(--surf2); } }
+.cn-card, .cn-head { padding: 8px 12px; }
+.cn-line { padding: 6px 12px 6px 16px; }
+.cn-open .cn-head { border-bottom: 1px solid var(--border, rgba(127,127,127,.18)) !important; }
+.cn-ic { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-ink, var(--accent)); }
+.cn-ic svg { width: 15px; height: 15px; color: inherit; }
+.cn-ic.cn-bad { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); }
+.cn-txt { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cn-t { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; line-height: 19px; }
+.cn-s { display: block; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; font-size: 12px; line-height: 16px; opacity: .66; }
+button.cn-card.cn-red .cn-t { color: var(--danger); }
+button.cn-line { font-size: 12.5px; line-height: 17px; color: var(--text2); }
+button.cn-line.cn-red { color: var(--danger); }
+.cn-dir { width: 13px; height: 13px; flex: none; color: inherit; }
+.cn-time { flex: none; font-size: 11px; opacity: .6; }
+.cn-box .cn-chev { width: 18px; height: 18px; flex: none; color: var(--text2); transition: transform .18s; }
+.cn-open .cn-chev { transform: rotate(180deg); }
+.cn-box .reactions { margin: 0; padding: 0 12px 6px; }
+.msg-highlight .cn-box { animation: cnFlash 1.9s ease; }
+@keyframes cnFlash { 0%, 60% { background: var(--accent-soft, rgba(41,214,184,.2)); } }
+
+/* Строка записи в ленте: без отступов между звеньями одного блока */
+.irc-msg.call-row { display: block; padding: 0 12px; }
+.mg.call-row .mrow { display: block; margin: 0; }
+.mrow.hl .cn-box { animation: cnFlash 1.9s ease; }
+.day-group > .irc-msg.call-row:not(.cn-top) { margin-top: -4px !important; }   /* зазор ленты внутри блока не нужен */

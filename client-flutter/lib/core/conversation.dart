@@ -11,6 +11,9 @@ const groupWindowSeconds = 60;
 
 typedef Reaction = ({String emoji, int count, Set<int> users});
 
+/// Пометка записи о звонке (server/src/callnote.js): result — ok, cancelled, declined или missed.
+typedef CallInfo = ({bool video, bool group, String result, int duration});
+
 /// Место в ленте: первое видимое сообщение и насколько его верх ниже верха ленты.
 typedef FeedPlace = ({int id, double offset});
 
@@ -32,6 +35,13 @@ class Message {
   String? get undelivered => deleted ? null : json['undelivered'] as String?;
   bool get system => json['sender_username'] == '__system__' && !deleted;
   String? get systemKind => json['system_kind'] as String?;
+
+  /// Это запись о звонке: рисуется блоком, а не пузырём. null — обычное сообщение.
+  CallInfo? get call {
+    final c = json['call'];
+    if (deleted || c is! Map) return null;
+    return (video: flag(c['video']), group: flag(c['group']), result: '${c['result']}', duration: (c['duration'] as num?)?.toInt() ?? 0);
+  }
   int? get replyTo => (json['reply_to_id'] as num?)?.toInt();
   String? get clientId => json['client_id'] as String?;
   Map<String, dynamic>? get status => json['status'] as Map<String, dynamic>?;
@@ -67,7 +77,7 @@ class Message {
 
   /// Продолжает ли серию предыдущего сообщения.
   bool follows(Message? previous) =>
-      previous != null && !system && !previous.system && previous.senderId == senderId && sameDay(previous) && (sentAt - previous.sentAt).abs() < groupWindowSeconds;
+      previous != null && !system && !previous.system && call == null && previous.call == null && previous.senderId == senderId && sameDay(previous) && (sentAt - previous.sentAt).abs() < groupWindowSeconds;
 }
 
 class Conversation extends ChangeNotifier {

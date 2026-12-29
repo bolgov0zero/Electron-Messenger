@@ -57,6 +57,8 @@ function sanitizeHtml(input, max = 4096) {
 // в пузыре, но в цитате ответа на них текст вставляется как ботовый — поэтому цитату чистим и для них.
 const LIMIT = 65536;   // уже очищенный текст длиннее исходного (экранирование), обрезать его нельзя
 function safeMessage(m) {
+  // Пометка записи о звонке уходит приложениям разобранной: call: { video, group, result, duration }
+  if (m.call_info !== undefined) { if (!m.deleted && m.call_info) m.call = require('./callnote').parse(m.call_info) || undefined; delete m.call_info; }
   // У удалённых прежними версиями в базе остались пересылка и превью: наружу их не отдаём
   if (m.deleted) { m.forward_data = null; m.link_preview = null; m.reply_quote = null; }
   if (m.sender_is_bot && m.sender_username !== '__system__' && m.text) m.text = sanitizeHtml(m.text, LIMIT);

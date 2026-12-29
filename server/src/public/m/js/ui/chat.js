@@ -166,6 +166,8 @@ B.ui.chat = (function () {
     if (B.S.secretChatIds.has(m.chat_id)) m = B.secret.display(m);
     var mine = m.sender_id === B.S.user.id;
     if (m.sender_username === '__system__' && !m.deleted) return '<div class="sys" data-mid="' + m.id + '"><span class="glass">' + esc(m.text) + ' · ' + B.fmt.time(m.sent_at) + '</span></div>';
+    // Запись о звонке (callnote.js): блок вместо пузыря
+    if (window.CallNote && CallNote.of(m)) return '<div class="mg call-row" data-mid="' + m.id + '"' + CallNote.attr(m, mine) + '><div class="mrow" data-mid="' + m.id + '">' + CallNote.box(reactions(m)) + '<span class="swi">' + I('reply') + '</span></div></div>';
     var groupish = chat && (chat.type === 'group' || chat.type === 'room');
     var h = '<div class="mg" data-mid="' + m.id + '">';
     // Имя отправителя — первой строкой внутри пузыря; у удалённого сообщения и у смайла без пузыря остаётся над строкой
@@ -221,7 +223,7 @@ B.ui.chat = (function () {
     cache.forEach(function (m, i) {
       var day = new Date(m.sent_at * 1000).toDateString();
       if (!cur || cur.day !== day) { cur = { day: day, items: [{ key: 'd', html: '<div class="day"><span class="glass">' + B.fmt.daySep(m.sent_at) + '</span></div>' }] }; groups.push(cur); }
-      var same = function (o) { return !!o && o.sender_id === m.sender_id && Math.abs(o.sent_at - m.sent_at) < GROUP_WINDOW && new Date(o.sent_at * 1000).toDateString() === day && !(o.sender_username === '__system__') && !(m.sender_username === '__system__'); };
+      var same = function (o) { return !!o && !o.call && !m.call && o.sender_id === m.sender_id && Math.abs(o.sent_at - m.sent_at) < GROUP_WINDOW && new Date(o.sent_at * 1000).toDateString() === day && !(o.sender_username === '__system__') && !(m.sender_username === '__system__'); };
       if (i === divIdx) cur.items.push({ key: 'u', html: '<div class="unrd" id="unrd"><span class="glass">Новые сообщения</span></div>' });
       var first = !same(cache[i - 1]) || i === divIdx, last = !same(cache[i + 1]) || (i + 1) === divIdx;
       cur.items.push({ key: 'm' + (m._cid || m.id), html: bubble(m, chat, { first: first, last: last }) });
@@ -254,6 +256,7 @@ B.ui.chat = (function () {
       place(box, el, prev); syncItems(el, g.items); prev = el;
     });
     Object.keys(have).forEach(function (k) { have[k].remove(); });
+    if (window.CallNote) CallNote.reflow(box);
   }
 
   // ── страница ──
@@ -508,13 +511,14 @@ B.ui.chat = (function () {
     jumping = requestAnimationFrame(step);
   }
   function flash(row) {
-    var b = row && row.querySelector('.bub'); if (!b) return;
+    var b = row && row.querySelector('.bub, .cn-box'); if (!b) return;
     row.classList.remove('hl'); void row.offsetWidth; row.classList.add('hl');
     clearTimeout(row._flashT); row._flashT = setTimeout(function () { row.classList.remove('hl'); }, 1900);
   }
   function jump(el, id) {
     var row = el.querySelector('.mrow[data-mid="' + id + '"]');
     if (!row) { B.msgs.open(+el.dataset.cid, id); return; }   // сообщение глубоко в истории: открываем окно вокруг него
+    if (window.CallNote) CallNote.open(row.closest('[data-cn]'));   // запись внутри свёрнутой серии звонков
     row.scrollIntoView({ block: 'center', behavior: 'smooth' }); flash(row);
   }
 
@@ -526,9 +530,9 @@ B.ui.chat = (function () {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       var row = e.target.closest('.mrow'); if (!row || e.target.closest('input,textarea,[contenteditable],.agt,.vwrap,.file,a')) return;
       if ((e.clientX - phone.getBoundingClientRect().left) / sc < 24) return;   // у левого края — свайп «назад»
-      var bub = e.target.closest('.bub') || e.target.closest('[data-big]');
+      var bub = e.target.closest('.bub') || e.target.closest('[data-big]') || e.target.closest('.cn-card, .cn-line');
       G = { id: e.pointerId, x: e.clientX, y: e.clientY, row: row, mode: null, tx: 0 };
-      if (bub) G.lp = setTimeout(function () { if (G && !G.mode) { G.mode = 'lp'; B.ui.msgmenu.open(el, row, bub); } }, 430);
+      if (bub) G.lp = setTimeout(function () { if (G && !G.mode) { G.mode = 'lp'; if (window.CallNote) CallNote.swallow(); B.ui.msgmenu.open(el, row, bub); } }, 430);
     });
     box.addEventListener('pointermove', function (e) {
       if (!G || e.pointerId !== G.id) return;
@@ -602,6 +606,7 @@ B.ui.chat = (function () {
     var scr = $('.scroll', el);
     if (d.aroundId) {
       var row = $('.mrow[data-mid="' + d.aroundId + '"]', el);
+      if (row && window.CallNote) CallNote.open(row.closest('[data-cn]'));
       if (row) { row.scrollIntoView({ block: 'center' }); setTimeout(function () { flash(row); }, 320); } else scr.scrollTop = scr.scrollHeight;
     } else {
       var u = d.bottom ? null : $('#unrd', el);

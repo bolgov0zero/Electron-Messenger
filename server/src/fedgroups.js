@@ -20,6 +20,7 @@ const path = require('path');
 const dal = require('./dal');
 const spaces = require('./spaces');
 const gifLib = require('./gif');
+const callNote = require('./callnote');
 
 const PROTO = 2;
 const ID_RE = /^[a-z0-9][a-z0-9._-]{1,31}$/;
@@ -163,6 +164,8 @@ async function msgEvent(m, gidOf) {
     else if (a?.gif) att = { gif: a.gif };
   } catch {}
   if (att) ev.att = att;
+  const call = callNote.parse(m.call_info);
+  if (call) ev.call = call;
   try { const f = m.forward_data ? JSON.parse(m.forward_data) : null; if (f) ev.fwd = F().describeFwd(f); } catch {}
   if (m.reply_to_id) ev.reply = (await dal.get('SELECT fed_uid FROM messages WHERE id = ?', m.reply_to_id))?.fed_uid || null;
   const men = await mentionList(m);
@@ -299,7 +302,7 @@ async function recvMsg(peer, ev) {
   const ts = Math.min(Math.floor(Number(ev.ts)) || now, now);
   const targets = (await realLocalMembers(chat.id)).filter(id => id !== sender.id);
   const msgId = await dal.tx(() => (async () => {
-    const r = await dal.run('INSERT INTO messages (chat_id, sender_id, text, sent_at, reply_to_id, attachment, forward_data, fed_uid, system_kind, mentions, fed_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', chat.id, sender.id, text, ts, replyTo, attachment ? JSON.stringify(attachment) : null, fwdJson, uid, sys, mm.json, seq);
+    const r = await dal.run('INSERT INTO messages (chat_id, sender_id, text, sent_at, reply_to_id, attachment, forward_data, fed_uid, system_kind, mentions, fed_seq, call_info) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', chat.id, sender.id, text, ts, replyTo, attachment ? JSON.stringify(attachment) : null, fwdJson, uid, sys, mm.json, seq, F().callJson(ev.call));
     await require('./statusmarks').delivered(chat.id, targets.filter(id => wsm().hasOpenConnection(id)), r.lastInsertRowid);
     return r.lastInsertRowid;
   })());

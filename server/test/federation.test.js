@@ -78,8 +78,11 @@ test('отказ другого сервера не стирает сообще�
   assert.equal(page.messages.find(m => m.id === row.id).undelivered, 'blocked');
   // сняли блокировку — «Повторить» доставляет то же самое сообщение
   ok(await b.api(bob.token, 'DELETE', `/blocks/${alicesShadow}`));
+  // пометка записи о звонке уходит вместе с сообщением (повторная отправка читает строку заново)
+  a.db.prepare('UPDATE messages SET call_info = ? WHERE id = ?').run(JSON.stringify({ video: true, group: false, result: 'ok', duration: 65, чужое: 1 }), row.id);
   wa.send(JSON.stringify({ type: 'resend_message', message_id: row.id }));
   assert.ok(await until(() => rowOf(b, 'жалко потерять'), 8000), 'повтор не дошёл');
+  assert.deepEqual(JSON.parse(rowOf(b, 'жалко потерять').call_info), { video: true, group: false, result: 'ok', duration: 65 });
   assert.equal(rowOf(a, 'жалко потерять').undelivered, null);
   assert.equal(a.db.prepare("SELECT COUNT(*) c FROM messages WHERE text = 'жалко потерять'").get().c, 1, 'без копий');
   wa.off('message', watch);

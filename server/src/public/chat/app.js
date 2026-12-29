@@ -2827,9 +2827,10 @@ const LONG_PRESS_SLOP = 10;  // палец всегда дрожит: раньш
 document.addEventListener('touchstart', e => {
   const touch = e.touches[0];
   _lpX = touch.clientX; _lpY = touch.clientY;
-  const msgEl = e.target.closest('[data-msg-id]');
+  const msgEl = e.target.closest('.cn-head') ? null : e.target.closest('[data-msg-id]');
   if (msgEl) {
     _longPressTimer = setTimeout(() => {
+      window.CallNote?.swallow();
       const msgId = parseInt(msgEl.dataset.msgId);
       const sentAt = parseInt(msgEl.dataset.sentAt || '0');
       const isMine = parseInt(msgEl.dataset.senderId) === S.user?.id;
@@ -3033,6 +3034,7 @@ function insertUnreadDivider(firstUnreadId) {
   div.dataset.anchor = '1';
   div.innerHTML = '<span>Непрочитанные сообщения</span>';
   el.parentNode.insertBefore(div, el);
+  window.CallNote?.reflow(el.parentNode);
   return div;
 }
 
@@ -3042,7 +3044,9 @@ function dropUnreadDivider(readOnly) {
   if (!div) return;
   // readOnly: только если «прочитано» уже дошло до первого сообщения под плашкой
   if (readOnly && !((_readSent[S.activeChatId] || 0) >= Number(div.nextElementSibling?.dataset.msgId))) return;
+  const feed = div.parentNode;
   div.remove();
+  window.CallNote?.reflow(feed);
 }
 
 // ── ЯКОРЬ ЛЕНТЫ ──
@@ -4230,14 +4234,15 @@ function renderMsg(m, isChatGroup, grouped = false, isLast = true) {
 function reflowSeries(fromEl) {   // fromEl — менялось только это сообщение и ниже: выше не пересчитываем
   const container = document.getElementById('messages');
   if (!container) return;
+  window.CallNote?.reflow(container);
   const msgs = [...container.querySelectorAll('.irc-msg[data-msg-id]')]
-    .filter(el => el.querySelector('.msg-bubble'));
+    .filter(el => el.querySelector('.msg-bubble') || el.dataset.cn);
   const from = fromEl ? Math.max(0, msgs.indexOf(fromEl) - 2) : 0;
   const each = fn => { for (let i = from; i < msgs.length; i++) fn(msgs[i], i); };
   each((el, i) => {
     const sid = el.dataset.senderId, at = Number(el.dataset.sentAt);
     const day = el.closest('.day-group');
-    const sameSeries = (other) => !!other && other.dataset.senderId === sid
+    const sameSeries = (other) => !!other && !other.dataset.cn && !el.dataset.cn && other.dataset.senderId === sid
       && Math.abs(Number(other.dataset.sentAt) - at) < GROUP_WINDOW_SEC
       && other.closest('.day-group') === day;
     el.classList.toggle('irc-first', !sameSeries(msgs[i - 1]));
@@ -4333,6 +4338,12 @@ function renderMsgIRC(m, isFirst = true, isTail = true, isChatGroup = true) {
   const mine = m.sender_id===S.user.id;
   const time = fmtTime(m.sent_at);
   const isDeleted = m.deleted;
+
+  // Запись о звонке (callnote.js): текст сообщения остаётся скрытым — для «Копировать»
+  if (window.CallNote && CallNote.of(m)) {
+    return `<div class="irc-msg call-row" data-msg-id="${m.id}" data-sender-id="${m.sender_id}" data-sent-at="${m.sent_at}"${mine ? ' data-mine="1"' : ''}${CallNote.attr(m, mine)}
+      data-on-contextmenu="${actName('contextmenu', 'showCtxMenu')}" data-a-contextmenu="${esc(JSON.stringify(['__event', m.id, m.sent_at, mine]))}">${CallNote.box(`${renderReactions(m.id)}<div class="irc-text" hidden>${esc(m.text)}</div>`)}</div>`;
+  }
 
   if (isSystem && !isDeleted) {
     // Изменение состава группы/комнаты — не объявление (без колокольчика):
@@ -5362,9 +5373,10 @@ function showCtxMenu(e, msgId, sentAt, isMine) {
   const menu = document.getElementById('ctx-menu');
   document.getElementById('ctx-quote-btn').style.display = _qs ? '' : 'none';
   document.getElementById('ctx-reply-btn').style.display = '';
-  document.getElementById('ctx-forward-btn').style.display = S.secretChatIds.has(S.activeChatId) ? 'none' : '';
+  const isCall = !!document.querySelector(`.irc-msg[data-msg-id="${msgId}"][data-cn]`);
+  document.getElementById('ctx-forward-btn').style.display = S.secretChatIds.has(S.activeChatId) || isCall ? 'none' : '';
   document.getElementById('ctx-copy-btn').style.display = '';
-  document.getElementById('ctx-edit-btn').style.display = (isMine && S.ctx.canEdit && !S.secretChatIds.has(S.activeChatId)) ? '' : 'none';
+  document.getElementById('ctx-edit-btn').style.display = (isMine && S.ctx.canEdit && !S.secretChatIds.has(S.activeChatId) && !isCall) ? '' : 'none';
   document.getElementById('ctx-delete-btn').style.display = isMine ? '' : 'none';
   const _cap = document.getElementById('ctx-cap');
   if (_cap) {
@@ -6162,6 +6174,7 @@ function scrollToMsg(msgId, force = false, loaded = false) {
     el = rows.find(r => +r.dataset.msgId > msgId) || rows[rows.length - 1];
     if (!el) return;
   }
+  window.CallNote?.open(el);
   releaseAnchor(); releaseStick();   // свой переход не должен перебиваться удержанием
   const msgs = document.getElementById('messages');
   const rect = el.getBoundingClientRect();
@@ -6473,7 +6486,8 @@ function applyReactions(message_id, counts) {
         // Реакции лежат внутри пузыря, перед отметкой времени. Смайл без пузыря (.emoji-msg) держит их
         // отдельной строкой под .bubble-row, как при полной отрисовке в renderMsgIRC.
         const bubble = msgEl.classList.contains('emoji-msg') ? null : msgEl.querySelector('.msg-bubble');
-        if (bubble) {
+        if (msgEl.dataset.cn) msgEl.querySelector('.cn-box').insertAdjacentHTML('beforeend', reactionsHtml);
+        else if (bubble) {
           const meta = bubble.querySelector(':scope > .irc-meta');
           if (meta) meta.insertAdjacentHTML('beforebegin', reactionsHtml); else bubble.insertAdjacentHTML('beforeend', reactionsHtml);
         } else {
@@ -8156,6 +8170,10 @@ function initCalls() {
   if (!window.Calls) return;
   if (!_callsInit) {
     _callsInit = true;
+    if (window.CallNote) CallNote.onCall = video => {
+      const chat = S.chats.find(c => c.id === S.activeChatId);
+      if (chat && Calls.canCall(chat, getPeerUserId(chat))) Calls.start(chat.id, video);
+    };
     Calls.init({
       mobile: false,
       api: (m, p, b) => api(m, p, b),

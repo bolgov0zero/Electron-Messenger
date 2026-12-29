@@ -14,12 +14,12 @@ B.ui.msgmenu = (function () {
     if (!chat || !m || m.deleted || m._optimistic) return;
     hideKb();
     var mine = m.sender_id === B.S.user.id, secret = B.S.secretChatIds.has(chat.id);
-    var canEdit = !secret && mine && m.text && (Date.now() / 1000 - m.sent_at) < (B.S.editLimit || 120);
+    var canEdit = !secret && mine && !m.call && m.text && (Date.now() / 1000 - m.sent_at) < (B.S.editLimit || 120);
     var locked = B.msgs.locked(chat);
     var pinnable = !secret && !chat.parent_id && B.pins && B.pins.can(chat);
     var items = [
       !locked && { l: 'Ответить', i: 'reply', f: function () { B.ui.composer.reply(el, m); } },
-      !secret && { l: 'Переслать', i: 'fwd', f: function () { forwardSheet(m); } },
+      !secret && !m.call && { l: 'Переслать', i: 'fwd', f: function () { forwardSheet(m); } },
       m.text && { l: 'Копировать', i: 'copy', f: function () { copy(m.sender_is_bot ? Fmt.botText(m.text, true) : Fmt.plain(m.text)); } },
       canEdit && !locked && { l: 'Изменить', i: 'pen', f: function () { B.ui.composer.edit(el, m); } },
       pinnable && { l: B.pins.isPinned(chat, m) ? 'Открепить' : 'Закрепить', i: 'pin', f: function () { B.pins.toggle(chat, m); } },

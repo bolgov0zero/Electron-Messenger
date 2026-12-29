@@ -483,4 +483,37 @@ void main() {
     expect(tester.getSize(menu).width, greaterThan(192));
     expect(tester.getTopRight(menu).dx, lessThanOrEqualTo(694));
   });
+
+  Map<String, dynamic> call(int id, int sender, String result, {int duration = 0, bool video = true, required int at}) =>
+      message(id, sender, 'текст записи $id', at: at)..['call'] = {'video': video, 'group': false, 'result': result, 'duration': duration};
+
+  testWidgets('звонки подряд сворачиваются в один блок и раскрываются; записи не пузыри', (tester) async {
+    final t = DateTime(2026, 12, 29, 17, 30).millisecondsSinceEpoch ~/ 1000;
+    await show(tester, history: [
+      message(1, 2, 'созвонимся?', at: t),
+      call(2, me, 'ok', duration: 65, at: t + 120),
+      call(3, me, 'cancelled', at: t + 130),
+      call(4, me, 'ok', duration: 60, at: t + 240),
+      message(5, 2, 'слышно', at: t + 300),
+      call(6, 2, 'missed', video: false, at: t + 360),
+    ]);
+    expect(find.textContaining('текст записи', findRichText: true), findsNothing);
+    expect(find.text('Звонки: 3'), findsOneWidget);
+    expect(find.text('17:32–17:34 · разговор 2 мин 5 с'), findsOneWidget);
+    expect(find.text('Пропущенный аудиозвонок'), findsOneWidget);
+    expect(find.text('17:36 · перезвонить'), findsOneWidget);
+    expect(find.text('Отменённый видеозвонок'), findsNothing);
+
+    await click(tester, find.text('Звонки: 3'));
+    await tester.pumpAndSettle();
+    expect(find.text('Исходящий видеозвонок · 1:05'), findsOneWidget);
+    expect(find.text('Отменённый видеозвонок'), findsOneWidget);
+
+    await click(tester, find.text('Отменённый видеозвонок'), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    final menu = find.byType(MessageMenu);
+    expect(find.descendant(of: menu, matching: find.text('Удалить')), findsOneWidget);
+    expect(find.descendant(of: menu, matching: find.text('Изменить')), findsNothing);
+    expect(find.descendant(of: menu, matching: find.text('Переслать')), findsNothing);
+  });
 }
