@@ -31,7 +31,7 @@ SafeDecrypt electronDecrypt(Directory from, {void Function(String)? log}) {
         }
         return await decryptChromiumGcm(data, key!);
       } catch (e) {
-        log?.call('перенос из Electron: $e');
+        log?.call('ОШИБКА · Перенос: Секреты Electron не прочитаны: $e');
         return null;
       }
     };
@@ -43,7 +43,7 @@ SafeDecrypt electronDecrypt(Directory from, {void Function(String)? log}) {
       if (Platform.isMacOS) return await const MethodChannel('app/keychain').invokeMethod<String>('electron');
       return await secretServicePassword({'application': 'electron'});
     } catch (e) {
-      log?.call('перенос из Electron: связка ключей: $e');
+      log?.call('ОШИБКА · Перенос: Связка ключей недоступна: $e');
       return null;
     }
   }

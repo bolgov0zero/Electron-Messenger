@@ -23,14 +23,14 @@ Future<bool> cleanElectronData(Directory dir, {void Function(String message)? lo
       } on FileSystemException catch (e) {
         // Занят ещё не закрывшимся прежним клиентом — уберём при следующем запуске
         clean = false;
-        log?.call('уборка: ${_name(entity)} не удалён: ${e.message}');
+        log?.call('Перенос: Уборка — ${_name(entity)} не удалён: ${e.message}');
       }
     }
   } on FileSystemException catch (e) {
-    log?.call('уборка: папка прежнего клиента не прочитана: ${e.message}');
+    log?.call('Перенос: Уборка — папка прежнего клиента не прочитана: ${e.message}');
     return false;
   }
-  if (removed > 0) log?.call('уборка: из папки прежнего клиента удалено: $removed');
+  if (removed > 0) log?.call('Перенос: Уборка — из папки прежнего клиента удалено: $removed');
   return clean;
 }
 
@@ -67,7 +67,7 @@ Future<int> cleanBundle(Directory contents, {required String executable, void Fu
         await entity.delete(recursive: true);
         removed++;
       } on FileSystemException catch (e) {
-        log?.call('уборка: $path не удалён: ${e.message}');
+        log?.call('Перенос: Уборка — $path не удалён: ${e.message}');
       }
     }
   }
@@ -75,8 +75,8 @@ Future<int> cleanBundle(Directory contents, {required String executable, void Fu
   try {
     await walk(contents);
   } on FileSystemException catch (e) {
-    log?.call('уборка пакета приложения: ${e.message}');
+    log?.call('Перенос: Уборка пакета приложения не прошла: ${e.message}');
   }
-  if (removed > 0) log?.call('уборка: из приложения удалены остатки прежнего клиента: $removed');
+  if (removed > 0) log?.call('Перенос: Уборка — из приложения удалены остатки прежнего клиента: $removed');
   return removed;
 }

@@ -56,7 +56,7 @@ HaDisk? openHaDisk({void Function(String)? log}) {
     try {
       sid = currentUserSid();
     } catch (e) {
-      log?.call('учётная запись домена не определена: $e');
+      log?.call('ОШИБКА · Диск: Учётная запись домена не определена: $e');
     }
   }
   String? holder;
@@ -75,7 +75,7 @@ HaDisk? openHaDisk({void Function(String)? log}) {
         final sealed = await Isolate.run(() => ngProtect(utf8.encode(plain), 'SID=${currentUserSid()}'));
         return (haRoaming, base64Encode(sealed));
       } catch (e) {
-        log?.call('ключ профиля привязан к этому компьютеру: $e');
+        log?.call('Диск: Ключ профиля привязан к этому компьютеру: $e');
         return ('dpapi', base64Encode(dpapi(utf8.encode(plain), protect: true)));
       }
     },
@@ -87,7 +87,7 @@ HaDisk? openHaDisk({void Function(String)? log}) {
         }
         if (kind == 'dpapi') return utf8.decode(dpapi(base64Decode(data), protect: false));
       } catch (e) {
-        log?.call('ключ профиля не расшифрован: $e');
+        log?.call('ОШИБКА · Диск: Ключ профиля не расшифрован: $e');
       }
       return null;
     },

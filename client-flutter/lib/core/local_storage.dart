@@ -24,7 +24,7 @@ Map<String, String> readLocalStorage(Directory dir, {void Function(String messag
         _readTable(file.readAsBytesSync(), put);
       }
     } catch (e) {
-      log?.call('перенос из Electron: настройки: файл не прочитан ($e)');
+      log?.call('ОШИБКА · Перенос: Файл настроек не прочитан ($e)');
     }
   }
 

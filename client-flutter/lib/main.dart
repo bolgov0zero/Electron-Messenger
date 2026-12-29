@@ -113,7 +113,7 @@ Future<void> main(List<String> args) async {
         }));
       }
     } catch (e) {
-      diag.call('перенос из Electron не удался: $e');
+      diag.call('ОШИБКА · Перенос: Данные Electron не перенесены: $e');
     }
     if (replaces && Platform.isMacOS) {
       final program = File(Platform.resolvedExecutable);
@@ -163,9 +163,9 @@ Future<void> main(List<String> args) async {
       void log(String message) {
         final saved = session.session;
         final label = saved != null
-            ? '«${saved.user['display_name']}» (${saved.server})'
-            : folder.path == dir.path ? 'первая запись' : 'запись ${folder.path.split('acc-').last}';
-        diag.call('Запись $label: $message');
+            ? 'Запись «${saved.user['display_name']}» (${saved.server})'
+            : folder.path == dir.path ? 'Первая запись' : 'Запись ${folder.path.split('acc-').last}';
+        diag.call('$label: $message');
       }
 
       session = AccountSession(store: FileSecretStore(folder, vault, log: diag.call), cache: ChatCache(folder), system: system, log: log);
@@ -229,7 +229,7 @@ Future<void> main(List<String> args) async {
   };
   final shot = GlobalKey();
   await accounts.load();
-  diag.call('Приложение запущено, версия $clientVersion, учётных записей: ${accounts.listed.length}');
+  diag.call('Приложение: Запущено, версия $clientVersion, учётных записей: ${accounts.listed.length}');
   final app = ChatApp(accounts: accounts, themeMode: smokeEnabled ? smokeTheme : ThemeMode.system);
   // Пока снимается экран для сверки, мышь не действует: окно проверки появляется поверх работы человека
   final capturing = smokeEnabled && Platform.environment.containsKey('CHAT_SMOKE_SHOT') && !Platform.environment.containsKey('CHAT_SMOKE_MOUSE');

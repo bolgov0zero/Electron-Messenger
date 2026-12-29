@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
@@ -6,9 +7,19 @@ import 'package:flutter/foundation.dart' show FlutterError;
 
 /// Журнал работы (diag.log в папке данных): записи и соединения, обновления, звонки, ошибки и вылеты.
 /// Пароли, токены и тексты сообщений сюда не попадают. Дорос до 200 КБ — остаются свежие 150.
+///
+/// Строка пишется по одному правилу (проверяет test/journal_standard_test.dart):
+/// `[Запись «Имя» (сервер): ][ОШИБКА · ]Раздел: Что произошло[: подробности]`.
+/// Разделы: [journalSections]. Текст после раздела — с заглавной буквы. Вылеты начинаются словом «ВЫЛЕТ».
+/// Админка (public/admin/journal.js) раскладывает записи по этим же разделам.
+const journalSections = ['Приложение', 'Вход', 'Соединение', 'Обновление', 'Звонок', 'Уведомления', 'Секретные чаты', 'Данные', 'Диск', 'Перенос'];
+
 class Diag {
   Diag(Directory dir) : _file = File('${dir.path}${Platform.pathSeparator}diag.log') {
     current = this;
+    // У приложения без консоли (Windows после обновления) стандартный вывод негоден, и ошибка записи в него приходит
+    // сюда; без слушателя она всплывала бы как необработанная
+    unawaited(stdout.done.then((_) {}, onError: (Object _) {}));
   }
 
   /// Журнал этого запуска; null — в тестах.
@@ -22,14 +33,15 @@ class Diag {
   void call(String message) => _write(message, 400);
 
   /// Ошибка с местом в коде: первые строки стека; одна и та же подряд — не чаще раза в минуту.
-  void error(String where, Object error, [Object? stack]) {
-    final head = '$where: $error';
+  void error(String where, Object error, [Object? stack, String section = 'Приложение']) {
+    final place = where.isEmpty ? where : where[0].toUpperCase() + where.substring(1);
+    final head = '$section: $place: $error';
     final now = DateTime.now();
     if (head == _lastError && now.difference(_lastErrorAt) < const Duration(minutes: 1)) return;
     _lastError = head;
     _lastErrorAt = now;
     final frames = '${stack ?? ''}'.split('\n').where((l) => l.trim().isNotEmpty).take(12).map((l) => '    ${l.trim()}');
-    _write(['ОШИБКА $head', ...frames].join('\n'), 2400);
+    _write(['ОШИБКА · $head', ...frames].join('\n'), 2400);
   }
 
   /// Отчёт о вылете прошлого запуска — целиком, со стеком.

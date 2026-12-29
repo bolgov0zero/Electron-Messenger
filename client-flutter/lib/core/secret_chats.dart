@@ -144,7 +144,7 @@ class SecretChats extends ChangeNotifier {
           if (epoch != _epoch) return;
           _watch(chatId, access);
         } catch (e) {
-          log?.call('незавершённый запрос доступа не читается: $e');
+          log?.call('ОШИБКА · Секретные чаты: Незавершённый запрос доступа не читается: $e');
         }
       }
     }
@@ -198,7 +198,7 @@ class SecretChats extends ChangeNotifier {
                 },
             },
           }));
-    }).catchError((Object e) => log?.call('не удалось сохранить ключи секретных чатов: $e'));
+    }).catchError((Object e) => log?.call('ОШИБКА · Секретные чаты: Не удалось сохранить ключи: $e'));
   }
 
   bool unlocked(int chatId) => _keys.containsKey(chatId);
@@ -295,7 +295,7 @@ class SecretChats extends ChangeNotifier {
       final response = await http.get(url, headers: {'Authorization': 'Bearer ${token?.call() ?? ''}'}).timeout(const Duration(seconds: 60));
       return response.statusCode == 200 ? await openFile(chatId, response.bodyBytes, fiv) : null;
     } catch (e) {
-      log?.call('вложение секретного чата не загрузилось: $e');
+      log?.call('ОШИБКА · Секретные чаты: Вложение не загрузилось: $e');
       return null;
     }
   }
@@ -409,7 +409,7 @@ class SecretChats extends ChangeNotifier {
       notice('Секретный чат расшифрован на этом устройстве');
       onGranted?.call(chatId);
     } catch (e) {
-      log?.call('не удалось расшифровать ключ чата: $e');
+      log?.call('ОШИБКА · Секретные чаты: Не удалось расшифровать ключ чата: $e');
       _access.remove(chatId);
       await _persist();
       notice('Не удалось расшифровать ключ — введите код заново');

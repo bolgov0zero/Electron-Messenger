@@ -106,7 +106,7 @@ Future<bool> importElectron({
     final signed = session?['server'] is String && session?['token'] is String && session?['user'] is Map;
     final keyed = key?['server'] is String && key?['key'] is String;
     if (!signed && !keyed) {
-      if (source('session$suffix.bin').existsSync()) log?.call('перенос из Electron: запись $id не прочитана');
+      if (source('session$suffix.bin').existsSync()) log?.call('ОШИБКА · Перенос: Запись $id не прочитана');
       continue;
     }
     final folder = id == 'main' ? to : Directory('${to.path}${sep}acc-$id');
@@ -133,7 +133,7 @@ Future<bool> importElectron({
       try {
         await source('device_key$suffix.bin').rename('${from.path}${sep}device_key$suffix.bin.moved');
       } on FileSystemException catch (e) {
-        log?.call('перенос из Electron: ключ устройства не отложен: ${e.message}');
+        log?.call('ОШИБКА · Перенос: Ключ устройства не отложен: ${e.message}');
       }
     }
   }
@@ -142,7 +142,7 @@ Future<bool> importElectron({
   await to.create(recursive: true);
   _importLook(storages[active] ?? const {}, to);
   await File('${to.path}${sep}accounts.json').writeAsString(jsonEncode({'accounts': moved, 'active': active}), flush: true);
-  log?.call('перенесены данные клиента на Electron, учётных записей: ${moved.length}');
+  log?.call('Перенос: Данные клиента на Electron перенесены, учётных записей: ${moved.length}');
   return true;
 }
 

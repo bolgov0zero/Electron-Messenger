@@ -4,6 +4,7 @@
 const JN = {};   // имя вида -> состояние
 
 const JN_ALERT = r => r.level === 'risk' || r.level === 'alarm';
+const jnIs = (s, r, cat) => (s.cfg.is ? s.cfg.is(r, cat) : r.cat === cat);
 const jnDayKey = ts => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const jnToday = (back = 0) => { const d = new Date(); d.setDate(d.getDate() - back); return jnDayKey(d.getTime()); };
 function jnDayName(key) {
@@ -55,7 +56,7 @@ function jnInRange(s, r) {
 // Записи, прошедшие отбор, в выбранном порядке — они же уходят в «Скачать»
 function jnRows(name) {
   const s = JN[name];
-  const rows = s.rows.filter(r => jnInRange(s, r) && (!s.cat || r.cat === s.cat) && (!s.who || s.cfg.who(r) === s.who));
+  const rows = s.rows.filter(r => jnInRange(s, r) && (!s.cat || jnIs(s, r, s.cat)) && (!s.who || s.cfg.who(r) === s.who));
   rows.sort((a, b) => a.ts - b.ts || a.id - b.id);
   return s.order === 'new' ? rows.reverse() : rows;
 }
@@ -83,7 +84,7 @@ function jnSide(s) {
   let html = '<div class="jn-grp"><h3>Дни</h3>' + btn('day', null, !s.day, '<span class="jn-t">Все дни</span>', s.rows.length) +
     [...days].sort((x, y) => y[0].localeCompare(x[0])).map(([k, [n, bad]]) => btn('day', k, s.day === k, `<span class="jn-t">${jnDayName(k).replace(/^(Сегодня|Вчера),.*/, '$1')}</span>`, n, bad)).join('') + '</div>';
   html += `<div class="jn-grp"><h3>${s.cfg.catTitle}</h3>` + btn('cat', null, !s.cat, '<i style="background:var(--text2)"></i><span class="jn-t">Всё</span>', inRange.length) +
-    Object.entries(s.cfg.cats).map(([k, [title, color]]) => btn('cat', k, s.cat === k, `<i style="background:${color}"></i><span class="jn-t">${title}</span>`, count(inRange, r => r.cat === k))).join('') + '</div>';
+    Object.entries(s.cfg.cats).map(([k, [title, color]]) => btn('cat', k, s.cat === k, `<i style="background:${color}"></i><span class="jn-t">${title}</span>`, count(inRange, r => jnIs(s, r, k)))).join('') + '</div>';
   if (s.cfg.who) {
     const people = new Map();
     for (const r of s.rows) { const k = s.cfg.who(r); if (!people.has(k)) people.set(k, r); }
@@ -157,16 +158,18 @@ function jnDownload(file, text, type = 'text/plain') {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/* ═══ АУДИТ-ЛОГ ═══ */
-const AL_CATS = { security: ['Безопасность', 'var(--bad)'], moderation: ['Модерация', 'var(--warn)'], rooms: ['Комнаты и чаты', 'var(--s1)'], server: ['Сервер', 'var(--s5)'] };
+/* ═══ АУДИТ-ЛОГ ═══
+   Раздел (section), название (title) и важность (level) каждой записи даёт сервер (audit.js). */
+const AL_CATS = {
+  sec: ['Вся безопасность', 'var(--bad)'],
+  access: ['Вход и права', '#e8695f'], devices: ['Устройства', '#d9844a'], users: ['Пользователи', 'var(--warn)'],
+  rooms: ['Комнаты и чаты', 'var(--s1)'], spaces: ['Пространства', '#4fc3d9'], federation: ['Федерация', '#8f7ee8'],
+  calls: ['Звонки', 'var(--s5)'], clients: ['Приложения', '#6fbf73'], announcements: ['Объявления', '#d977b8'],
+  integrations: ['Вебхуки и модули', '#b0a24a'], data: ['Файлы, база и копии', '#7f9bb8'], server: ['Сервер', 'var(--ok)'],
+};
 const AL_MAX = 1000;   // столько последних записей отдаёт сервер
-// Что в аудит-логе выделяется: разрушающие действия и всё, что касается доступа и ключей
-function alLevel(action) {
-  if (/^Повторное использование ключа/.test(action)) return 'alarm';
-  if (/^(Удал|Блокировка|Отозван|Сброс|Завершение всех|Принудительн|Восстановление из|Перенос базы|Очистка истории|Запрещена|Администратор задал|Секретный чат)|отозвана?$|удалён|удален[оа]?\b|не удал|не настроено|выключено|ключей показаны|подключения скопированы/i.test(action)) return 'risk';
-  if (/^(Создан|Разблокировка|Разрешена)/.test(action)) return 'ok';
-  return '';
-}
+// «Вся безопасность» — не раздел, а всё, что касается доступа и ключей, из любого раздела
+const alIs = (r, cat) => (cat === 'sec' ? r.category === 'security' : r.cat === cat);
 const alLocal = ip => /^(::ffff:)?(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)|^(::1$|fe80:|f[cd])/i.test(ip);
 const alIp = ip => String(ip || '').replace(/^::ffff:/i, '');
 const alTime = ts => new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
@@ -178,19 +181,19 @@ function alRow(r, mark, open) {
     <button type="button" class="jn-time" aria-expanded="${open}" title="Подробности">${alTime(r.ts)}</button>
     <span class="jn-badge" style="--c:${color}">${esc(cat)}</span>
     <span class="jn-who">${avHtml(r.actor_name || '?', 24, 7, r.actor_id, false, r.actor_has_avatar)}<span>${mark(r.actor_name)}</span></span>
-    <span class="jn-act">${mark(r.action)}</span>
+    <span class="jn-act">${mark(r.title)}</span>
     <span class="jn-target">${mark(r.target || '—')}</span>
     <span class="jn-ip ${ip && !alLocal(ip) ? 'out' : ''}">${ip ? mark(ip) : '—'}</span></div>
   ${open ? `<div class="jn-more">
     <div><small>Кто</small>${mark(r.actor_name)}${r.actor_tag ? ` <span class="jn-muted">${esc(r.actor_tag)}</span>` : ''}</div>
-    <div><small>Действие и над чем</small>${mark(r.action)}${r.target ? '<br>' + mark(r.target) : ''}</div>
+    <div><small>Действие и над чем</small>${mark(r.title)}${r.target ? '<br>' + mark(r.target) : ''}</div>
     <div><small>Откуда</small>${ip ? `${mark(ip)} <span class="jn-muted">${alLocal(ip) ? 'локальная сеть' : 'внешний адрес'}</span><br><button type="button" data-on-click="alFromIp" data-a-click="${esc(JSON.stringify([ip]))}">всё с этого адреса</button>` : '<span class="jn-muted">сам сервер</span>'}</div>
     <div><small>Когда</small>${new Date(r.ts).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</div></div>` : ''}`;
 }
 function alFromIp(ip) { const s = JN.audit; if (!s) return; s.root.querySelector('.jn-search input').value = ip; jnSearch('audit', ip); }
 
 const AL_VIEW = {
-  cats: AL_CATS, catTitle: 'Категории', week: [7, '7 дней'], placeholder: 'Кто, что сделал, над чем, IP…', empty: 'Пока пусто', alertLabel: 'важных',
+  cats: AL_CATS, is: alIs, catTitle: 'Категории', week: [7, '7 дней'], placeholder: 'Кто, что сделал, над чем, IP…', empty: 'Пока пусто', alertLabel: 'важных',
   row: alRow, rowClass: 'jn-click',
   who: alWho,
   whoLabel: (key, r) => `${avHtml(r.actor_name || '?', 22, 7, r.actor_id, false, r.actor_has_avatar)}<span class="jn-t">${esc(r.actor_name)}</span>`,
@@ -201,7 +204,7 @@ const AL_VIEW = {
 let AL_ALL = [];
 async function alLoad() {
   const data = await api('GET', '/api/admin/audit-log');
-  AL_ALL = (Array.isArray(data) ? data : []).map(r => ({ ...r, ts: r.created_at * 1000, cat: r.category, level: alLevel(r.action || '') }));
+  AL_ALL = (Array.isArray(data) ? data : []).map(r => ({ ...r, ts: r.created_at * 1000, cat: r.section }));
 }
 async function renderAudit() {
   setTopbarActions('');
@@ -210,16 +213,16 @@ async function renderAudit() {
   if (currentPage === 'audit') alRender();
 }
 function alTiles() {
-  const now = Date.now(), day = AL_ALL.filter(r => r.ts >= now - 86400e3), sec = day.filter(r => r.cat === 'security');
+  const now = Date.now(), day = AL_ALL.filter(r => r.ts >= now - 86400e3), sec = day.filter(r => r.category === 'security');
   const per = {}; day.forEach(r => { per[r.actor_name] = (per[r.actor_name] || 0) + 1; });
   const top = Object.entries(per).sort((a, b) => b[1] - a[1])[0];
   const hrs = Array.from({ length: 12 }, (_, i) => day.filter(r => Math.floor((now - r.ts) / 7200e3) === 11 - i).length), max = Math.max(1, ...hrs);
   const last = AL_ALL[0];
   return `<div class="ub-tile static"><div class="ub-lbl">Событий за сутки</div><div class="ub-big">${day.length}</div>
-      <div class="rb-bars">${hrs.map((v, i) => `<div title="${v}"><i class="${i === 11 ? 'cur' : ''}" style="height:${Math.max(2, Math.round(v / max * 26))}px"></i><span>${i % 3 === 0 ? (12 - i) * 2 + 'ч' : ''}</span></div>`).join('')}</div></div>
-    <button type="button" class="ub-tile" data-on-click="jnPick" data-a-click='["audit","cat","security"]' title="Показать события безопасности"><div class="ub-lbl">Безопасность</div><div class="ub-big" style="color:${sec.length ? 'var(--bad)' : 'var(--ok)'}">${sec.length}</div><div class="ub-sub">за сутки: пароли, сеансы, устройства, ключи</div></button>
+      <div class="rb-bars">${hrs.map((v, i) => `<div title="${v}"><i class="${i === 11 ? 'cur' : ''}" style="height:${Math.max(2, Math.round(v / max * 26))}px"></i><span>${i % 3 === 0 ? (12 - i) * 2 + 'ч' : '&nbsp;'}</span></div>`).join('')}</div></div>
+    <button type="button" class="ub-tile" data-on-click="jnPick" data-a-click='["audit","cat","sec"]' title="Показать события безопасности"><div class="ub-lbl">Безопасность</div><div class="ub-big" style="color:${sec.length ? 'var(--bad)' : 'var(--ok)'}">${sec.length}</div><div class="ub-sub">за сутки: пароли, сеансы, устройства, ключи</div></button>
     <div class="ub-tile static"><div class="ub-lbl">Самый активный</div>${top ? `<div class="ub-big jn-tile-t">${esc(top[0])}</div><div class="ub-sub">${top[1]} ${uxPlural(top[1], 'действие', 'действия', 'действий')} за сутки</div>` : '<div class="ub-sub">за сутки действий не было</div>'}</div>
-    <div class="ub-tile static"><div class="ub-lbl">Последнее</div>${last ? `<div class="ub-big jn-tile-t jn-tile-s">${esc(last.action)}</div><div class="ub-sub">${alTime(last.ts)} · ${esc(last.actor_name)}</div>` : '<div class="ub-sub">пока пусто</div>'}</div>`;
+    <div class="ub-tile static"><div class="ub-lbl">Последнее</div>${last ? `<div class="ub-big jn-tile-t jn-tile-s">${esc(last.title)}</div><div class="ub-sub">${alTime(last.ts)} · ${esc(last.actor_name)}</div>` : '<div class="ub-sub">пока пусто</div>'}</div>`;
 }
 function alRender() {
   setTopbarActions(`<button class="btn btn-ghost btn-sm" data-on-click="alRefresh">${UX_I.restart}Обновить</button><button class="btn btn-ghost btn-sm" data-on-click="alCsv">⤓ Скачать</button>`);
@@ -236,23 +239,36 @@ async function alRefresh() {
 function alCsv() {
   // Ячейка, начинающаяся с = + - @, в таблице выполнилась бы как формула
   const cell = v => { const t = String(v ?? ''); return '"' + (/^[=+\-@\t\r]/.test(t) ? "'" : '') + t.replace(/"/g, '""') + '"'; };
-  const lines = jnRows('audit').map(r => [new Date(r.ts).toLocaleString('ru-RU'), r.actor_name, AL_CATS[r.cat]?.[0] || r.cat, r.action, r.target, alIp(r.ip)].map(cell).join(';'));
+  const lines = jnRows('audit').map(r => [new Date(r.ts).toLocaleString('ru-RU'), r.actor_name, AL_CATS[r.cat]?.[0] || r.cat, r.title, r.target, alIp(r.ip)].map(cell).join(';'));
   jnDownload(`audit-${jnToday()}.csv`, ['Когда;Кто;Категория;Действие;Над чем;IP', ...lines].join('\r\n'), 'text/csv');
 }
 
 /* ═══ ЖУРНАЛ КЛИЕНТА ═══
    Приложение присылает свой diag.log по запросу. Строка: «ДД.ММ, ЧЧ:ММ:СС  текст», дальше строки с отступом — стек. */
-const LG_CATS = { crash: ['Вылет', 'var(--bad)'], error: ['Ошибка', 'var(--bad)'], call: ['Звонок', 'var(--s5)'], net: ['Соединение', 'var(--s1)'], update: ['Обновление', 'var(--accent)'], app: ['Приложение', 'var(--ok)'], other: ['Прочее', 'var(--muted)'] };
+const LG_CATS = { crash: ['Вылет', 'var(--bad)'], error: ['Ошибка', 'var(--bad)'], call: ['Звонок', 'var(--s5)'], net: ['Соединение', 'var(--s1)'], login: ['Вход', 'var(--warn)'], update: ['Обновление', 'var(--accent)'], app: ['Приложение', 'var(--ok)'] };
+// Разделы записей приложения (journalSections в platform/diag.dart) и где они в списке слева
+const LG_SECTION = { 'Звонок': 'call', 'Соединение': 'net', 'Вход': 'login', 'Обновление': 'update', 'Приложение': 'app', 'Уведомления': 'app', 'Секретные чаты': 'app', 'Данные': 'app', 'Диск': 'app', 'Перенос': 'app' };
+const LG_ACCOUNT = '(?:(?:Запись (?:«[^»]*» \\([^)]*\\)|первая запись|[\\w-]+)|Первая запись): )?';
+const LG_HEAD = new RegExp(`^(${LG_ACCOUNT})((?:ОШИБКА(?: ·|:)? )?)((?:[Зз]вонок: )?)`);
+// Приложения 4.6.1 и старше писали со строчной буквы: на экране и в скачанном — по общему правилу
+function lgCap(text) {
+  const up = t => t.replace(/^[а-яё]/, c => c.toUpperCase());
+  const m = LG_HEAD.exec(text);
+  return up(m[1]) + m[2] + up(m[3]) + up(text.slice(m[0].length));
+}
 
 function lgType(text) {
   if (/^ВЫЛЕТ/.test(text)) return 'crash';
   if (/(^|: )ОШИБКА/.test(text)) return 'error';
-  if (/^(звонок|окно звонка|окно входящего|команда окну)/.test(text)) return 'call';
-  const body = text.replace(/^Запись («[^»]*» \([^)]*\)|[^:]+): /, '');
-  if (/^(Обновление|сервер запросил обновление)/.test(body)) return 'update';
-  if (/соединение|вход|сервер|ключ профиля/i.test(body)) return 'net';
-  if (/^(Приложение|перенос|список учётных)/.test(body)) return 'app';
-  return 'other';
+  const body = text.replace(new RegExp('^' + LG_ACCOUNT), '');
+  const section = LG_SECTION[body.split(':')[0]];
+  if (section) return section;
+  // записи прежних приложений разделов не имеют
+  if (/^(Окно звонка|Окно входящего|Команда окну)/.test(body)) return 'call';
+  if (/^Сервер запросил обновление/.test(body)) return 'update';
+  if (/вход|ключ профиля/i.test(body)) return 'login';
+  if (/соединение|сервер/i.test(body)) return 'net';
+  return 'app';
 }
 function lgParse(text, now = new Date()) {
   const rows = [];
@@ -263,7 +279,7 @@ function lgParse(text, now = new Date()) {
     // Года в журнале нет: дата «из будущего» — прошлогодняя
     let ts = new Date(now.getFullYear(), mon - 1, +d, +h, +min, +sec).getTime();
     if (ts > now.getTime() + 2 * 86400e3) ts = new Date(now.getFullYear() - 1, mon - 1, +d, +h, +min, +sec).getTime();
-    rows.push({ id: rows.length, ts, clock: `${h}:${min}:${sec}`, text: message, stack: [] });
+    rows.push({ id: rows.length, ts, clock: `${h}:${min}:${sec}`, text: lgCap(message), stack: [] });
   }
   for (const r of rows) {
     r.cat = lgType(r.text);
@@ -275,8 +291,8 @@ function lgParse(text, now = new Date()) {
 // Важное в строке видно сразу: пустой микрофон, что держит показ экрана, коды ошибок
 const LG_PAINT = [
   [/(уровень 0|энергия 0)(?![.\d])/g, 'bad'], [/ограничивает: (bandwidth|cpu)/g, 'warn'], [/ограничивает: none/g, 'ok'],
-  [/error code: -?\d+|код 0x[0-9A-Fa-f]+/g, 'bad'], [/этап: live|соединение с сервером \S+ установлено/g, 'ok'],
-  [/этап: reconnecting|соединение с сервером разорвано/g, 'warn'],
+  [/error code: -?\d+|код 0x[0-9A-Fa-f]+/g, 'bad'], [/этап: live|соединение с сервером \S+ установлено|Соединение: Установлено с сервером \S+/gi, 'ok'],
+  [/этап: reconnecting|соединение с сервером разорвано|Соединение: Разорвано/gi, 'warn'],
 ];
 function lgPaint(text, q) {
   const cls = new Array(text.length).fill('');

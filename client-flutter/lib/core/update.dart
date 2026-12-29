@@ -180,7 +180,7 @@ class Updater extends ChangeNotifier {
   Future<void> setChannel(UpdateChannel value) async {
     if (value == channel) return;
     _save('channel', value.name);
-    log('Обновление: канал — ${value == UpdateChannel.beta ? 'бета' : 'стабильный'}');
+    log('Обновление: Канал — ${value == UpdateChannel.beta ? 'бета' : 'стабильный'}');
     await _recheck();
   }
 
@@ -189,7 +189,7 @@ class Updater extends ChangeNotifier {
   Future<void> setSource(UpdateSource value) async {
     if (value == source) return;
     _save('source', value.name);
-    log('Обновление: источник — ${value == UpdateSource.github ? 'GitHub' : 'сервер'}');
+    log('Обновление: Источник — ${value == UpdateSource.github ? 'GitHub' : 'сервер'}');
     await _recheck();
   }
 
@@ -248,12 +248,12 @@ class Updater extends ChangeNotifier {
     try {
       answer = await _get(server.api(path), token: server.token);
     } catch (e) {
-      log('Обновление: сервер недоступен ($e), проверяю на GitHub');
+      log('Обновление: Сервер недоступен ($e), проверяю на GitHub');
       return null;
     }
     final (status, data) = answer;
     if (status != 200 || data is! Map) {
-      if (status != 404) log('Обновление: сервер ответил $status, проверяю на GitHub');
+      if (status != 404) log('Обновление: Сервер ответил $status, проверяю на GitHub');
       return null;
     }
     if (data['managed'] != true) return null;
@@ -331,7 +331,7 @@ class Updater extends ChangeNotifier {
     if (!silent) status = 'Проверяю…';
     notifyListeners();
     try {
-      log('Обновление: проверяю наличие новой версии');
+      log('Обновление: Проверяю наличие новой версии');
       // Канал могли переключить, пока шёл запрос: тогда ответ не о том
       UpdateChannel asked;
       Release? release;
@@ -340,12 +340,12 @@ class Updater extends ChangeNotifier {
         release = await _find(asked, version);
       } while (asked != channel);
       if (release == null) {
-        log('Обновление: установлена актуальная версия $version');
+        log('Обновление: Установлена актуальная версия $version');
         available = null;
         badge = false;
         if (!silent) status = 'Версия актуальна';
       } else {
-        log('Обновление: доступна версия ${release.version} (установлена $version)');
+        log('Обновление: Доступна версия ${release.version} (установлена $version)');
         // Пропущенную версию тихая проверка не предлагает
         if (!silent || _skipped != release.version) {
           available = release;
@@ -359,7 +359,7 @@ class Updater extends ChangeNotifier {
         }
       }
     } catch (e) {
-      log('ОШИБКА: проверка обновления не удалась ($e)');
+      log('ОШИБКА · Обновление: Проверка не удалась ($e)');
       if (!silent) status = 'Ошибка проверки';
     }
     checking = false;
@@ -402,7 +402,7 @@ class Updater extends ChangeNotifier {
   /// (не обязательно раздаваемую всем); [url] — адрес релиза на GitHub от сервера, который сам не раздаёт.
   Future<void> force(String? url, {String? version, UpdateServer? server, required void Function(int percent, String status, String? error) report, required void Function(String text) notice}) async {
     if (_busy) return;
-    log('сервер запросил обновление приложения');
+    log('Обновление: Сервер запросил обновление приложения');
     Release? target;
     if (version != null && server != null) {
       try {
@@ -411,7 +411,7 @@ class Updater extends ChangeNotifier {
         // сервер ничего не ответил по существу — ту же версию берём с GitHub
         target = offered == null ? await _githubVersion(version) : offered.release;
       } catch (e) {
-        log('ОШИБКА: не удалось получить версию $version ($e)');
+        log('ОШИБКА · Обновление: Не удалось получить версию $version ($e)');
       }
       if (target == null || target.version != version) {
         notice('Обновление недоступно: не удалось получить версию $version');
@@ -465,7 +465,7 @@ class Updater extends ChangeNotifier {
     known ??= available?.url == url ? available : null;
     // релизу с сервера верим по подписи описания, остальное — только с GitHub
     if (known?.server == null && !_trusted(url)) {
-      log('ОШИБКА: отклонён недоверенный адрес обновления');
+      log('ОШИБКА · Обновление: Отклонён недоверенный адрес');
       return 'Недоверенный адрес обновления';
     }
     _busy = true;
@@ -496,13 +496,13 @@ class Updater extends ChangeNotifier {
 
       final folder = await _freshFolder();
       final file = File('${folder.path}${Platform.pathSeparator}${service ? 'setup.exe' : 'electron-update$_assetSuffix'}');
-      log('Обновление: начата загрузка установочного файла${release.server == null ? '' : ' с сервера'}');
+      log('Обновление: Начата загрузка установочного файла${release.server == null ? '' : ' с сервера'}');
       try {
         await _download(url, file, onProgress, token: release.server?.token);
       } catch (e) {
         final spare = release.server == null ? null : await _githubVersion(release.version).catchError((_) => null);
         if (spare == null) rethrow;
-        log('Обновление: сервер не отдал файл ($e), беру эту версию с GitHub');
+        log('Обновление: Сервер не отдал файл ($e), беру эту версию с GitHub');
         _busy = false;
         return await _install(spare.url, known: spare, onProgress: onProgress, onRestarting: onRestarting);
       }
@@ -511,14 +511,14 @@ class Updater extends ChangeNotifier {
         await file.delete();
         throw const UpdaterException('Контрольная сумма файла не совпала, установка остановлена');
       }
-      log('Обновление: контрольная сумма совпала');
+      log('Обновление: Контрольная сумма совпала');
       if (service && release.signed != null) {
         await File('${folder.path}${Platform.pathSeparator}update.json').writeAsString(release.signed!.manifest);
         await File('${folder.path}${Platform.pathSeparator}update.json.sig').writeAsString(release.signed!.signature);
         if (await _viaService(release, onProgress, onRestarting, folder: folder.path) case (true, final problem)) return problem;
       }
       onProgress(100);
-      log('Обновление: файл загружен, запускаю установку, приложение перезапустится');
+      log('Обновление: Файл загружен, запускаю установку, приложение перезапустится');
       onRestarting();
       // Чтобы сообщение «перезапускаюсь» успело уйти на сервер
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -529,10 +529,10 @@ class Updater extends ChangeNotifier {
       await _apply(file);
       return null;
     } on UpdaterException catch (e) {
-      log('ОШИБКА: обновление не установлено (${e.message})');
+      log('ОШИБКА · Обновление: Не установлено (${e.message})');
       return e.message;
     } catch (e) {
-      log('ОШИБКА: обновление не установлено ($e)');
+      log('ОШИБКА · Обновление: Не установлено ($e)');
       return '$e';
     } finally {
       _busy = false;
@@ -542,14 +542,14 @@ class Updater extends ChangeNotifier {
   /// Установка службой. (true, ошибка или null) — она взялась; (false, …) — не вышло, ставим обычным путём.
   Future<(bool, String?)> _viaService(Release release, void Function(int percent) onProgress, void Function() onRestarting, {String? folder}) async {
     try {
-      log('Обновление: передаю службе обновления');
+      log('Обновление: Передаю службе обновления');
       await WindowsUpdater.update(beta: release.beta, folder: folder, onProgress: onProgress, onInstalling: () {
-        log('Обновление: служба начала установку, приложение перезапустится');
+        log('Обновление: Служба начала установку, приложение перезапустится');
         onRestarting();
       });
       return (true, null);
     } on UpdaterException catch (e) {
-      log('ОШИБКА: служба обновления: ${e.message}');
+      log('ОШИБКА · Обновление: Служба обновления: ${e.message}');
       return (e.installing, e.message);
     }
   }

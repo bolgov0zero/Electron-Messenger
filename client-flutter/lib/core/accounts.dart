@@ -68,7 +68,7 @@ class Accounts extends ChangeNotifier {
     } on FileSystemException {
       // файла ещё нет: одна запись
     } catch (e) {
-      log?.call('список учётных записей не прочитан: $e');
+      log?.call('ОШИБКА · Данные: Список учётных записей не прочитан: $e');
     }
     if (single) saved = [for (final a in saved) if (a['id'] == 'main') a];
     if (saved.isEmpty) saved = [{'id': 'main'}];
@@ -139,7 +139,7 @@ class Accounts extends ChangeNotifier {
       try {
         if (entry.id != 'main' && folder.existsSync()) folder.deleteSync(recursive: true);
       } on FileSystemException catch (e) {
-        log?.call('папка записи не удалена: $e');
+        log?.call('ОШИБКА · Данные: Папка записи не удалена: $e');
       }
     });
   }
@@ -215,7 +215,7 @@ class Accounts extends ChangeNotifier {
         }), flush: true);
       temp.renameSync(_file.path);
     } on FileSystemException catch (e) {
-      log?.call('список учётных записей не сохранён: $e');
+      log?.call('ОШИБКА · Данные: Список учётных записей не сохранён: $e');
     }
   }
 }

@@ -16,7 +16,7 @@ const restore = dal.pg ? require('../restorepg') : require('../restore');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', '..', '..', 'chat_db', 'chat.db');
 const FILES_DIR = path.join(path.dirname(DB_PATH), 'files');
-const { logAudit } = require('../audit');
+const { logAudit, describe } = require('../audit');
 
 const breathe = () => new Promise(setImmediate);   // пропустить вперёд ждущие запросы
 async function getDirSize(dir) {
@@ -986,7 +986,7 @@ router.get('/audit-log', async (req, res) => {
     ORDER BY a.id DESC LIMIT ?
   `, Math.max(1, Math.min(1000, Number(req.query.limit) || 1000)));
   const avatarDir = path.join(path.dirname(DB_PATH), 'avatar');
-  res.json(rows.map(r => ({ ...r, actor_has_avatar: r.actor_id ? fs.existsSync(path.join(avatarDir, `${r.actor_id}.jpg`)) : false })));
+  res.json(rows.map(r => ({ ...r, ...describe(r), actor_has_avatar: r.actor_id ? fs.existsSync(path.join(avatarDir, `${r.actor_id}.jpg`)) : false })));
 });
 
 // ── Главная: живые графики и сводка ──

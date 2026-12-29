@@ -77,7 +77,7 @@ class HaDisk {
     try {
       await haOwnerFile(dir).writeAsString(sid, flush: true);
     } on FileSystemException catch (e) {
-      log?.call('владелец папки не отмечен: $e');
+      log?.call('ОШИБКА · Диск: Владелец папки не отмечен: $e');
     }
   }
 
@@ -86,9 +86,9 @@ class HaDisk {
       final (kind, data) = await seal(plain);
       if (kind != haRoaming) return;
       await _write({...json, 'key': {'enc': kind, 'data': data}});
-      log?.call('ключ профиля перезаписан для учётной записи домена');
+      log?.call('Диск: Ключ профиля перезаписан для учётной записи домена');
     } catch (e) {
-      log?.call('ключ профиля не перезаписан: $e');
+      log?.call('ОШИБКА · Диск: Ключ профиля не перезаписан: $e');
     }
   }
 
@@ -106,7 +106,7 @@ class HaDisk {
       await _write({'v': 2, 'server': server, 'username': username, 'key': {'enc': kind, 'data': data}});
       return true;
     } catch (e) {
-      log?.call('профиль на диске не сохранён: $e');
+      log?.call('ОШИБКА · Диск: Профиль не сохранён: $e');
       return false;
     }
   }

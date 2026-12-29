@@ -56,7 +56,7 @@ class FileSecretStore implements SecretStore {
     } catch (e) {
       // Ключ системы недоступен или файл не от этого компьютера: вход по паролю, а не падение
       _key = null;
-      log?.call('не удалось прочитать $name: $e');
+      log?.call('ОШИБКА · Данные: Не удалось прочитать $name: $e');
       return null;
     }
   }
@@ -74,7 +74,7 @@ class FileSecretStore implements SecretStore {
       await temp.rename(_file(name).path);
     } catch (e) {
       _key = null;
-      log?.call('не удалось сохранить $name: $e');
+      log?.call('ОШИБКА · Данные: Не удалось сохранить $name: $e');
     }
   }
 

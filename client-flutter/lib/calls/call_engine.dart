@@ -111,7 +111,8 @@ class CallEngine extends ChangeNotifier {
     unawaited(toMain.invokeMethod('state', {..._state, ...extra}).catchError((Object _) => null));
   }
 
-  void _log(String text) => unawaited(toMain.invokeMethod('log', {'text': text}).catchError((Object _) => null));
+  /// Строка в общий журнал; раздел «Звонок» и отметку ошибки ставит главное окно (calls/host.dart).
+  void _log(String text, {bool error = false}) => unawaited(toMain.invokeMethod('log', {'text': text, 'error': error}).catchError((Object _) => null));
 
   void _update() {
     notifyListeners();
@@ -131,12 +132,12 @@ class CallEngine extends ChangeNotifier {
 
   void _fail(String message, [String kind = 'error']) {
     _setNote(message);
-    _log('$kind: $message');
+    _log(kind == 'dropped' ? 'Обрыв: $message' : 'Сбой: $message', error: kind != 'warn');
     _send({'phase': kind, 'error': message});
   }
 
   void _setPhase(String next, [Map<String, dynamic> extra = const {}]) {
-    if (next != phase) _log('этап: $next');
+    if (next != phase) _log('Этап: $next');
     phase = next;
     if (next == 'live' && since == 0) {
       since = DateTime.now().millisecondsSinceEpoch;
@@ -168,10 +169,10 @@ class CallEngine extends ChangeNotifier {
     try {
       final list = await rtc.navigator.mediaDevices.enumerateDevices();
       final found = await pickDevice(list, kind, want, windows: Platform.isWindows);
-      if (key == 'audioin') _log('микрофон: ${found?.label ?? 'не определён'} из ${list.where((d) => d.kind == kind).length}');
+      if (key == 'audioin') _log('Микрофон: ${found?.label ?? 'не определён'} из ${list.where((d) => d.kind == kind).length}');
       return found?.deviceId;
     } catch (e) {
-      _log('устройство $kind не выбрано: $e');
+      _log('Устройство $kind не выбрано: $e', error: true);
       return null;
     }
   }
@@ -183,14 +184,14 @@ class CallEngine extends ChangeNotifier {
       unawaited(Future<void>.delayed(Duration(seconds: seconds), () async {
         if (generation != _generation) return;
         final track = room.localParticipant?.getTrackPublicationBySource(TrackSource.microphone)?.track;
-        if (track == null) return _log('микрофон, $seconds с: дорожки нет');
+        if (track == null) return _log('Микрофон, $seconds с: дорожки нет');
         try {
           final reports = await track.sender?.getStats() ?? const [];
           Object value(String type, String key) => reports.where((r) => r.type == type && r.values[key] != null).firstOrNull?.values[key] ?? '—';
-          _log('микрофон, $seconds с: ${track.muted ? 'выключен' : 'включён'}, уровень ${value('media-source', 'audioLevel')}, '
+          _log('Микрофон, $seconds с: ${track.muted ? 'выключен' : 'включён'}, уровень ${value('media-source', 'audioLevel')}, '
               'энергия ${value('media-source', 'totalAudioEnergy')}, отправлено ${value('outbound-rtp', 'bytesSent')} байт');
         } catch (e) {
-          _log('микрофон, $seconds с: статистика недоступна: $e');
+          _log('Микрофон, $seconds с: статистика недоступна: $e');
         }
       }));
     }
@@ -209,16 +210,16 @@ class CallEngine extends ChangeNotifier {
             if (r.type == 'outbound-rtp' && r.values['bytesSent'] != null) sent = r.values;
             if (r.type == 'candidate-pair' && r.values['availableOutgoingBitrate'] != null) path = r.values;
           }
-          if (sent == null) return _log('показ экрана, $seconds с: отправка не идёт');
+          if (sent == null) return _log('Показ экрана, $seconds с: отправка не идёт');
           final now = DateTime.now(), total = (sent['bytesSent'] as num).toInt();
           final rate = (total - bytes) * 8 ~/ max(1, now.difference(at).inMilliseconds);
           bytes = total;
           at = now;
           final room = (path?['availableOutgoingBitrate'] as num?)?.toInt();
-          _log('показ экрана, $seconds с: ${sent['frameWidth'] ?? '?'}×${sent['frameHeight'] ?? '?'}, ${sent['framesPerSecond'] ?? 0} кадр/с, '
+          _log('Показ экрана, $seconds с: ${sent['frameWidth'] ?? '?'}×${sent['frameHeight'] ?? '?'}, ${sent['framesPerSecond'] ?? 0} кадр/с, '
               '$rate кбит/с${room == null ? '' : ' из ${room ~/ 1000} доступных'}, ограничивает: ${sent['qualityLimitationReason'] ?? '?'}');
         } catch (e) {
-          _log('показ экрана, $seconds с: статистика недоступна: $e');
+          _log('Показ экрана, $seconds с: статистика недоступна: $e');
         }
       }));
     }
@@ -315,13 +316,13 @@ class CallEngine extends ChangeNotifier {
       if (micOk) {
         try {
           final id = await _device('audioin', 'audioinput');
-          if (_echo) _log('эхоподавление включено в настройках');
+          if (_echo) _log('Эхоподавление включено в настройках');
           await room.localParticipant!.setMicrophoneEnabled(true,
               audioCaptureOptions: id == null ? null : AudioCaptureOptions(deviceId: id, echoCancellation: _echo, noiseSuppression: true, autoGainControl: true));
           mic = true;
           _watchMic(room, generation);
         } catch (e) {
-          _log('микрофон не включился: $e');
+          _log('Микрофон не включился: $e', error: true);
           note = 'Микрофон не найден: вы только слушаете';
         }
       } else {
@@ -333,7 +334,7 @@ class CallEngine extends ChangeNotifier {
         try {
           await rtc.Helper.selectAudioOutput(output);
         } catch (e) {
-          _log('динамик не выбран: $e');
+          _log('Динамик не выбран: $e', error: true);
         }
       }
       if (generation != _generation) return;
@@ -348,12 +349,12 @@ class CallEngine extends ChangeNotifier {
         if (await _hasCamera()) {
           await setCamera(true);
         } else {
-          _log('камеры нет: звонок с выключенной камерой');
+          _log('Камеры нет: звонок с выключенной камерой');
         }
       }
     } catch (e) {
       if (generation != _generation) return;
-      _log('не соединились: $e');
+      _log('Не соединились: $e', error: true);
       _fail('Не удалось подключиться к серверу звонков');
     }
   }
@@ -436,7 +437,7 @@ class CallEngine extends ChangeNotifier {
           audioCaptureOptions: id == null ? null : AudioCaptureOptions(deviceId: id, echoCancellation: _echo, noiseSuppression: true, autoGainControl: true));
       mic = on;
     } catch (e) {
-      _log('микрофон: $e');
+      _log('Микрофон не переключён: $e', error: true);
       _fail(on ? 'Нет доступа к микрофону. Разрешите его в настройках системы' : 'Не удалось выключить микрофон', 'warn');
     }
     _update();
@@ -468,7 +469,7 @@ class CallEngine extends ChangeNotifier {
       if (on) showWindow();
     } catch (e) {
       cam = false;
-      _log('камера: $e');
+      _log('Камера не переключена: $e', error: true);
       _fail(on ? 'Нет доступа к камере. Разрешите её в настройках системы или проверьте, что она подключена' : 'Не удалось выключить камеру', 'warn');
     }
     _update();
@@ -494,7 +495,7 @@ class CallEngine extends ChangeNotifier {
       // Библиотека отдаёт список без картинок — на всех трёх системах
       unawaited(loadThumbs(sources!, _thumbnail));
     } catch (e) {
-      _log('список экранов: $e');
+      _log('Список экранов не получен: $e', error: true);
       _setNote('Не удалось показать экран');
     }
   }
@@ -533,7 +534,7 @@ class CallEngine extends ChangeNotifier {
         final data = await capture(list[i]);
         if (identical(sources, list)) setThumb(list[i].id, data);
       } catch (e) {
-        _log('картинка окна: $e');
+        _log('Картинка окна не получена: $e', error: true);
       }
     }
   }
@@ -558,13 +559,13 @@ class CallEngine extends ChangeNotifier {
         await local.publishVideoTrack(track);
         shared = source;
         screen = true;
-        _log('показ экрана: ${source?.screen ?? true ? 'весь экран' : 'окно'}');
+        _log('Показ экрана: ${source?.screen ?? true ? 'весь экран' : 'окно'}');
         _watchScreen(track, _generation);
       }
       note = '';
     } catch (e) {
       screen = false;
-      _log('показ экрана: $e');
+      _log('Показ экрана не включён: $e', error: true);
       note = 'Не удалось показать экран';
     }
     _update();
@@ -650,7 +651,7 @@ class CallEngine extends ChangeNotifier {
         await old.disconnect();
         await old.dispose();
       } catch (e) {
-        _log('отключение: $e');
+        _log('Отключение прошло с ошибкой: $e', error: true);
       }
     }
   }

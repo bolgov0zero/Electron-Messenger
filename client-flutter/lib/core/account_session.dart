@@ -273,7 +273,7 @@ class AccountSession extends ChangeNotifier {
     if (token is! String || user is! Map<String, dynamic>) return r.error ?? 'Неверный логин или пароль';
     lastUsername = username;
     await _storeKey(server.value, r.map, username: user['username'] as String? ?? username);
-    log?.call('выполнен вход на сервере ${server.value}');
+    log?.call('Вход: Выполнен на сервере ${server.value}');
     _enter(Session(server: server.value, token: token, user: user));
     await _saveSession();
     return null;
@@ -330,7 +330,7 @@ class AccountSession extends ChangeNotifier {
         await store.delete('session');
         return _show(Phase.signedOut);
       }
-      log?.call('проверка входа: нет ответа от сервера, попытка $attempt');
+      log?.call('Вход: Сервер не отвечает на проверку, попытка $attempt');
       await Future<void>.delayed(retryStep * min(attempt + 2, 5));
     }
   }
@@ -375,7 +375,7 @@ class AccountSession extends ChangeNotifier {
       if (current != null && current.server == server) {
         session = current.copyWith(token: token, user: user);
       } else {
-        log?.call('вход по ключу устройства');
+        log?.call('Вход: По ключу устройства');
         _enter(Session(server: server, token: token, user: user));
       }
       await _saveSession();
@@ -398,10 +398,10 @@ class AccountSession extends ChangeNotifier {
     if (epoch != _epoch) return false;
     final token = r.map['token'], user = r.map['user'];
     if (!r.ok || token is! String || user is! Map<String, dynamic>) {
-      log?.call('ключ профиля не принят (${r.code ?? r.status})');
+      log?.call('ОШИБКА · Вход: Ключ профиля не принят (${r.code ?? r.status})');
       return false;
     }
-    log?.call('вход по ключу профиля: устройство зарегистрировано');
+    log?.call('Вход: По ключу профиля, устройство зарегистрировано');
     _enter(Session(server: profile.server, token: token, user: user));
     await _storeKey(profile.server, r.map);
     await _saveSession();
@@ -479,7 +479,7 @@ class AccountSession extends ChangeNotifier {
     final now = DateTime.now(), last = _logged[request];
     if (last != null && now.difference(last) < const Duration(seconds: 30)) return;
     _logged[request] = now;
-    log?.call('ОШИБКА: сервер не ответил на запрос $request');
+    log?.call('ОШИБКА · Соединение: Сервер не ответил на запрос $request');
   }
 
   // ── Соединение ──
@@ -491,15 +491,15 @@ class AccountSession extends ChangeNotifier {
       token: () => session!.token,
       onEvent: _onEvent,
       onRejected: () {
-        log?.call('сервер закрыл соединение: вход недействителен');
+        log?.call('Вход: Сервер закрыл соединение, вход недействителен');
         unawaited(logout());
       },
       onState: (state) {
         if (state == LinkState.online && link != LinkState.online) {
-          log?.call('соединение с сервером ${session?.server} установлено');
+          log?.call('Соединение: Установлено с сервером ${session?.server}');
         } else if (link == LinkState.online && state != LinkState.online) {
           final code = _socket?.lastCode;
-          log?.call('ОШИБКА: соединение с сервером разорвано${code == null ? '' : ' (код $code)'}, буду подключаться заново');
+          log?.call('ОШИБКА · Соединение: Разорвано${code == null ? '' : ' (код $code)'}, буду подключаться заново');
         }
         link = state;
         _notify();

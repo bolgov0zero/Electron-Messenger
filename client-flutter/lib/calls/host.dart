@@ -36,9 +36,9 @@ class CallHost implements CallSurface {
           final path = await _owner?.avatarFile?.call('users', id);
           if (path != null && _owner != null) command({'cmd': 'avatar', 'id': id, 'path': path});
         case 'log':
-          log?.call('звонок: ${data['text']}');
+          log?.call('${data['error'] == true ? 'ОШИБКА · ' : ''}Звонок: ${data['text']}');
         case 'error':
-          Diag.current?.error('окно звонка, ${data['where']}', '${data['error']}', data['stack']);
+          Diag.current?.error('Окно звонка, ${data['where']}', '${data['error']}', data['stack'], 'Звонок');
       }
       return true;
     }));
@@ -94,7 +94,7 @@ class CallHost implements CallSurface {
       await ready.future.timeout(const Duration(seconds: 15));
       return true;
     } catch (e) {
-      log?.call('окно звонка не открылось: $e');
+      log?.call('ОШИБКА · Звонок: Окно звонка не открылось: $e');
       if (call) {
         _callCreated = false;
       } else {
@@ -117,7 +117,7 @@ class CallHost implements CallSurface {
       await toCall.invokeMethod('open', init);
       return true;
     } catch (e) {
-      log?.call('окно звонка не приняло звонок: $e');
+      log?.call('ОШИБКА · Звонок: Окно звонка не приняло звонок: $e');
       _owner = null;
       return false;
     }
@@ -127,7 +127,7 @@ class CallHost implements CallSurface {
     if (!_callCreated) return;
     _allowForeground();
     unawaited(toCall.invokeMethod(method, arguments).catchError((Object e) {
-      log?.call('команда окну звонка не дошла: $e');
+      log?.call('ОШИБКА · Звонок: Команда окну звонка не дошла: $e');
       return null;
     }));
   }
@@ -146,7 +146,7 @@ class CallHost implements CallSurface {
     _incomingOwner = owner;
     if (!await _ensure(incomingWindowKind) || _incomingOwner != owner) return;
     unawaited(toIncoming.invokeMethod('show', info).catchError((Object e) {
-      log?.call('окно входящего не показалось: $e');
+      log?.call('ОШИБКА · Звонок: Окно входящего не показалось: $e');
       return null;
     }));
   }

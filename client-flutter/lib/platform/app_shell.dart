@@ -162,7 +162,7 @@ class AppShell with WidgetsBindingObserver {
       return;
     }
     final error = await shellCall<String>('notify', {'id': id, 'title': title, 'body': body});
-    if (error != null) log('ОШИБКА: уведомление не показано ($error)');
+    if (error != null) log('ОШИБКА · Уведомления: Уведомление не показано ($error)');
   }
 
   // ── Значок и счётчик ──
@@ -245,10 +245,10 @@ class AppShell with WidgetsBindingObserver {
         return null;
       }
       final error = await shellCall<String>('setAutostart', {'on': on});
-      if (error != null) log('ОШИБКА: автозапуск не изменён ($error)');
+      if (error != null) log('ОШИБКА · Приложение: Автозапуск не изменён ($error)');
       return error == null ? null : 'Не удалось изменить автозапуск';
     } on FileSystemException catch (e) {
-      log('ОШИБКА: автозапуск не изменён ($e)');
+      log('ОШИБКА · Приложение: Автозапуск не изменён ($e)');
       return 'Не удалось изменить автозапуск';
     }
   }

@@ -1048,7 +1048,7 @@ function hmRenderChron() {
   // Обновление и перезапуск записываются и в аудит, и в историю монитора — одну пару не показываем дважды
   const dup = a => /обновлен|перезапуск/i.test(a.action) && mon.some(e => Math.abs(e.t0 - a.created_at * 1000) < 5 * 60e3);
   (HM.audit || []).filter(a => !dup(a)).forEach(a => items.push({ t: a.created_at * 1000, kind: a.category === 'security' ? 'warn' : 'info', ic: a.category === 'security' ? '!' : '●',
-    text: esc(a.action), sub: esc([a.actor_name, a.target].filter(Boolean).join(' · ')) }));
+    text: esc(a.title || a.action), sub: esc([a.actor_name, a.target].filter(Boolean).join(' · ')) }));
   mon.forEach(e => items.push({
     t: e.t0, kind: '', ic: e.type === 'update' ? '↻' : '▲', text: e.type === 'update' ? 'Обновление сервера' : 'Перезапуск службы', sub: '' }));
   // Без systemd времени запуска службы нет — берём время работы процесса
@@ -5785,7 +5785,7 @@ function lkiResume(job) { LKI.job = job; LKI.step = 'run'; lkiRender(); openModa
 function spHistory() {
   const rows = SP.audit.filter(a => /настрой|копи|обнов|перезапуск/i.test(a.action)), list = SP.showLog ? rows : rows.slice(0, 5);
   if (!rows.length) return spHit('история изменений журнал') ? '<div class="rb-meta" style="padding:14px 4px">Изменений пока не было</div>' : '';
-  return `${list.map(a => `<div class="sp-log"><span class="tm">${esc(uaSeen(a.created_at))}</span><span>${esc(a.action)}${a.target ? `: <span class="rb-meta">${esc(a.target)}</span>` : ''}</span><span class="rb-meta">${esc(a.actor_name || '')}</span></div>`).join('')}${rows.length > 5 ? `<div style="padding:10px 4px"><button type="button" class="sp-link" data-on-click="__h88">${SP.showLog ? 'Свернуть' : 'Показать всё · ' + rows.length}</button></div>` : ''}`;
+  return `${list.map(a => `<div class="sp-log"><span class="tm">${esc(uaSeen(a.created_at))}</span><span>${esc(a.title || a.action)}${a.target ? `: <span class="rb-meta">${esc(a.target)}</span>` : ''}</span><span class="rb-meta">${esc(a.actor_name || '')}</span></div>`).join('')}${rows.length > 5 ? `<div style="padding:10px 4px"><button type="button" class="sp-link" data-on-click="__h88">${SP.showLog ? 'Свернуть' : 'Показать всё · ' + rows.length}</button></div>` : ''}`;
 }
 const SP_BODY = { messages: spMessages, attachments: spAttachments, backups: spBackups, database: spDatabase, calls: spCalls, github: spGithub, history: spHistory };
 function spSug2(text, btn, fn, arg) { return `<div class="sp-sg"><span>${text}</span><button type="button" class="btn btn-ghost btn-sm" data-on-click="${actName('click', fn)}" data-a-click="${esc(JSON.stringify([arg]))}" style="color:var(--c-primary)">${btn}</button></div>`; }

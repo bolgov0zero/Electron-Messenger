@@ -183,7 +183,7 @@ class SecretServiceVault implements KeyVault {
   }
 
   Future<Uint8List> _fromFile() async {
-    log?.call('связки ключей нет: ключ хранится в файле без защиты системы');
+    log?.call('Данные: Связки ключей нет, ключ хранится в файле без защиты системы');
     if (fallback.existsSync()) return fallback.readAsBytes();
     final key = _newKey();
     await fallback.parent.create(recursive: true);

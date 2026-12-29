@@ -51,7 +51,7 @@ void main() {
       diag.error('связь', 'не открылся wss://host/ws?token=abc.def-123', '#0 main (file.dart:1)');
     }
     final text = diag.read();
-    expect('ОШИБКА связь'.allMatches(text).length, 1);
+    expect('ОШИБКА · Приложение: Связь'.allMatches(text).length, 1);
     expect(text, contains('token=…'));
     expect(text, isNot(contains('abc.def')));
     expect(text, contains('    #0 main (file.dart:1)'));
