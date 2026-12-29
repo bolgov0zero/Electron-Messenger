@@ -30,6 +30,7 @@ ExpressLayer.prototype.handle_request = function (req, res, next) {
 // Доверяем первому прокси (nginx): req.ip берётся из X-Forwarded-For корректно,
 // а не из самодельного разбора заголовка, который можно подделать
 app.set('trust proxy', require('./netutil').TRUST);
+app.use((req, _res, next) => { require('./netutil').proxyHint(req); next(); });
 const server = http.createServer(app);
 
 app.use((req, res, next) => {

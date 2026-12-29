@@ -101,11 +101,16 @@ function hasFfmpeg() {
   return _ffmpegOk;
 }
 
+// FFmpeg и ffprobe разбирают присланное человеком, а формат угадывают по содержимому: список воспроизведения (HLS,
+// ffconcat, DASH), переименованный в «видео», заставил бы их читать другие файлы сервера и отдать кадр оттуда.
+// Поэтому разрешены только настоящие контейнеры
+const MEDIA_ONLY = ['-format_whitelist', 'mov,matroska,avi,asf,flv,mpeg,mpegts,ogg'];
+
 // Размеры кадра — чтобы клиент сразу зарезервировал место под картинку/видео
 // (aspect-ratio) и не дёргал ленту, когда вложение наконец догрузится
 async function getVideoSize(filePath) {
   try {
-    const { stdout } = await execFileP('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:stream_tags=rotate:stream_side_data=rotation', '-of', 'json', filePath]);
+    const { stdout } = await execFileP('ffprobe', ['-v', 'error', ...MEDIA_ONLY, '-select_streams', 'v:0', '-show_entries', 'stream=width,height:stream_tags=rotate:stream_side_data=rotation', '-of', 'json', filePath]);
     const st = (JSON.parse(stdout).streams || [])[0] || {};
     let w = Number(st.width), h = Number(st.height);
     // Видео с телефона хранится горизонтально и помечено поворотом на 90°: показываться оно будет вертикальным, как и обложка
@@ -117,7 +122,7 @@ async function getVideoSize(filePath) {
 
 async function getVideoDuration(filePath) {
   try {
-    const { stdout } = await execFileP('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', filePath]);
+    const { stdout } = await execFileP('ffprobe', ['-v', 'error', ...MEDIA_ONLY, '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', filePath]);
     const n = parseFloat(stdout);
     return Number.isFinite(n) ? n : null;
   } catch { return null; }
@@ -125,7 +130,7 @@ async function getVideoDuration(filePath) {
 
 async function getVideoCodec(filePath) {
   try {
-    const { stdout } = await execFileP('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', filePath]);
+    const { stdout } = await execFileP('ffprobe', ['-v', 'error', ...MEDIA_ONLY, '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', filePath]);
     return stdout.trim() || null;
   } catch { return null; }
 }
@@ -175,7 +180,7 @@ async function transcodeToH264IfNeeded(filePath, filename, req) {
     await new Promise((resolve, reject) => {
       // yuv420p обязателен: iPhone пишет HDR в 10 бит, а 10-битный H.264 браузеры не играют
       req._ffmpegChild = execFile('nice', ['-n', '19', 'ffmpeg',
-        '-nostdin', '-threads', '2', '-i', filePath, '-map', '0:v:0', '-map', '0:a:0?', '-sn',
+        '-nostdin', '-threads', '2', ...MEDIA_ONLY, '-i', filePath, '-map', '0:v:0', '-map', '0:a:0?', '-sn',
         '-vf', scale, '-pix_fmt', 'yuv420p',
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24',
         '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', '-y', outPath,
@@ -305,7 +310,7 @@ router.post('/',
       if (hasFfmpeg()) {
         const tmp = path.join(FILES_DIR, req.file.filename + '.tmp' + ext);
         try {
-          await execFileP('ffmpeg', ['-nostdin', '-v', 'error', '-i', req.file.path, '-map', '0:a:0', '-c', 'copy', '-y', tmp], { timeout: 30000 });
+          await execFileP('ffmpeg', ['-nostdin', '-v', 'error', ...MEDIA_ONLY, '-i', req.file.path, '-map', '0:a:0', '-c', 'copy', '-y', tmp], { timeout: 30000 });
           fs.renameSync(tmp, req.file.path);
           req.file.size = fs.statSync(req.file.path).size;
           const real = await getVideoDuration(req.file.path);
@@ -390,7 +395,7 @@ router.post('/',
         const thumbName = req.file.filename.replace(/\.[^.]*$/, '') + '_t.jpg';
         const thumbPath = path.join(FILES_DIR, thumbName);
         req._extraCleanupPaths.push(thumbPath);
-        await execFileP('ffmpeg', ['-ss', String(at), '-i', req.file.path, '-frames:v', '1', '-vf', 'scale=320:-1,format=yuvj420p', '-y', thumbPath]);
+        await execFileP('ffmpeg', ['-ss', String(at), ...MEDIA_ONLY, '-i', req.file.path, '-frames:v', '1', '-vf', 'scale=320:-1,format=yuvj420p', '-y', thumbPath]);
         thumb = `/files/${thumbName}`;
       } catch (e) { console.warn('[Upload] video thumbnail failed:', e.message); }
       const size = await getVideoSize(req.file.path);

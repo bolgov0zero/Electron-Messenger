@@ -2,6 +2,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 const { startServer, sleep, until } = require('./helpers');
 const { isPrivateIp } = require('../src/linkprev');
 
@@ -84,13 +89,60 @@ test('смена пароля закрывает старые сессии: чу
   assert.equal((await s.api(carol.token, 'GET', '/auth/me')).status, 401);
 });
 
-test('адрес из X-Forwarded-For принимается только от прокси своей сети', () => {
+test('неверные пароли считаются по учётной записи: смена адреса подбору не помогает', async () => {
+  const victim = await s.user('victim');
+  // с этой же машины заголовку верят, поэтому каждый запрос — «с нового адреса» и мимо лимита по адресу
+  let n = 0;
+  const login = (username, password) => s.api(null, 'POST', '/auth/login', { username, password }, { 'X-Forwarded-For': `203.0.113.${++n}` });
+  for (let i = 0; i < 20; i++) assert.equal((await login(i % 2 ? 'victim' : 'Victim', 'wrong-' + i)).status, 401, 'попытка ' + i);
+  const locked = await login('victim', 'test-user-pass');
+  assert.equal(locked.status, 429, 'после двадцати неудач не входит и верный пароль');
+  assert.match(locked.body.error, /Слишком много неверных паролей/);
+  assert.equal((await login('alice', 'test-user-pass')).status, 200, 'других это не касается');
+  assert.equal((await s.api(victim.token, 'GET', '/auth/refresh')).status, 200, 'уже вошедший работает');
+  // несуществующий логин отвечает так же: по ответу не узнать, есть ли такая учётная запись
+  for (let i = 0; i < 20; i++) await login('nobody-here', 'x' + i);
+  assert.equal((await login('nobody-here', 'x')).status, 429);
+});
+
+test('удачный вход обнуляет счёт неудач', async () => {
+  await s.user('typo');
+  let n = 0;
+  const login = password => s.api(null, 'POST', '/auth/login', { username: 'typo', password }, { 'X-Forwarded-For': `198.51.100.${++n}` });
+  for (let round = 0; round < 2; round++) {
+    for (let i = 0; i < 19; i++) assert.equal((await login('wrong')).status, 401);
+    assert.equal((await login('test-user-pass')).status, 200);
+  }
+});
+
+// Список воспроизведения, переименованный в «видео», заставлял FFmpeg читать другой файл сервера и отдавать кадр из него
+test('«видео» со ссылкой на другой файл сервера не даёт кадр из него; настоящее видео — даёт', { skip: !hasFfmpeg && 'нет ffmpeg' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h1-'));
+  const make = (name, ...codec) => { const f = path.join(dir, name); execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x48:rate=5:duration=3', ...codec, '-y', f]); return f; };
+  const other = make('other.ts', '-c:v', 'mpeg2video', '-f', 'mpegts'), real = make('real.mp4', '-pix_fmt', 'yuv420p');
+  const up = await upload(bob.token, 'ok.mp4', fs.readFileSync(real), '', 'video/mp4');
+  assert.match(up.body.thumb, /_t\.jpg$/);
+  assert.deepEqual([up.body.width, up.body.height], [64, 48]);
+  // Два вида списков: HLS с полным путём (FFmpeg 5.1) и ffconcat с именем соседней загрузки (любая версия)
+  const hls = ref => `#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:3,\n${ref}\n#EXT-X-ENDLIST\n`;
+  for (const list of [hls(other), hls('file://' + other), `ffconcat version 1.0\nfile '${up.body.url.split('/').pop()}'\n`]) {
+    const fake = await upload(bob.token, 'x.mp4', list, '', 'video/mp4');
+    assert.equal(fake.status, 200);
+    assert.ok(!fake.body.thumb, 'кадра из чужого файла нет: ' + list);
+    assert.ok(!fake.body.width);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('адрес из X-Forwarded-For принимается только от прокси на этой машине', () => {
   const proxyaddr = require('proxy-addr');
   const { TRUST } = require('../src/netutil');
   const trust = proxyaddr.compile(TRUST);
   const req = remote => ({ socket: { remoteAddress: remote }, headers: { 'x-forwarded-for': '6.6.6.6' } });
   assert.equal(proxyaddr(req('203.0.113.7'), trust), '203.0.113.7', 'чужой заголовок не меняет адрес');
   assert.equal(proxyaddr(req('127.0.0.1'), trust), '6.6.6.6', 'прокси на этой машине');
+  assert.equal(proxyaddr(req('192.168.1.50'), trust), '192.168.1.50', 'компьютер из локальной сети адрес не подменяет');
+  assert.equal(proxyaddr(req('::ffff:10.0.0.7'), trust), '::ffff:10.0.0.7');
 });
 
 test('превью ссылок не ходит во внутреннюю сеть ни в какой записи адреса', () => {

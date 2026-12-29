@@ -59,6 +59,27 @@ function checkRateLimit(req) {
   return true;
 }
 
+// Лимит по адресу обходится сменой адреса, поэтому неверные пароли и коды считаются ещё и по учётной записи.
+// Считаются только неудачи, удачный вход обнуляет счёт; уже открытых сеансов это не касается. Несуществующий логин
+// считается так же, чтобы по ответу нельзя было узнать, есть ли такая запись
+const accountFails = new Map();           // ключ → { count, resetAt }
+const ACCOUNT_LIMIT = 20;
+const ACCOUNT_WINDOW = 10 * 60_000;
+function lockedFor(res, key) {
+  const f = accountFails.get(key);
+  if (!f || f.count < ACCOUNT_LIMIT || Date.now() > f.resetAt) return false;
+  const minutes = Math.max(1, Math.ceil((f.resetAt - Date.now()) / 60_000));
+  res.status(429).json({ error: `Слишком много неверных паролей. Попробуйте через ${minutes} мин` });
+  return true;
+}
+function accountFail(key) {
+  const f = accountFails.get(key);
+  if (f && Date.now() <= f.resetAt) f.count++;
+  else accountFails.set(key, { count: 1, resetAt: Date.now() + ACCOUNT_WINDOW });
+}
+setInterval(() => { const now = Date.now(); for (const [k, f] of accountFails) if (now > f.resetAt) accountFails.delete(k); }, 5 * 60_000).unref();
+const loginKey = username => 'login:' + String(username).trim().toLowerCase().slice(0, 100);
+
 router.post('/login', async (req, res) => {
   // Проверяем rate limit перед обработкой запроса
   if (!checkRateLimit(req)) {
@@ -68,12 +89,18 @@ router.post('/login', async (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) return res.status(400).json({ error: 'Missing fields' });
 
+  const account = loginKey(username);
+  if (lockedFor(res, account)) return;
+
   const user = await dal.get('SELECT * FROM users WHERE username = ?', username);
   const DUMMY = '$2a$10$8GTrx7Ijg45GUwk0Lbv7veM.oiMv3W3Mxt8DuTEPxfsu5RCOnj6i.';   // пароль не подойдёт никогда
   const passOk = bcrypt.compareSync(String(password), user ? user.password_hash : DUMMY);
   // Боты, люди других серверов и гости по паролю не входят, даже если пароль им когда-то задали
-  if (!user || !passOk || require('../spaces').noLogin(user.is_bot))
+  if (!user || !passOk || require('../spaces').noLogin(user.is_bot)) {
+    accountFail(account);
     return res.status(401).json({ error: 'Invalid credentials' });
+  }
+  accountFails.delete(account);
   // Заблокированный отсекается здесь, а не позже: раньше вход «удавался»,
   // а дальше каждый запрос падал с 401 — человек видел сломанное приложение
   if (user.banned) return res.status(403).json({ error: 'Учётная запись заблокирована' });
@@ -219,8 +246,12 @@ router.post('/totp/confirm', async (req, res) => {
   catch { return res.status(401).json({ error: 'Истёк или недействителен, войдите заново' }); }
   const user = await dal.get('SELECT * FROM users WHERE id = ?', payload.id);
   if (!user || !user.totp_pending_secret) return res.status(400).json({ error: 'Сначала запросите секрет' });
-  if (!totp.useTotp(user.id, user.totp_pending_secret, req.body.code))
+  if (lockedFor(res, 'code:' + user.id)) return;
+  if (!totp.useTotp(user.id, user.totp_pending_secret, req.body.code)) {
+    accountFail('code:' + user.id);
     return res.status(401).json({ error: 'Неверный код' });
+  }
+  accountFails.delete('code:' + user.id);
   await dal.run('UPDATE users SET totp_secret = ?, totp_pending_secret = NULL WHERE id = ?', user.totp_pending_secret, user.id);
   logAudit({ user: { id: user.id }, ip: req.ip }, 'security', 'Настройка 2FA', user.display_name);
   const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, pv: user.pw_version || 0, mfa: true });
@@ -235,8 +266,12 @@ router.post('/totp/verify', async (req, res) => {
   catch { return res.status(401).json({ error: 'Истёк или недействителен, войдите заново' }); }
   const user = await dal.get('SELECT * FROM users WHERE id = ?', payload.id);
   if (!user || !user.totp_secret) return res.status(400).json({ error: '2FA не настроена' });
-  if (!totp.useTotp(user.id, user.totp_secret, req.body.code))
+  if (lockedFor(res, 'code:' + user.id)) return;
+  if (!totp.useTotp(user.id, user.totp_secret, req.body.code)) {
+    accountFail('code:' + user.id);
     return res.status(401).json({ error: 'Неверный код' });
+  }
+  accountFails.delete('code:' + user.id);
   const token = signToken({ id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, pv: user.pw_version || 0, mfa: true });
   res.json({ token, user: { id: user.id, username: user.username, display_name: user.display_name, is_admin: !!user.is_admin, is_manager: !user.is_admin && !!user.is_manager, tag: user.tag || null, must_change_password: !!user.must_change_password, can_announce: !!user.can_announce, can_call_links: !!(user.is_admin || user.can_call_links), ...(await wsInfo(user.id)) } });
 });
