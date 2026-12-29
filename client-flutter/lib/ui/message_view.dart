@@ -521,10 +521,10 @@ class _Bubble extends StatelessWidget {
               ),
           ]),
         );
-    Widget frames(double width, BorderRadius radius) => ClipRRect(
+    Widget frames(double width, BorderRadius radius, {double hidden = 0}) => ClipRRect(
           borderRadius: radius,
           child: gif != null
-              ? GifBlock(gif: gif, width: width, height: width * gifSize(gif).height / gifSize(gif).width, via: account.gifVia)
+              ? GifBlock(gif: gif, width: width, height: width * gifSize(gif).height / gifSize(gif).width, via: account.gifVia, hidden: hidden)
               : MediaBlock(account: account, items: media, width: width, claim: claim, onOpen: (a) => actions?.open(message, a)),
         );
     Widget text(Block block, bool last) => _RichText(
@@ -721,8 +721,9 @@ class _Bubble extends StatelessWidget {
         decoration: BoxDecoration(
             color: mine ? t.accentFill : t.bubbleBg, borderRadius: tail ? null : _radius, boxShadow: mine || tail ? null : t.bubbleShadow),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          if (showName) Padding(padding: const EdgeInsets.fromLTRB(12, 7, 12, 5), child: Align(alignment: Alignment.centerLeft, child: name())),
-          frames(width, radius),
+          // С хвостиком пузырь сдвинут на его 8 точек влево: без них имя прижималось бы к краю
+          if (showName) Padding(padding: EdgeInsets.fromLTRB(tail ? 20 : 12, 7, 12, 5), child: Align(alignment: Alignment.centerLeft, child: name())),
+          frames(width, radius, hidden: tail && !mine ? 8 : 0),
         ]),
       );
       if (tail) box = ClipPath(clipper: _PhotoTail(mine: mine, radius: _radius), child: box);

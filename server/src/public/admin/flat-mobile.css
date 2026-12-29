@@ -160,8 +160,6 @@ input[type="checkbox"]:not(.toggle-switch > input)::before { content: ""; positi
 .ub-meter, .ub-stack { height: 8px; border-radius: 4px; background: var(--meter-bg); }
 .ub-meter i { border-radius: 4px; }
 .rb-bars span { font-size: 12px; }
-.ub > .ub-upd { background: var(--side-bg); border: 0; border-radius: var(--r-card); box-shadow: var(--flat-shadow); }
-.ub > .ub-upd:has(.cl-ver.ok) { border: 0; }
 /* поиск и фильтр в одном виде: поле кита 48 */
 .ub-head .ux-search { height: var(--kit-field-h); }
 .fsm-b { min-height: var(--kit-field-h); padding: 6px 14px; background: var(--kit-field-bg); border: 0; border-radius: var(--kit-r); grid-template-columns: minmax(0, 1fr) 20px; }

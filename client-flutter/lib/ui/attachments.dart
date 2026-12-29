@@ -514,10 +514,12 @@ Size gifSize(Map<String, dynamic> gif) {
 
 /// GIF из Klipy: файла на сервере нет, картинка берётся по ссылке.
 class GifBlock extends StatelessWidget {
-  const GifBlock({super.key, required this.gif, required this.width, required this.height, required this.via});
+  const GifBlock({super.key, required this.gif, required this.width, required this.height, required this.via, this.hidden = 0});
 
   final Map<String, dynamic> gif;
   final double width, height;
+  /// Сколько точек слева срезано хвостиком пузыря: на столько же отодвигается плашка.
+  final double hidden;
   /// «GIF через сервер»: переключили — картинка загружается заново по новому пути.
   final ValueListenable<GifRoute?> via;
 
@@ -539,7 +541,7 @@ class GifBlock extends StatelessWidget {
         else
           off,
         Positioned(
-          left: 8,
+          left: 8 + hidden,
           top: 8,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),

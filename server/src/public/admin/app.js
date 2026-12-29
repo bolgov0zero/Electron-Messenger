@@ -650,8 +650,7 @@ window.addEventListener('resize', () => { if (SB.menu) sbMenuPos(); });
 
 /* ── СВОДНЫЕ БЛОКИ В ТЕЛЕФОННОМ ВИДЕ ── */
 // Четыре плитки сверху разделов на телефоне собираются в один сворачиваемый блок: в свёрнутом виде одна-две строки
-// с главными числами, в раскрытом все плитки сеткой (без горизонтальной прокрутки). Плитка «Обновление» на «Клиентах»
-// выносится из блока и стоит над ним отдельным заметным блоком. Страницы по-прежнему рисуют плитки как раньше:
+// с главными числами, в раскрытом все плитки сеткой (без горизонтальной прокрутки). Страницы по-прежнему рисуют плитки как раньше:
 // блок собирается поверх них, а при перерисовке плиток (клиенты обновляются на лету) пересобирается сам.
 const CX = { open: {}, mq: matchMedia('(max-width: 820px)'), pend: false };
 const CX_LBL = { 'Всего': 'всего', 'В сети': 'в сети', 'Сейчас в сети': 'в сети', 'Отошли': 'отошли', 'Администраторы': ['админ', 'админа', 'админов'],
@@ -663,8 +662,8 @@ const CX_NUM = /^[\d\s .,]+(\s?(Б|КБ|МБ|ГБ|ТБ|%))?$|^\d+(\.\d+){1,3}$/
 function cxPills(t) {
   const out = [];
   for (const tile of t.children) {
-    // плитки с кнопками действий и «Обновление» в сводку не идут: они только в раскрытом виде
-    if (tile.classList.contains('ub-upd') || tile.querySelector('button')) continue;
+    // плитки с кнопками действий в сводку не идут: они только в раскрытом виде
+    if (tile.querySelector('button')) continue;
     const big = tile.querySelector('.ub-big'); if (!big) continue;
     const first = big.firstChild, val = (first && first.nodeType === 3 ? first.textContent : big.textContent).trim();
     if (!CX_NUM.test(val)) continue;
@@ -679,9 +678,6 @@ function cxPills(t) {
 }
 function cxSync(t) {
   const cx = t.closest('.cx'); if (!cx) return;
-  // «Обновление» — отдельным блоком над сводкой; прежний (если был) заменяется
-  const u = t.querySelector(':scope > .ub-upd');
-  if (u) { const old = cx.previousElementSibling; if (old && old.classList.contains('ub-upd')) old.remove(); cx.before(u); }
   const h = cx.querySelector('.cx-h');
   h.innerHTML = (cxPills(t) || '<span class="p"><span>Сводка</span></span>') + '<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>';
 }
@@ -3862,7 +3858,7 @@ const clIsLocal = ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|::1$|
 const clPlatName = c => clIsWeb(c) ? 'Браузер' : (uxOsName(c.osPlatform) || 'Другое');
 const CL_PLAT_COLOR = { Windows: 'var(--dv-c2)', macOS: 'var(--dv-c4)', Linux: 'var(--dv-c3)', 'Браузер': 'var(--dv-c1)' };
 
-// Четыре плитки: подключено, версии Electron, платформы, обновление. Версии по порядку:
+// Три плитки: подключено, версии Electron, платформы. Версии по порядку:
 // актуальная зелёная, ближайшая устаревшая жёлтая, дальше остальные цвета палитры
 function clTiles() {
   const all = CL.clients;
@@ -3875,8 +3871,6 @@ function clTiles() {
   const main = clMain();
   const color = v => !main ? 'var(--c-primary)' : (clPlain(v) === main || clGt(v, main)) ? 'var(--c-green)' : palette[oldIdx++ % palette.length];
   const vcol = versions.map(([v]) => color(v));
-  const waiting = all.filter(c => clOutdated(c) && !clBusy(c));
-  const busy = all.filter(c => clBusy(c)).length;
   const restarting = CL.prog.filter(p => p.status === 'restarting' && !all.some(c => c.connId === p.connId));
   const withIp = all.filter(c => c.clientIp && c.clientIp !== '—');
   const local = withIp.filter(c => clIsLocal(c.clientIp)).length, remote = withIp.length - local;
@@ -3897,16 +3891,33 @@ function clTiles() {
     <div class="ub-tile static"><div class="ub-lbl">Платформы</div>
       <div class="ub-big">${plats[0] ? plats[0][1] : 0}<small>${plats[0] ? esc(plats[0][0]) : ''}</small></div>
       <div class="ub-sub">${plats.length > 1 ? plats.slice(1).map(([n, k]) => `${k} ${esc(n)}`).join(' · ') : plats.length ? 'других платформ нет' : '—'}</div>
-      ${plats.length ? `<div class="ub-stack">${plats.map(([n, k]) => `<i style="flex:${k};background:${CL_PLAT_COLOR[n] || 'var(--dv-c5)'}" title="${esc(n)}: ${k}"></i>`).join('')}</div>` : ''}</div>
-    <div class="ub-tile static ub-upd"><div class="ub-lbl">Обновление</div>
-      <div class="ub-big">${busy || waiting.length}<small>${busy ? 'в процессе' : uxPlural(waiting.length, 'устарел', 'устарели', 'устарели')}</small></div>
-      <div class="ub-sub">${CL.fresh ? `<span class="up-new-dot"></span> На GitHub есть ${esc(CL.fresh)}`
-        : CL.managed ? (CL.live ? `Раздаётся ${esc(CL.live)}` : 'Никакая версия не раздаётся')
-        : `Последняя ${CL.latest ? esc(CL.latest) : 'неизвестна'}${CL.checkedAt ? ` · проверено в ${uxClock(CL.checkedAt)}` : ''}`}</div>
-      <div class="row ub-acts" style="margin-top:10px;gap:8px;display:flex;align-items:center;flex-wrap:wrap">
-        ${waiting.length ? `<button class="btn ux-solid btn-sm" data-on-click="clUpdate" data-a-click="${esc(JSON.stringify([waiting.map(c => c.connId)]))}">${UX_I.up}Обновить все · ${waiting.length}</button>`
-          : electron.length && main && !busy ? `<span class="cl-ver ok">${UX_I.check}Все обновлены</span>` : ''}
-        <button class="btn btn-ghost btn-sm" data-on-click="vuAct" data-a-click='["open-window"]'>${VU_I.box}Версии${CL.fresh ? ' <span class="up-new-dot"></span>' : ''}</button></div></div>`;
+      ${plats.length ? `<div class="ub-stack">${plats.map(([n, k]) => `<i style="flex:${k};background:${CL_PLAT_COLOR[n] || 'var(--dv-c5)'}" title="${esc(n)}: ${k}"></i>`).join('')}</div>` : ''}</div>`;
+}
+
+// Вместо четвёртой плитки: «Версии» стоят в заголовке страницы, а полоса под плитками есть, только когда нужно действие
+function clHead() {
+  const html = `<button class="btn btn-ghost btn-sm" data-on-click="vuAct" data-a-click='["open-window"]'>${VU_I.box}Версии${CL.fresh ? ' <span class="up-new-dot"></span>' : ''}</button>`;
+  const extra = document.getElementById('topbar-extra');
+  if (extra && (extra._h !== html || !extra.firstElementChild)) { extra._h = html; setTopbarActions(html); }
+}
+
+function clStrip() {
+  const electron = CL.clients.filter(c => !clIsWeb(c)), main = clMain();
+  const waiting = CL.clients.filter(c => clOutdated(c) && !clBusy(c));
+  const busy = CL.clients.filter(clBusy).length + CL.prog.filter(p => p.status === 'restarting' && !CL.clients.some(c => c.connId === p.connId)).length;
+  const comps = n => `${n} ${uxPlural(n, 'компьютер', 'компьютера', 'компьютеров')}`;
+  const updateAll = waiting.length ? `<button class="btn ux-solid btn-sm" data-on-click="clUpdate" data-a-click="${esc(JSON.stringify([waiting.map(c => c.connId)]))}">${UX_I.up}Обновить все · ${waiting.length}</button>` : '';
+  const strip = (kind, icon, title, text, button) => `<div class="cl-strip ${kind}"><span class="cl-strip-i">${icon}</span><div><b>${title}</b><small>${text}</small></div>${button}</div>`;
+  if (busy) return strip('run', VU_I.refresh.replace('<svg', '<svg class="ux-spin"'), `${busy % 10 === 1 && busy % 100 !== 11 ? 'Обновляется' : 'Обновляются'} ${comps(busy)}`,
+    `${electron.filter(c => !clOutdated(c) && !clBusy(c)).length} из ${electron.length} на актуальной версии`, updateAll);
+  if (waiting.length) {
+    const from = [...new Set(waiting.map(c => c.clientVersion))], to = [...new Set(waiting.map(clTarget))];
+    return strip('old', UX_I.up, `${comps(waiting.length)} на ${from.length === 1 ? 'версии ' + esc(from[0]) : 'старых версиях'}`,
+      `${to.length === 1 ? (CL.managed && to[0] === main ? 'Раздаётся ' : 'Доступна ') + esc(to[0]) + ', перезапуск' : 'Перезапуск'} займёт около минуты`, updateAll);
+  }
+  if (CL.fresh) return strip('run', VU_I.box, `На GitHub вышла ${esc(CL.fresh)}`, 'Загрузите её на сервер, чтобы раздать клиентам',
+    `<button class="btn ux-solid btn-sm" data-on-click="vuAct" data-a-click='["open-window"]'>Открыть версии</button>`);
+  return '';
 }
 
 function clRows() {
@@ -3925,6 +3936,7 @@ function clDurHtml(c) {
 function clRender() {
   const page = document.getElementById('cl-page');
   if (!page) return;
+  clHead();
   const rows = clRows();
   // Фоновый опрос раз в 5 секунд и ход обновления не пересобирают список: иначе
   // аватарки перерисовывались бы и мигали. Меняются только плитки, версия, кнопки и время.
@@ -3941,6 +3953,7 @@ function clRender() {
   uxKeepFocus(() => {
     uxSet(page, `
       <div class="ub-tiles" id="cl-tiles">${clTiles()}</div>
+      <div id="cl-strip">${clStrip()}</div>
       <div class="ub-head"><h3>Клиенты <span>${rows.length}</span></h3>
         <div class="ub-sort" role="group" aria-label="Фильтр">${[['all', 'Все', n.all], ['old', 'Нужно обновить', n.old, true], ['electron', 'Electron', n.electron], ['web', 'Веб и PWA', n.web]].map(flt).join('')}</div>
         ${uxSearch('cl-q', CL.q, 'Человек, компьютер или IP', 'clSearch')}${CL.sel.size ? `<div class="ux-bulk"><b>Выбрано: ${CL.sel.size}</b>
@@ -3965,6 +3978,7 @@ function clRender() {
 function clPatch() {
   const set = (el, html) => { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } };
   set(document.getElementById('cl-tiles'), clTiles());
+  set(document.getElementById('cl-strip'), clStrip());
   CL.clients.forEach(c => {
     set(document.querySelector(`[data-cl-ver="${c.connId}"]`), clVersion(c));
     set(document.querySelector(`[data-cl-act="${c.connId}"]`), clActions(c));
@@ -6982,7 +6996,7 @@ function fmUp(e) {
 // Журнал: кто и когда включил, выключил, начал загрузку или получил ошибку; хранится год.
 const MOD = { list: [], draft: '', show: false, editing: false, checking: false, check: null, busy: false };
 const mdNum = n => Number(n || 0).toLocaleString('ru-RU');
-const mdBytes = b => b >= 1048576 ? (b / 1048576).toFixed(1).replace('.', ',') + ' МБ' : Math.round(b / 1024) + ' КБ';
+const mdBytes = b => b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' ГБ' : b >= 1048576 ? (b / 1048576).toFixed(1).replace('.', ',') + ' МБ' : Math.round(b / 1024) + ' КБ';
 async function renderModules() {
   setTopbarActions('');
   document.getElementById('page-body').innerHTML = `<div class="ux-page"><div class="ux-empty">Загрузка…</div></div>`;
@@ -7030,12 +7044,38 @@ function mdKeyBlock(m) {
     <div class="mdk"><div class="mdk-h"><b>GIF через сервер</b><span>Для сетей, где ${name} не открывается.</span></div>
       <div><div class="mdk-row"><label class="toggle-switch"><input type="checkbox" ${via ? 'checked' : ''} data-on-change="mdGifVia" data-a-change='["__checked"]' aria-label="GIF через сервер"><span class="toggle-track"><span class="toggle-thumb"></span></span></label>
         <span>${via ? 'Поиск и картинки идут через этот сервер' : 'Выключено: приложения ходят в ' + name + ' напрямую'}</span></div>
+        <div class="mdk-row" style="margin-top:10px"><button type="button" class="btn btn-ghost btn-sm" ${MOD.reach === 'run' ? 'disabled' : ''} data-on-click="mdGifReach">${MOD.reach === 'run' ? 'Проверяем…' : 'Проверить доступность с сервера'}</button>${mdReachResult(name)}</div>
+        ${mdGifStats(c.stats, via)}
         <div class="mdk-note"><b>!</b><div>Включайте, только если ${name} разрешил вам пересылать их запросы. Самому серверу ${name} должен быть открыт, а приложения — обновлены: старые версии по-прежнему ходят напрямую.</div></div></div></div>
     <div class="mdk"><div class="mdk-h"><b>Условия ${name}</b><span>Действуют независимо от настроек чата.</span></div>
       <div class="mdk-facts"><div>${via ? `Поиск и картинки пересылает этот сервер: ${name} видит его адрес вместо адресов пользователей, копии файлов не хранятся` : `Поиск и картинки идут напрямую между устройством и ${name}, через сервер чата не проходят`}</div>
         <div>Присланные GIF видны всем, а искать и отправлять могут те, кто включил модуль у себя</div>
         <div>Фильтр запрещённых слов и тем настраивается в кабинете ${name}, не здесь</div>
         <div>В секретных чатах модуль не работает</div></div></div>`;
+}
+// Что прошло через сервер: объём крупно, число запросов под ним
+function mdGifStats(s, via) {
+  if (!s?.all.requests) return via ? '<div class="mdk-kv">Через сервер ещё ничего не проходило. Цифры появятся с первой GIF.</div>' : '';
+  const tile = (label, x) => `<div><span>${label}</span><b>${mdBytes(x.bytes)}</b><small>${mdNum(x.requests)} ${uxPlural(x.requests, 'запрос', 'запроса', 'запросов')}</small></div>`;
+  return `<div class="mdk-stats">${tile('Сегодня', s.today)}${tile('За 30 дней', s.month)}${tile('Всего', s.all)}</div>`;
+}
+// Открывается ли сервис с самого сервера: два адреса, каждый отдельной строкой результата
+function mdReachResult(name) {
+  const r = MOD.reach;
+  if (!r || r === 'run') return '';
+  if (r === 'fail') return '<span class="mdk-bad">Не удалось проверить: сервер чата не ответил</span>';
+  return [['api', 'Поиск'], ['media', 'Картинки']].map(([k, label]) => r[k].ok
+    ? `<span class="mdk-ok" title="Ответ ${r[k].status} за ${r[k].ms} мс">${label}: доступен, ${r[k].ms} мс</span>`
+    : `<span class="mdk-bad">${label}: ${esc(r[k].error || `${name} отвечает ошибкой ${r[k].status}`)}</span>`).join('');
+}
+async function mdGifReach() {
+  if (MOD.reach === 'run') return;
+  MOD.reach = 'run'; mdRender();
+  try {
+    const r = await api('GET', '/api/admin/modules/gif/reach');
+    MOD.reach = r?.api && r?.media ? r : 'fail';
+  } catch { MOD.reach = 'fail'; }
+  mdRender();
 }
 function mdKeyInput(v) { MOD.draft = v; const b = document.getElementById('md-key-save'); if (b) b.disabled = v.trim().length < 8 || MOD.busy; }
 function mdKeyEye() { MOD.show = !MOD.show; mdRender(); document.getElementById('md-key')?.focus(); }
@@ -7063,7 +7103,8 @@ async function mdGifVia(on) {
     const r = await api('PUT', '/api/admin/modules/gif/via', { enabled: on });
     if (r?.error) toast(esc(r.error), 'error'); else toast(on ? 'GIF идут через сервер' : 'GIF идут напрямую', 'success');
   } catch { toast('Не удалось изменить настройку', 'error'); }
-  MOD.check = null; renderModules();
+  MOD.check = null; await renderModules();
+  if (on) mdGifReach();   // включили — сразу видно, откроется ли сервис
 }
 // Проверяет тот, кто будет ходить в Klipy: при «GIF через сервер» — сервер, иначе устройство администратора
 async function mdKeyCheck() {

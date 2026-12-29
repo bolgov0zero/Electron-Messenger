@@ -133,15 +133,10 @@ html[data-msub="1"] .topbar-center { padding-left: 2px; }
 .ub-tiles { display: flex !important; overflow-x: auto; scroll-snap-type: x mandatory; gap: 10px; margin: 0 -12px; padding: 2px 12px; scrollbar-width: none; flex-shrink: 0; }
 .ub-tiles::-webkit-scrollbar { display: none; }
 .ub-tiles > * { flex: 0 0 148px; scroll-snap-align: start; padding: 11px 12px !important; border-radius: 14px; }
-/* Плитка «Обновление» шире остальных, кнопки переносятся и не выезжают за край */
-.ub-tiles > .ub-upd { flex-basis: 220px; }
 /* В узких плитках «Клиентов» пояснение идёт отдельной строкой, под ним до двух строк текста: шкалы стоят на одной линии */
 #cl-tiles .ub-big, #cl-tiles .ub-sub { white-space: normal; overflow: visible; }
 #cl-tiles .ub-big small { display: block; margin: 2px 0 0; }
 #cl-tiles .ub-sub { line-height: 1.3; min-height: 2.6em; }
-.ub-acts { flex-wrap: wrap; }
-.ub-acts .ux-solid { flex: 1 1 100%; justify-content: center; white-space: normal; }
-.ub-acts .cl-ver { white-space: normal; min-width: 0; font-size: 12px; }
 .ub-big { font-size: 22px; margin-top: 4px; }
 .ub-lbl { font-size: 10px; }
 .ub-head { gap: 8px; }
@@ -231,17 +226,6 @@ input, textarea, select { font-size: 16px; }
 .cx-b .ub-tiles > :has(.rb-bars), .cx-b .ub-tiles > :has(.ub-leg), .cx-b .ub-tiles > :has(.ub-stack), .cx-b .ub-tiles > :has(button), .cx-b .ub-tiles > :has(.ub-sub[style*="white-space"]) { grid-column: 1 / -1; }
 
 /* «Обновление» на вкладке «Клиенты»: отдельный блок над сводкой */
-.ub > .ub-upd { display: flex !important; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; flex: none; width: 100%; padding: 12px !important; border-radius: 16px; background: var(--c-surface); border: 1px solid color-mix(in srgb, var(--c-orange) 45%, var(--c-border)); }
-.ub > .ub-upd .ub-lbl { display: none; }
-.ub > .ub-upd .ub-big { font: 700 15px var(--f-ui); letter-spacing: 0; color: var(--c-text); }
-.ub > .ub-upd .ub-big small { font-size: 13px; font-weight: 600; margin-left: 5px; color: var(--c-orange-text, var(--c-orange)); }
-.ub > .ub-upd .ub-sub { flex-basis: 100%; margin: 0; }
-.ub > .ub-upd .ub-acts { flex-basis: 100%; margin-top: 8px !important; }
-.ub > .ub-upd .ub-acts .ux-solid { flex: 1; justify-content: center; }
-.ub > .ub-upd:has(.cl-ver.ok) { align-items: center; border-color: color-mix(in srgb, var(--c-green) 40%, var(--c-border)); }
-.ub > .ub-upd:has(.cl-ver.ok) .ub-big { display: none; }
-.ub > .ub-upd:has(.cl-ver.ok) .ub-acts { order: 1; flex: 1; margin-top: 0 !important; justify-content: space-between; }
-.ub > .ub-upd:has(.cl-ver.ok) .ub-sub { order: 2; }
 .cx-b .ub-tiles > * { min-height: 0 !important; height: auto; }
 .cx-b .ub-tiles .ub-stack, .cx-b .ub-tiles .ub-meter { margin-top: 8px; }
 

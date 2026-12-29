@@ -1839,6 +1839,20 @@ select{-webkit-appearance:none;appearance:none;background-image:url("data:image/
 #cl-tiles .ub-big,#cl-tiles .ub-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* Плитка версий — кнопка: без этого содержимое центрируется по высоте и съезжает относительно соседних */
 #cl-tiles>.ub-tile{display:flex;flex-direction:column;justify-content:flex-start}
+#cl-tiles{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.mdk-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:12px}
+.mdk-stats>div{background:var(--surf2);border-radius:12px;padding:10px 12px;min-width:0}
+.mdk-stats span,.mdk-stats small{display:block;font-size:12px;color:var(--muted)}
+.mdk-stats b{display:block;font-size:20px;font-weight:800;letter-spacing:-.02em;margin-top:3px;white-space:nowrap}
+/* Полоса действия на «Клиентах»: есть, только когда кого-то нужно обновить, идёт обновление или вышел релиз */
+#cl-strip:empty{display:none}
+.cl-strip{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--side-bg);box-shadow:var(--flat-shadow);border-radius:var(--r-card);padding:12px 14px;--c:var(--accent)}
+.cl-strip.old{--c:var(--warn)}
+.cl-strip-i{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;flex:none;background:color-mix(in srgb,var(--c) 15%,transparent);color:var(--c)}
+.cl-strip-i svg{width:17px;height:17px}
+.cl-strip>div{flex:1;min-width:180px}
+.cl-strip b{display:block;font-size:13.5px}
+.cl-strip small{display:block;font-size:12.5px;color:var(--muted)}
 .ub-stack{display:flex;height:10px;border-radius:5px;overflow:hidden;gap:2px;background:var(--c-surface2);margin-top:12px}
 .ub-stack i{display:block;height:100%;min-width:3px}
 .ub-leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--c-muted);margin-top:8px}

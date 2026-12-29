@@ -87,6 +87,24 @@ function mediaUrl(u) {
   return ok && !new URL(ok).port ? ok : null;
 }
 
+/* ── статистика пересылки ── */
+const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function count(bytes) {
+  return dal.run('INSERT INTO gif_stats (day, requests, bytes) VALUES (?, 1, ?) ON CONFLICT (day) DO UPDATE SET requests = gif_stats.requests + 1, bytes = gif_stats.bytes + excluded.bytes',
+    day(), bytes).catch(e => console.warn('[GIF] счётчик:', e.message));
+}
+// Для админки: сегодня, за 30 дней (считая сегодня) и всего
+async function stats() {
+  const now = new Date(), today = day(now), from = day(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29));
+  const out = { today: { requests: 0, bytes: 0 }, month: { requests: 0, bytes: 0 }, all: { requests: 0, bytes: 0 } };
+  for (const row of await dal.all('SELECT day, requests, bytes FROM gif_stats')) {
+    for (const [sum, fits] of [[out.today, row.day === today], [out.month, row.day >= from], [out.all, true]]) {
+      if (fits) { sum.requests += Number(row.requests); sum.bytes += Number(row.bytes); }
+    }
+  }
+  return out;
+}
+
 async function forward(req, res, url, { media = false, body } = {}) {
   const headers = { 'accept-encoding': 'identity' };   // без сжатия: размер и куски файла должны совпадать с настоящими
   for (const h of PASS_UP) if (req.headers[h]) headers[h] = req.headers[h];
@@ -109,10 +127,11 @@ async function forward(req, res, url, { media = false, body } = {}) {
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   // Копии на сервере не храним; кэш у самого приложения — как при загрузке напрямую
   res.setHeader('Cache-Control', media ? 'private, max-age=604800' : 'no-store');
-  if (req.method === 'HEAD') { up.destroy(); return res.end(); }
+  if (req.method === 'HEAD') { up.destroy(); count(0); return res.end(); }
   let size = 0;
   const limit = new Transform({ transform(chunk, _, done) { size += chunk.length; done(size > max ? new Error('too large') : null, chunk); } });
-  pipeline(up, limit, res, () => {});   // оборвалось или приложение ушло — pipeline сам закрывает оба конца
+  // Оборвалось или приложение ушло — pipeline сам закрывает оба конца; в счётчик идёт то, что успели отдать
+  pipeline(up, limit, res, () => count(size));
 }
 
 // Только код ответа — для проверки ключа из админки
@@ -122,4 +141,33 @@ async function probe(url) {
   return up.statusCode;
 }
 
-module.exports = { getKey, setKey, isOn, viaServer, setViaServer, sanitize, API, mediaUrl, forward, probe };
+/* ── доступен ли Klipy с самого сервера ── */
+// Корень каждого адреса: содержимого там нет, поэтому любой ответ значит, что сервис открывается. Ключ не нужен
+const HOSTS = { api: 'https://api.klipy.com/', media: 'https://static.klipy.com/' };
+function why(e) {
+  const code = e.code || e.message;
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'адрес не находится (DNS)';
+  if (code === 'private address') return 'адрес ведёт во внутреннюю сеть — похоже на блокировку по DNS';
+  if (code === 'ECONNREFUSED') return 'соединение отклонено';
+  if (code === 'ECONNRESET' || code === 'EPIPE') return 'соединение обрывается';
+  if (code === 'timeout' || code === 'ETIMEDOUT' || code === 'ENETUNREACH' || code === 'EHOSTUNREACH') return 'не отвечает';
+  if (code === 'redirect') return 'перенаправляет на чужой адрес — похоже на блокировку';
+  if (/CERT|SSL|TLS/i.test(code)) return 'подменённый или неверный сертификат';
+  return 'нет связи';
+}
+async function reachOne(url) {
+  const from = Date.now();
+  let timer;
+  try {
+    const status = await Promise.race([probe(url), new Promise((_, no) => { timer = setTimeout(() => no(new Error('timeout')), 8000); })]);
+    return { ok: status < 500, status, ms: Date.now() - from };
+  } catch (e) {
+    return { ok: false, error: why(e) };
+  } finally { clearTimeout(timer); }
+}
+async function reach() {
+  const [api, media] = await Promise.all([reachOne(HOSTS.api), reachOne(HOSTS.media)]);
+  return { api, media };
+}
+
+module.exports = { getKey, setKey, isOn, viaServer, setViaServer, sanitize, API, mediaUrl, forward, probe, reach, stats };

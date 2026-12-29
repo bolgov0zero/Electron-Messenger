@@ -112,7 +112,7 @@ admin.get('/', async (req, res) => {
   res.json((await Promise.all(Object.entries(REGISTRY).map(async ([k, m]) => ({
     key: k, title: m.title, description: m.description, needsDownload: m.needsDownload,
     enabled: (await isOn(k)), ...pack(k), stats: (await stats(k)), keepDays: KEEP_DAYS, icon: REGISTRY[k].icon, provider: REGISTRY[k].provider || null,
-    ...(k === 'gif' ? { config: { hasKey: !!(await gifLib.getKey()), tail: (await gifLib.getKey()).slice(-4), viaServer: (await gifLib.viaServer()) } } : {}),
+    ...(k === 'gif' ? { config: { hasKey: !!(await gifLib.getKey()), tail: (await gifLib.getKey()).slice(-4), viaServer: (await gifLib.viaServer()), stats: (await gifLib.stats()) } } : {}),
   })))));
 });
 
@@ -146,6 +146,9 @@ admin.put('/gif/via', async (req, res) => {
   }
   res.json({ ok: true, viaServer: on });
 });
+
+// Открывается ли Klipy с самого сервера — можно проверить и до включения переключателя
+admin.get('/gif/reach', async (req, res) => res.json(await gifLib.reach()));
 
 // Проверка ключа с сервера — когда GIF идут через него (иначе проверяет устройство администратора)
 admin.get('/gif/check', async (req, res) => {

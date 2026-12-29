@@ -508,6 +508,7 @@ html, body { background: var(--gl-base); }
 .mrow.last .bub.gifm .gif-msg { width: 234px !important; max-width: none; }   /* max-width:100% от общего правила урезал кадр до 226 px, и 8 px хвоста оставались цветом пузыря */
 .mrow.out.last .bub.gifm .gif-msg { margin-right: -8px; }
 .mrow.in.last .bub.gifm .gif-msg { margin-left: -8px; }
+.mrow.in.last .bub.gifm .gif-badge { left: 16px; }   /* 8 px слева срезаны хвостиком */
 .mrow.out.last .bub.media .t { right: 18px; }
 
 /* копия пузыря в меню лежит в обёртке ровно по его рамке: отрицательные отступы под хвост у кадра и GIF там сдвигали бы копию на 8 px вбок */

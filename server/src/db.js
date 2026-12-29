@@ -200,6 +200,14 @@ db.exec(`
     PRIMARY KEY (version, platform, day)
   );
 `);
+// «GIF через сервер» (gif.js). Та же схема для PostgreSQL — migrations/pg/024_gif_stats.sql
+db.exec(`
+  CREATE TABLE IF NOT EXISTS gif_stats (
+    day TEXT PRIMARY KEY,
+    requests INTEGER NOT NULL DEFAULT 0,
+    bytes INTEGER NOT NULL DEFAULT 0
+  );
+`);
 tryAlter('ALTER TABLE push_subscriptions ADD COLUMN app_url TEXT');   // адрес приложения (/m/) для декларативных пушей
 tryAlter('ALTER TABLE messages ADD COLUMN edited_at INTEGER');
 tryAlter('ALTER TABLE messages ADD COLUMN deleted INTEGER DEFAULT 0');

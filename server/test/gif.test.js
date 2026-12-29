@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('http');
-const { startServer } = require('./helpers');
+const { startServer, until } = require('./helpers');
 
 const MEDIA = Buffer.from('0123456789abcdef');
 const seen = [];
@@ -98,6 +98,27 @@ test('чужие адреса, страницы, увод в сторону и �
   assert.strictEqual((await media('', A)).status, 401);
   assert.strictEqual((await media(srv.admin, A)).status, 401, 'обычный вход — не пропуск');
   assert.strictEqual((await srv.api(ticket, 'GET', '/users')).status, 401, 'пропуск — не вход');
+});
+
+test('доступность с сервера: оба адреса, только администратору', async () => {
+  const r = await admin('GET', '/gif/reach');
+  for (const part of [r.body.api, r.body.media]) assert.deepStrictEqual([part.ok, part.status], [true, 404]);
+  const u = await srv.user('plain2');
+  assert.strictEqual((await srv.api(u.token, 'GET', '/admin/modules/gif/reach')).status, 403);
+});
+
+test('статистика: считаются только пересланные запросы и отданные байты', async () => {
+  const stats = async () => (await admin('GET', '')).body[0].config.stats;
+  const before = await stats();
+  const { ticket } = await config(srv.admin);
+  await (await media(ticket, A)).arrayBuffer();
+  await media(ticket, 'https://example.com/a.mp4');   // отказано до пересылки — не в счёт
+  await admin('GET', '/gif/reach');
+  const after = await until(async () => { const x = await stats(); return x.all.requests > before.all.requests && x; });
+  assert.strictEqual(after.all.requests, before.all.requests + 1);
+  assert.strictEqual(after.all.bytes, before.all.bytes + MEDIA.length);
+  assert.deepStrictEqual(after.today, after.all);
+  assert.deepStrictEqual(after.month, after.all);
 });
 
 test('модуль выключен — присланные GIF открываются, поиск закрыт; переключатель выключен — всё напрямую', async () => {
