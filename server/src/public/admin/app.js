@@ -7023,11 +7023,16 @@ function mdKeyBlock(m) {
         <button type="button" class="mdk-eye" aria-label="${MOD.show ? 'Скрыть' : 'Показать'}" data-on-click="mdKeyEye">${MOD.show ? MD_EYE_OFF : MD_EYE}</button></div>
         <button type="button" class="btn btn-primary btn-sm" id="md-key-save" ${MOD.draft.trim().length < 8 || MOD.busy ? 'disabled' : ''} data-on-click="mdKeySave">Сохранить</button>${c.hasKey ? '<button type="button" class="btn btn-ghost btn-sm" data-on-click="mdKeyCancel">Отмена</button>' : ''}</div>
         <div class="mdk-kv"><span>Ключ создаётся в разделе API Keys кабинета ${name}. <a class="mdk-lnk" href="https://partner.klipy.com/" target="_blank" rel="noopener">Открыть кабинет</a></span></div>`;
+  const via = !!c.viaServer;
   return `<div class="mdk"><div class="mdk-h"><b>API-ключ ${name} <button type="button" class="mdk-i" data-on-click="openModal" data-a-click='["modal-klipy"]' aria-label="Как получить ключ" title="Как получить ключ">i</button></b><span>Сервер хранит ключ и выдаёт его клиентам при включении модуля.</span></div>
       <div>${body}
         <div class="mdk-note"><b>!</b><div>Тестовый ключ ограничен <strong>100 запросами в час</strong> на всех пользователей сразу. Для команды запросите Production в кабинете ${name}: раздел API Keys, затем «Request production».</div></div></div></div>
+    <div class="mdk"><div class="mdk-h"><b>GIF через сервер</b><span>Для сетей, где ${name} не открывается.</span></div>
+      <div><div class="mdk-row"><label class="toggle-switch"><input type="checkbox" ${via ? 'checked' : ''} data-on-change="mdGifVia" data-a-change='["__checked"]' aria-label="GIF через сервер"><span class="toggle-track"><span class="toggle-thumb"></span></span></label>
+        <span>${via ? 'Поиск и картинки идут через этот сервер' : 'Выключено: приложения ходят в ' + name + ' напрямую'}</span></div>
+        <div class="mdk-note"><b>!</b><div>Включайте, только если ${name} разрешил вам пересылать их запросы. Самому серверу ${name} должен быть открыт, а приложения — обновлены: старые версии по-прежнему ходят напрямую.</div></div></div></div>
     <div class="mdk"><div class="mdk-h"><b>Условия ${name}</b><span>Действуют независимо от настроек чата.</span></div>
-      <div class="mdk-facts"><div>Поиск и картинки идут напрямую между устройством и ${name}, через сервер чата не проходят</div>
+      <div class="mdk-facts"><div>${via ? `Поиск и картинки пересылает этот сервер: ${name} видит его адрес вместо адресов пользователей, копии файлов не хранятся` : `Поиск и картинки идут напрямую между устройством и ${name}, через сервер чата не проходят`}</div>
         <div>Присланные GIF видны всем, а искать и отправлять могут те, кто включил модуль у себя</div>
         <div>Фильтр запрещённых слов и тем настраивается в кабинете ${name}, не здесь</div>
         <div>В секретных чатах модуль не работает</div></div></div>`;
@@ -7053,11 +7058,22 @@ function mdKeyDelete() {
     MOD.check = null; toast('Ключ удалён, модуль выключен', 'success'); renderModules();
   });
 }
-// Проверка с устройства администратора: по условиям Klipy запросы идут не через наш сервер
+async function mdGifVia(on) {
+  try {
+    const r = await api('PUT', '/api/admin/modules/gif/via', { enabled: on });
+    if (r?.error) toast(esc(r.error), 'error'); else toast(on ? 'GIF идут через сервер' : 'GIF идут напрямую', 'success');
+  } catch { toast('Не удалось изменить настройку', 'error'); }
+  MOD.check = null; renderModules();
+}
+// Проверяет тот, кто будет ходить в Klipy: при «GIF через сервер» — сервер, иначе устройство администратора
 async function mdKeyCheck() {
   if (MOD.checking) return;
   MOD.checking = true; MOD.check = null; mdRender();
   try {
+    if (MOD.list.find(m => m.key === 'gif')?.config?.viaServer) {
+      MOD.check = (await api('GET', '/api/admin/modules/gif/check')).status || 'net';
+      MOD.checking = false; return mdRender();
+    }
     const k = await api('GET', '/api/admin/modules/gif/key');
     const r = await fetch(`https://api.klipy.com/api/v1/${encodeURIComponent(k.key || '')}/gifs/trending?per_page=8&customer_id=admin-check`);
     MOD.check = r.ok ? 'ok' : r.status === 429 ? 'limit' : 'bad';

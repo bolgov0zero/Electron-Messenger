@@ -92,20 +92,22 @@ class MediaCache extends ChangeNotifier {
     return file;
   }
 
-  /// Содержимое картинки: с диска, а если его там нет — с сервера, заодно сохранив.
-  Future<Uint8List> bytes(Uri url, MediaKind kind, [MediaTier tier = MediaTier.normal]) {
+  /// Содержимое картинки: с диска, а если его там нет — с сервера, заодно сохранив. [from] — качать по другому
+  /// адресу, а помнить всё равно под [url].
+  Future<Uint8List> bytes(Uri url, MediaKind kind, [MediaTier tier = MediaTier.normal, Uri? from]) {
     final file = cached(url);
     if (file != null) return file.readAsBytes();
-    return _loading['$url'] ??= _download(url, kind, tier).whenComplete(() {
-      _loading.remove('$url');
+    final source = from ?? url;
+    return _loading['$source'] ??= _download(url, source, kind, tier).whenComplete(() {
+      _loading.remove('$source');
     });
   }
 
-  Future<Uint8List> _download(Uri url, MediaKind kind, MediaTier tier) async {
+  Future<Uint8List> _download(Uri url, Uri source, MediaKind kind, MediaTier tier) async {
     final started = _generation;
     final connection = client();
     try {
-      final response = await connection.get(url).timeout(stall);
+      final response = await connection.get(source).timeout(stall);
       if (response.statusCode != 200) throw HttpException('ответ ${response.statusCode}', uri: url);
       final bytes = response.bodyBytes;
       if (dir != null && bytes.isNotEmpty && bytes.length <= _limit && started == _generation) {

@@ -6469,7 +6469,7 @@ function connectWS() {
     if (data.type==='connected') { S.editLimit = data.edit_time_limit || 120; S.readUpTo = !!data.read_up_to; syncEmojiFreq(); initCalls(); return; }
     if (typeof data.type==='string' && data.type.startsWith('call_')) { window.Calls?.onWs(data); return; }
     if (data.type==='emoji_freq') { mergeEmojiFreq(data.freq); return; }
-    if (data.type==='modules_changed') { window.Modules?.refresh(); return; }
+    if (data.type==='modules_changed') { window.Modules?.refresh(); window.GifKlipy?.sync(); return; }
     if (data.type==='voice_changed') { window.Voice?.setEnabled(data.enabled); return; }
     if (data.type==='forward_count') { applyForwardCount(data.message_id, data.count); return; }
     if (data.type==='secret_key_ready') { scTick(data.chat_id); return; }
@@ -6802,6 +6802,7 @@ function connectWS() {
   };
   ws.onopen = () => {
     modulesInit(); window.Modules?.refresh();
+    window.GifKlipy?.connect({ base: () => `${httpProto()}://${S.server}`, token: () => S.token });
     S.wsRetry = 0;
     retryAllOutbox();
     loadPushPrefs();

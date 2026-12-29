@@ -280,6 +280,7 @@ app.use('/api/admin/workspaces', spacesRouter.admin);
 app.use('/api/folders', require('./routes/folders'));
 app.use('/api/guest', require('./routes/guest'));
 app.use('/api/preview', require('./routes/preview'));
+app.use('/api/gif', require('./routes/gif'));
 const pushRouter = require('./routes/push');
 boot.push(() => pushRouter.init());
 app.use('/api/push', pushRouter);

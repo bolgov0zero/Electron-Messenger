@@ -21,14 +21,16 @@ const CLIENTS = ['electron', 'web', 'mobile'];
 // Реестр модулей. Новый модуль — новая запись здесь и своя папка в public/modules/<ключ> с manifest.json.
 // Поля: title, description, icon, note (пояснение под переключателем), needsDownload (нужен ли набор файлов).
 // Сейчас модулей нет: «Анимированные смайлы» сняты в s2.1.61, раздел оставлен как задел на будущее.
+const GIF_NOTE = 'Файлы на сервер чата не копируются. Включённый модуль нужен, чтобы искать и отправлять GIF: присланные вам GIF видны и без него. В секретных чатах GIF недоступны.';
 const REGISTRY = {
   gif: {
     title: 'GIF', provider: 'Klipy', icon: 'GIF', needsDownload: false,
     description: 'Поиск и отправка GIF из библиотеки Klipy. Вкладка «GIF» появится в панели смайлов.',
-    note: 'Поиск и картинки загружаются напрямую с серверов Klipy, поэтому сервис видит ваш IP-адрес и поисковые запросы. Файлы на сервер чата не копируются. Включённый модуль нужен, чтобы искать и отправлять GIF: присланные вам GIF видны и без него. В секретных чатах GIF недоступны.',
+    note: 'Поиск и картинки загружаются напрямую с серверов Klipy, поэтому сервис видит ваш IP-адрес и поисковые запросы. ' + GIF_NOTE,
   },
 };
 const gifLib = require('../gif');
+const GIF_NOTE_VIA = 'Поиск и картинки идут через сервер чата: Klipy видит адрес сервера и ваши поисковые запросы. ' + GIF_NOTE;
 
 function pack(key) {
   try {
@@ -58,9 +60,9 @@ const user = require('express').Router();
 // Что доступно этому пользователю: только включённые админом модули
 user.get('/', authMiddleware, async (req, res) => {
   res.json((await Promise.all((await filterAsync(Object.entries(REGISTRY), async ([k]) => (await isOn(k)))).map(async ([k, m]) => ({
-    key: k, title: m.title, description: m.description, icon: m.icon, note: m.note, needsDownload: m.needsDownload, provider: m.provider || null,
+    key: k, title: m.title, description: m.description, icon: m.icon, note: k === 'gif' && (await gifLib.viaServer()) ? GIF_NOTE_VIA : m.note, needsDownload: m.needsDownload, provider: m.provider || null,
     base: `/modules/${k}`, ...pack(k),
-    // Ключ Klipy нужен клиенту: по условиям сервиса запросы идут с устройства пользователя
+    // Ключ Klipy нужен клиенту, пока запросы идут прямо с устройства (и приложениям старых версий — всегда)
     ...(k === 'gif' ? { config: { provider: 'klipy', key: (await gifLib.getKey()) } } : {}),
   })))));
 });
@@ -110,7 +112,7 @@ admin.get('/', async (req, res) => {
   res.json((await Promise.all(Object.entries(REGISTRY).map(async ([k, m]) => ({
     key: k, title: m.title, description: m.description, needsDownload: m.needsDownload,
     enabled: (await isOn(k)), ...pack(k), stats: (await stats(k)), keepDays: KEEP_DAYS, icon: REGISTRY[k].icon, provider: REGISTRY[k].provider || null,
-    ...(k === 'gif' ? { config: { hasKey: !!(await gifLib.getKey()), tail: (await gifLib.getKey()).slice(-4) } } : {}),
+    ...(k === 'gif' ? { config: { hasKey: !!(await gifLib.getKey()), tail: (await gifLib.getKey()).slice(-4), viaServer: (await gifLib.viaServer()) } } : {}),
   })))));
 });
 
@@ -133,6 +135,27 @@ admin.put('/:key', async (req, res) => {
 
 // Ключ целиком получает только администратор: для проверки с его устройства (клиентам он и так выдаётся при включении модуля)
 admin.get('/gif/key', async (req, res) => res.json({ key: (await gifLib.getKey()) }));
+
+// «GIF через сервер»: приложения узнают об этом сразу, через modules_changed
+admin.put('/gif/via', async (req, res) => {
+  const on = !!req.body?.enabled;
+  if (on !== (await gifLib.viaServer())) {
+    await gifLib.setViaServer(on);
+    logAudit(req, 'server', 'Модуль «GIF»', on ? 'загрузка через сервер включена' : 'загрузка через сервер выключена');
+    try { require('../ws').broadcastAll({ type: 'modules_changed' }); } catch {}
+  }
+  res.json({ ok: true, viaServer: on });
+});
+
+// Проверка ключа с сервера — когда GIF идут через него (иначе проверяет устройство администратора)
+admin.get('/gif/check', async (req, res) => {
+  const key = await gifLib.getKey();
+  if (!key) return res.json({ status: 'bad' });
+  try {
+    const up = await gifLib.probe(`${gifLib.API}${encodeURIComponent(key)}/gifs/trending?per_page=8&customer_id=admin-check`);
+    res.json({ status: up === 200 ? 'ok' : up === 429 ? 'limit' : 'bad' });
+  } catch { res.json({ status: 'net' }); }
+});
 
 // API-ключ Klipy: сохранить, заменить или удалить (без ключа модуль выключается)
 admin.put('/gif/key', async (req, res) => {

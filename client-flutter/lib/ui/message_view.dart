@@ -524,7 +524,7 @@ class _Bubble extends StatelessWidget {
     Widget frames(double width, BorderRadius radius) => ClipRRect(
           borderRadius: radius,
           child: gif != null
-              ? GifBlock(gif: gif, width: width, height: width * gifSize(gif).height / gifSize(gif).width)
+              ? GifBlock(gif: gif, width: width, height: width * gifSize(gif).height / gifSize(gif).width, via: account.gifVia)
               : MediaBlock(account: account, items: media, width: width, claim: claim, onOpen: (a) => actions?.open(message, a)),
         );
     Widget text(Block block, bool last) => _RichText(

@@ -1,12 +1,39 @@
-// GIF из Klipy (модуль «GIF», gif-klipy.js). По условиям Klipy запросы идут прямо с устройства пользователя, минуя наш сервер;
-// сервер лишь отдаёт ключ в списке модулей. В сообщении — только ссылки Klipy и размеры.
+// GIF из Klipy (модуль «GIF», gif-klipy.js). Обычно запросы и картинки идут прямо с устройства пользователя, а сервер лишь
+// отдаёт ключ в списке модулей. При «GIF через сервер» (сети, где Klipy закрыт) то же самое идёт через сервер чата, см. GifRoute.
+// В сообщении — только ссылки Klipy и размеры.
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'server_address.dart';
+
 /// Адрес API; проверка без человека подставляет свой, чтобы не обращаться к настоящему сервису.
 var gifApi = 'https://api.klipy.com/api/v1/';
+
+/// Путь «через сервер»: переключатель в админке. Адреса в сообщениях не меняются — подменяются в момент загрузки.
+class GifRoute {
+  const GifRoute(this.server, this.token, this.ticket);
+
+  final ServerAddress server;
+  /// Вход — для поиска; [ticket] — пропуск в адресе картинки, чтобы она грузилась так же, как обычная.
+  final String token, ticket;
+
+  static final _klipy = RegExp(r'(^|\.)klipy\.com$', caseSensitive: false);
+
+  Uri api(String path) => server.api('/gif/klipy/$path');
+
+  /// Откуда качать картинку: адреса Klipy — через сервер, прочие как есть.
+  Uri media(Uri url) => url.scheme == 'https' && _klipy.hasMatch(url.host)
+      ? server.api('/gif/media').replace(queryParameters: {'t': ticket, 'u': '$url'})
+      : url;
+
+  @override
+  bool operator ==(Object other) => other is GifRoute && other.server == server && other.token == token && other.ticket == ticket;
+
+  @override
+  int get hashCode => Object.hash(server, token, ticket);
+}
 
 class GifItem {
   GifItem(this.json);
@@ -60,7 +87,18 @@ class GifError implements Exception {
 }
 
 class GifService {
-  GifService(this.key, String user, {http.Client Function()? client}) : _client = client ?? http.Client.new, customerId = _anonymous(user);
+  GifService(this.key, String user, {this.route, http.Client Function()? client})
+      : _client = client ?? http.Client.new,
+        customerId = _anonymous(user);
+
+  /// null — напрямую в Klipy.
+  final GifRoute? route;
+
+  /// Откуда качать картинку из панели; null — по её собственному адресу.
+  Uri? source(String url) {
+    final parsed = Uri.tryParse(url);
+    return parsed == null ? null : route?.media(parsed);
+  }
 
   final String key;
   /// Постоянный обезличенный идентификатор: имён и номеров пользователя Klipy не получает.
@@ -81,13 +119,16 @@ class GifService {
   }
 
   Future<Map> _call(String path, {Map<String, String> query = const {}, Object? body}) async {
-    final url = Uri.parse('$gifApi${Uri.encodeComponent(key)}/$path');
+    // Через сервер ключ подставляет он сам, вместо него в запросе наш вход
+    final via = route;
+    final url = via?.api(path) ?? Uri.parse('$gifApi${Uri.encodeComponent(key)}/$path');
+    final auth = {if (via != null) 'Authorization': 'Bearer ${via.token}'};
     final client = _client();
     final http.Response response;
     try {
       response = await (body == null
-              ? client.get(url.replace(queryParameters: {'customer_id': customerId, 'locale': 'ru', ...query}))
-              : client.post(url, headers: {'Content-Type': 'application/json'}, body: jsonEncode(body)))
+              ? client.get(url.replace(queryParameters: {'customer_id': customerId, 'locale': 'ru', ...query}), headers: auth)
+              : client.post(url, headers: {'Content-Type': 'application/json', ...auth}, body: jsonEncode(body)))
           .timeout(const Duration(seconds: 12));
     } catch (_) {
       throw const GifError('Нет связи с Klipy');
@@ -96,6 +137,7 @@ class GifService {
     }
     final status = response.statusCode;
     if (status == 429) throw const GifError('Лимит запросов Klipy исчерпан');
+    if (via != null && status == 502) throw const GifError('Сервер не смог связаться с Klipy');
     if (status == 401 || status == 403 || status == 404) throw const GifError('Klipy не принял ключ');
     if (status < 200 || status >= 300) throw GifError('Klipy вернул ошибку $status');
     try {

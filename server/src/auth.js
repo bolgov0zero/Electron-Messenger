@@ -41,6 +41,13 @@ function verifyChallengeToken(token, expectedPurpose) {
   return payload;
 }
 
+// Пропуск для картинок GIF, которые идут через сервер: <img> и <video> не умеют слать заголовок входа, поэтому он стоит
+// в адресе. Открывает только их (purpose), а чтобы кэш картинок не сбрасывался при каждом входе, неделю не меняется
+function signGifTicket(userId) {
+  const week = 7 * 86400, iat = Math.floor(Date.now() / 1000 / week) * week;
+  return jwt.sign({ id: userId, purpose: 'gif', iat, exp: iat + 2 * week }, SECRET);
+}
+
 // Сверяем пользователя с БД на каждый запрос: удалённый пользователь или
 // разжалованный админ теряет доступ сразу, а не когда истечёт 7-дневный токен.
 // Заодно display_name/is_admin всегда актуальны, а не заморожены в токене.
@@ -160,4 +167,4 @@ async function wsAuth(token) {
 // Токен гостя действует ровно до конца ссылки
 function signGuestToken(payload, ttlSec) { return jwt.sign(payload, SECRET, { expiresIn: Math.max(1, Math.floor(ttlSec)) }); }
 
-module.exports = { SERVICE_TEXT, init, signToken, signGuestToken, verifyToken, signChallengeToken, verifyChallengeToken, authMiddleware, adminMiddleware, staffMiddleware, mfaMissing, resolveUser, tokenHash, wsAuth, AuthError };
+module.exports = { SERVICE_TEXT, init, signToken, signGuestToken, verifyToken, signChallengeToken, verifyChallengeToken, signGifTicket, authMiddleware, adminMiddleware, staffMiddleware, mfaMissing, resolveUser, tokenHash, wsAuth, AuthError };

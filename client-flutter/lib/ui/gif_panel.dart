@@ -145,7 +145,7 @@ class _GifPanelState extends State<GifPanel> {
             aspectRatio: _ratio(item),
             child: ColoredBox(
               color: t.surf2,
-              child: Image(image: CachedImage(item.preview!.url, MediaKind.gif, MediaTier.passing), fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+              child: Image(image: CachedImage(item.preview!.url, MediaKind.gif, MediaTier.passing, widget.service.source(item.preview!.url)), fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
             ),
           ),
         ),

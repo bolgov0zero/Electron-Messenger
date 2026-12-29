@@ -11,6 +11,7 @@ import '../core/account_session.dart';
 import '../core/attachment.dart';
 import '../core/audio.dart';
 import '../core/downloads.dart';
+import '../core/gif.dart';
 import '../core/media_cache.dart';
 import '../core/secret_chats.dart';
 import '../platform/open_url.dart';
@@ -513,13 +514,17 @@ Size gifSize(Map<String, dynamic> gif) {
 
 /// GIF из Klipy: файла на сервере нет, картинка берётся по ссылке.
 class GifBlock extends StatelessWidget {
-  const GifBlock({super.key, required this.gif, required this.width, required this.height});
+  const GifBlock({super.key, required this.gif, required this.width, required this.height, required this.via});
 
   final Map<String, dynamic> gif;
   final double width, height;
+  /// «GIF через сервер»: переключили — картинка загружается заново по новому пути.
+  final ValueListenable<GifRoute?> via;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder(valueListenable: via, builder: (context, route, _) => _frame(context, route));
+
+  Widget _frame(BuildContext context, GifRoute? route) {
     final t = Tokens.of(context);
     final url = Uri.tryParse(gif['webp'] as String? ?? gif['jpg'] as String? ?? '');
     final off = Center(
@@ -530,7 +535,7 @@ class GifBlock extends StatelessWidget {
       color: t.hover,
       child: Stack(fit: StackFit.expand, children: [
         if (url != null && url.scheme == 'https')
-          Image(image: CachedImage('$url', MediaKind.gif), fit: BoxFit.cover, frameBuilder: fadeLoaded, gaplessPlayback: true, errorBuilder: (_, _, _) => off)
+          Image(image: CachedImage('$url', MediaKind.gif, MediaTier.normal, route?.media(url)), fit: BoxFit.cover, frameBuilder: fadeLoaded, gaplessPlayback: true, errorBuilder: (_, _, _) => off)
         else
           off,
         Positioned(

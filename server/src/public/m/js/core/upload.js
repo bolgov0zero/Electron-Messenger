@@ -73,6 +73,9 @@ B.modules = {
     Modules.init({ client: 'mobile', version: function () { return 'mobile'; }, base: function () { return B.http() + '://' + B.S.server; }, token: function () { return B.S.token; } });
     Modules.subscribe(function () { B.bus.emit('modules:changed'); });
   },
-  refresh: function () { if (window.Modules) Modules.refresh(); }
+  refresh: function () {
+    if (window.Modules) Modules.refresh();
+    if (window.GifKlipy) GifKlipy.connect({ base: function () { return B.http() + '://' + B.S.server; }, token: function () { return B.S.token; } });
+  }
 };
 B.bus.on('modules:reload', function () { B.modules.refresh(); });

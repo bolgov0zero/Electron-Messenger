@@ -59,6 +59,7 @@ B.ws = {
       case 'connected': {
         S.editLimit = data.edit_time_limit || 120; S.readUpTo = !!data.read_up_to;
         if (B.emoji && B.emoji.sync) B.emoji.sync();
+        if (window.GifKlipy) GifKlipy.sync();   // переключатель «GIF через сервер» могли сменить, пока связи не было
         // Админка показывает устройство клиента — сообщаем, что это PWA или обычная вкладка
         var isPwa = B.pwa.standalone, ua = navigator.userAgent;
         B.ws.send({

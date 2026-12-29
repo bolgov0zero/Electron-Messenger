@@ -1098,7 +1098,33 @@ class AccountSession extends ChangeNotifier {
     return from < to ? m >= from && m < to : m >= from || m < to;
   }
 
+  /// «GIF через сервер»: null — напрямую в Klipy.
+  final gifVia = ValueNotifier<GifRoute?>(null);
+  Timer? _gifViaTimer;
+
+  Future<void> loadGifRoute() async {
+    final r = await request('GET', '/gif/config');
+    final s = session;
+    if (s == null || !r.ok) return; // нет связи или сервер без этой возможности — остаётся как было
+    final ticket = r.map['ticket'];
+    _setGifRoute(r.map['via'] == true && ticket is String && ticket.isNotEmpty ? GifRoute(_server, s.token, ticket) : null);
+  }
+
+  void _setGifRoute(GifRoute? route) {
+    // Пропуск в адресе картинок живёт не вечно: пока путь включён, обновляем его
+    if (route == null) {
+      _gifViaTimer?.cancel();
+      _gifViaTimer = null;
+    } else {
+      _gifViaTimer ??= Timer.periodic(const Duration(hours: 6), (_) => unawaited(loadGifRoute()));
+    }
+    if (gifVia.value == route) return;
+    gifVia.value = route;
+    _notify();
+  }
+
   Future<void> loadModules() async {
+    unawaited(loadGifRoute()); // отдельно: присланные GIF видны и при выключенном модуле
     final r = await request('GET', '/modules');
     final data = r.data;
     if (!r.ok) return;
@@ -1131,9 +1157,11 @@ class AccountSession extends ChangeNotifier {
     final s = session;
     if (s == null || key.isEmpty || preference('module-gif') != true) return null;
     final owner = '$key|${s.server}:${s.userId}';
-    if (owner != _gifOwner) {
+    final via = gifVia.value;
+    final route = via == null ? null : GifRoute(via.server, s.token, via.ticket);
+    if (owner != _gifOwner || _gif?.route != route) {
       _gifOwner = owner;
-      _gif = GifService(key, '${s.server}:${s.userId}');
+      _gif = GifService(key, '${s.server}:${s.userId}', route: route);
     }
     return _gif;
   }
@@ -1864,6 +1892,7 @@ class AccountSession extends ChangeNotifier {
     blocked = {};
     blockedPeople = [];
     modules = [];
+    _setGifRoute(null);
     announcements.clear();
     people = [];
     folders = [];
@@ -1903,6 +1932,7 @@ class AccountSession extends ChangeNotifier {
   @override
   void dispose() {
     _muteTimer?.cancel();
+    _gifViaTimer?.cancel();
     _disposed = true;
     _epoch++;
     _socket?.close();

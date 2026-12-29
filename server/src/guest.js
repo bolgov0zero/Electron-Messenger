@@ -258,6 +258,7 @@ const ALLOW = [
   ['GET', /^\/api\/messages\/chat\/\d+$/],
   ['GET', /^\/api\/messages\/\d+\/reactions$/],
   ['GET', /^\/api\/upload\/settings$/],
+  ['GET', /^\/api\/gif\/config$/],   // присланные гостю GIF при «GIF через сервер» идут тем же путём
   ['POST', /^\/api\/upload\/?$/],
   ['DELETE', /^\/api\/upload\/?$/],
 ];

@@ -1,9 +1,10 @@
-// GIF из Klipy — общий для клиента, веб-клиента и мобильного клиента (копия лежит в client/src/).
+// GIF из Klipy — общий для веб-клиента и мобильного клиента.
 //
-// По условиям Klipy запросы к их API и загрузка картинок идут напрямую с устройства пользователя, без нашего сервера:
-// ответы не переупорядочиваем и не фильтруем (фильтры настраиваются в кабинете Klipy), файлы не храним и не копируем.
-// Сервер чата лишь хранит ключ и отдаёт его клиентам через менеджер модулей (Modules.get('gif').config.key).
-// В сообщении лежат только ссылки Klipy и размеры (см. server/src/gif.js).
+// Обычно запросы к Klipy и загрузка картинок идут напрямую с устройства пользователя. Если администратор включил
+// «GIF через сервер» (сети, где Klipy закрыт), те же запросы идут через сервер чата: см. connect() и server/src/gif.js.
+// Ответы не переупорядочиваем и не фильтруем (фильтры настраиваются в кабинете Klipy), файлы не храним и не копируем.
+// Ключ приходит через менеджер модулей (Modules.get('gif').config.key).
+// В сообщении лежат только ссылки Klipy и размеры, поэтому адрес подменяется в момент показа.
 (function () {
   'use strict';
   const API = 'https://api.klipy.com/api/v1/';
@@ -26,6 +27,45 @@
     if (locale) S.locale = String(locale).slice(0, 2).toLowerCase();
   }
 
+  // ── «GIF через сервер» ──
+  // route: { base, via, ticket } — последний ответ сервера; лежит и на устройстве, чтобы первая же лента рисовалась верно
+  const STORE = 'gif_route';
+  let server = null, route = { base: '', via: false, ticket: '' };
+  const isKlipy = u => /^https:\/\/([a-z0-9-]+\.)*klipy\.com\//i.test(u || '');
+  // Адрес картинки: как в сообщении или через наш сервер
+  const src = u => (route.via && isKlipy(u) ? `${route.base}/api/gif/media?t=${encodeURIComponent(route.ticket)}&u=${encodeURIComponent(u)}` : u);
+
+  function take(next) {
+    const same = next.base === route.base && next.via === route.via && next.ticket === route.ticket;
+    route = next;
+    if (same) return;
+    try { localStorage.setItem(STORE, JSON.stringify(route)); } catch {}
+    cache.clear(); S.cats = S.catsP = null;
+    // Уже нарисованные GIF (в том числе не загрузившиеся) — заново по новому адресу
+    document.querySelectorAll('.gif-msg[data-gif]').forEach(box => {
+      try { box.querySelectorAll('video').forEach(v => io && io.unobserve(v)); box.outerHTML = messageHtml({ gif: JSON.parse(box.dataset.gif) }); } catch {}
+    });
+  }
+  // Спросить сервер. Нет связи — остаётся прежнее; сервер без этой возможности — напрямую
+  async function sync() {
+    const base = server?.base(), token = server?.token();
+    if (!base || !token) return;
+    try {
+      const r = await fetch(base + '/api/gif/config', { headers: { Authorization: 'Bearer ' + token } });
+      if (r.status === 404) return take({ base, via: false, ticket: '' });
+      if (!r.ok) return;
+      const j = await r.json();
+      take({ base, via: !!j.via, ticket: j.ticket || '' });
+    } catch {}
+  }
+  // cfg: { base(), token() }. Зовётся при каждом соединении с сервером и при «modules_changed»
+  function connect(cfg) {
+    if (!server) setInterval(sync, 6 * 3600 * 1000);   // пропуск в адресе картинок живёт не вечно
+    server = cfg;
+    try { const kept = JSON.parse(localStorage.getItem(STORE) || 'null'); if (kept && kept.base === cfg.base() && !route.base) route = kept; } catch {}
+    return sync();
+  }
+
   class KlipyError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
   async function call(method, path, params, body) {
@@ -34,14 +74,17 @@
     const qs = new URLSearchParams(Object.assign({ customer_id: S.customerId, locale: S.locale }, params || {}));
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
     let r;
+    // Через сервер: ключ подставит он сам, вместо него в запросе наш вход
+    const url = route.via ? `${route.base}/api/gif/klipy/${path}` : `${API}${encodeURIComponent(k)}/${path}`;
+    const headers = Object.assign({}, body ? { 'Content-Type': 'application/json' } : null, route.via ? { Authorization: 'Bearer ' + server.token() } : null);
     try {
-      r = await fetch(`${API}${encodeURIComponent(k)}/${path}${method === 'GET' ? '?' + qs : ''}`, {
-        method, signal: ctl.signal,
-        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      r = await fetch(`${url}${method === 'GET' ? '?' + qs : ''}`, {
+        method, signal: ctl.signal, headers,
         body: body ? JSON.stringify(body) : undefined,
       });
     } catch { throw new KlipyError('net', 'Нет связи с Klipy'); } finally { clearTimeout(t); }
     if (r.status === 429) throw new KlipyError('limit', 'Лимит запросов Klipy исчерпан');
+    if (route.via && r.status === 502) throw new KlipyError('net', 'Сервер не смог связаться с Klipy');
     if (r.status === 401 || r.status === 403 || r.status === 404) throw new KlipyError('key', 'Klipy не принял ключ');
     if (!r.ok) throw new KlipyError('http', 'Klipy вернул ошибку ' + r.status);
     try { return await r.json(); } catch { throw new KlipyError('http', 'Klipy вернул непонятный ответ'); }
@@ -120,7 +163,7 @@
         b.type = 'button'; b.className = 'gp-item'; b.title = it.title || '';
         b.style.aspectRatio = (img.width && img.height) ? `${img.width} / ${img.height}` : '1';
         if (it.blur_preview) b.style.backgroundImage = `url("${String(it.blur_preview).replace(/"/g, '')}")`;
-        const im = document.createElement('img'); im.loading = 'lazy'; im.alt = it.title || 'GIF'; im.src = img.url;
+        const im = document.createElement('img'); im.loading = 'lazy'; im.alt = it.title || 'GIF'; im.src = src(img.url);
         im.onerror = () => b.classList.add('bad');
         b.appendChild(im);
         b.onclick = () => { share(it.slug, st.q); o.onPick(toAttachment(it)); };
@@ -174,11 +217,13 @@
     // Присланные GIF видны всем, даже если модуль не включён: ролик грузится по ссылке, ключ для этого не нужен.
     // От модуля зависит только поиск и отправка
     const w = g.w || 320, h = g.h || 240, maxW = Math.min(280, Math.max(160, w));
-    const poster = g.jpg ? ` poster="${esc(g.jpg)}"` : '';
+    const poster = g.jpg ? ` poster="${esc(src(g.jpg))}"` : '';
     const media = g.mp4
-      ? `<video class="gif-v" src="${esc(g.mp4)}"${poster} muted loop playsinline preload="metadata" disablepictureinpicture data-on-error="__h45"></video>`
-      : `<img class="gif-v" src="${esc(g.webp)}" alt="${esc(g.title || 'GIF')}" loading="lazy" data-on-error="__h45">`;
-    return `<div class="gif-msg" style="aspect-ratio:${w} / ${h};width:${maxW}px">${media}${BADGE}</div>`;
+      ? `<video class="gif-v" src="${esc(src(g.mp4))}"${poster} muted loop playsinline preload="metadata" disablepictureinpicture data-on-error="__h45"></video>`
+      : `<img class="gif-v" src="${esc(src(g.webp))}" alt="${esc(g.title || 'GIF')}" loading="lazy" data-on-error="__h45">`;
+    // data-gif — исходные ссылки: по ним лента перерисуется, когда переключат «GIF через сервер»
+    const data = esc(JSON.stringify({ mp4: g.mp4, webp: g.webp, jpg: g.jpg, w, h, title: g.title }));
+    return `<div class="gif-msg" style="aspect-ratio:${w} / ${h};width:${maxW}px" data-gif="${data}">${media}${BADGE}</div>`;
   }
   // Ролик не загрузился (Klipy убрал или нет связи): заглушка вместо пустого места
   function fail(el) {
@@ -200,5 +245,5 @@
     if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
   }
 
-  window.GifKlipy = { available, on, setUser, mount, messageHtml, fail, label: 'GIF', mark: MARK, call };
+  window.GifKlipy = { connect, sync, available, on, setUser, mount, messageHtml, fail, label: 'GIF', mark: MARK, call };
 })();
