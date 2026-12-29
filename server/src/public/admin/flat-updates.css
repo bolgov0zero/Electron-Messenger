@@ -25,7 +25,6 @@
 .up-gh { border-radius: var(--r-card); background: var(--surf2); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
 .up-gh.new { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 40%, transparent); }
 .up-gh.err { background: var(--bad-soft); }
-.up-gh.ok { background: var(--ok-soft); }
 .up-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .up-line > div:not(.up-acts) { min-width: 0; flex: 1 1 220px; }
 .up-line b { display: flex; align-items: center; gap: 8px; font-size: 14px; flex-wrap: wrap; }
@@ -34,7 +33,6 @@
 .up-dot { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; flex: none; background: var(--side-bg); color: var(--text2); }
 .up-dot svg { width: 18px; height: 18px; }
 .up-gh.new .up-dot { color: var(--accent-ink); }
-.up-gh.ok .up-dot { color: var(--ok); }
 .up-gh.err .up-dot { color: var(--bad); }
 .up-notes { margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--side-bg); font-size: 12.5px; line-height: 1.6; color: var(--text2); white-space: pre-line; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
 .up-notes.in { background: var(--surf2); }

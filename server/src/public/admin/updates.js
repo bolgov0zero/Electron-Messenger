@@ -115,12 +115,7 @@ function vuCard() {
   if (job?.state === 'run') return vuJob(job);
   if (job?.state === 'error') return vuGh('err', VU_I.warn, `${esc(job.version)} не загружена`, esc(job.error),
     `<button class="btn btn-ghost btn-sm" ${vuBtn('load', job.version)}>${VU_I.refresh}Повторить</button><button class="btn btn-ghost btn-sm" ${vuBtn('cancel')}>Закрыть</button>`);
-  if (job?.state === 'done') {
-    const x = vuVersion(job.version);
-    if (x) return vuGh('ok', VU_I.check, `${esc(x.version)} загружена`,
-      x.live ? 'Клиенты получат её при следующей проверке — в течение двух часов' : `Пока не раздаётся${d.live ? `: клиенты продолжают получать ${esc(d.live)}` : ''}`,
-      `${x.live ? '' : `<button class="btn ux-solid btn-sm" ${vuBtn('live', x.version)}>Раздавать ${esc(x.version)}</button>`}<button class="btn btn-ghost btn-sm" ${vuBtn('pick', x.version)}>${VU_I.pc}На отдельные компьютеры</button><button class="btn btn-ghost btn-sm" ${vuBtn('check')}>${VU_I.refresh}Проверить</button><button class="btn btn-ghost btn-sm" ${vuBtn('cancel')}>Понятно</button>`);
-  }
+  // удачная загрузка отдельного сообщения не получает: версия и так появляется в списке ниже, со своими кнопками
   if (VU.checking || (g.checking && !g.ready)) return vuGh('', VU_I.refresh.replace('<svg', '<svg class="ux-spin"'), 'Спрашиваю GitHub…', 'Ищу релиз новее загруженных', '');
   const again = `<button class="btn btn-ghost btn-sm" ${vuBtn('check')}>${VU_I.refresh}Проверить</button>`;
   if (g.ready) {
