@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -30,6 +33,23 @@ class _ChatAppState extends State<ChatApp> {
     onStateChange: (state) => widget.accounts.focused = state == AppLifecycleState.resumed,
   );
 
+  // Сервер придерживает уведомления на телефон, пока человек за компьютером: говорим ему, когда тот отошёл
+  static const _away = Duration(minutes: 3);
+  var _touched = DateTime.now();
+  Timer? _idleCheck;
+
+  void _touch() {
+    _touched = DateTime.now();
+    if (widget.accounts.idle) widget.accounts.idle = false;
+  }
+
+  void _pointer(PointerEvent event) => _touch();
+
+  bool _key(KeyEvent event) {
+    _touch();
+    return false;
+  }
+
   // macOS: мышь у верхнего края — выезжает полоса шапки со светофором (tb-strip в нынешнем клиенте)
   static const _window = MethodChannel('app/window');
   var _titlebar = false;
@@ -38,6 +58,11 @@ class _ChatAppState extends State<ChatApp> {
   void initState() {
     super.initState();
     _lifecycle;
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
+    HardwareKeyboard.instance.addHandler(_key);
+    _idleCheck = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!widget.accounts.idle && DateTime.now().difference(_touched) >= _away) widget.accounts.idle = true;
+    });
     _window.setMethodCallHandler((call) async {
       if (call.method == 'titlebar' && mounted) setState(() => _titlebar = call.arguments == true);
     });
@@ -45,6 +70,9 @@ class _ChatAppState extends State<ChatApp> {
 
   @override
   void dispose() {
+    _idleCheck?.cancel();
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
+    HardwareKeyboard.instance.removeHandler(_key);
     _lifecycle.dispose();
     super.dispose();
   }

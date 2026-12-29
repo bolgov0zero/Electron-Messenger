@@ -417,9 +417,20 @@ function refreshActivity() {
 // Таймер не перезапускается при повторных сменах фокуса: отсчёт идёт от первой потери.
 const AWAY_DELAY = 5000;
 let _awayTimer = null;
+// Сервер придерживает уведомления на телефон, пока человек за компьютером: idle — давно не трогал мышь и клавиатуру
+const IDLE_AFTER = 3 * 60 * 1000;
+let _touched = Date.now(), _idle = false;
 function sendPresenceStatus(status) {
-  if (S.ws?.readyState===1) S.ws.send(JSON.stringify({type:'set_status', status}));
+  if (S.ws?.readyState===1) S.ws.send(JSON.stringify({type:'set_status', status, idle: _idle}));
 }
+function setIdle(value) {
+  if (_idle === value) return;
+  _idle = value;
+  if (isViewing()) sendPresenceStatus('online');
+}
+['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(type =>
+  document.addEventListener(type, () => { _touched = Date.now(); setIdle(false); }, { capture: true, passive: true }));
+setInterval(() => { if (Date.now() - _touched >= IDLE_AFTER) setIdle(true); }, 30000);
 function sendPresence(viewing) {
   if (viewing) {
     clearTimeout(_awayTimer); _awayTimer = null;
@@ -1523,7 +1534,7 @@ function csPaneCalls() {
   return `<div class="cs-gt">Звонки</div><div class="cs-g">${row('enabled', 'Все звонки', 'Выключите, чтобы вам не звонили и вы не звонили: кнопок звонка не будет, уведомлений о звонках тоже', !!p.enabled)}</div>
     <div class="cs-gt">Виды звонков</div><div class="cs-g">${p.audio_allowed ? row('audio', 'Аудиозвонки', 'Голосовые звонки без видео', !!p.audio && !!p.enabled, !p.enabled) : ''}${row('video', 'Видеозвонки', 'Звонки, в которых может быть камера', !!p.video && !!p.enabled, !p.enabled)}</div>
     <div class="cs-gt">Доступ к устройствам</div><div class="cs-g"><div class="cs-r"><div class="cs-l"><b>Микрофон</b><span>Нужен для любых звонков. Нажмите, чтобы проверить или разрешить доступ</span></div>${Calls.media.chip('audio')}</div><div class="cs-r"><div class="cs-l"><b>Камера</b><span>Нужна для видеозвонков</span></div>${Calls.media.chip('video')}</div></div>
-    <div class="cs-gt">Устройства для звонков</div><div class="cs-g">${[['audioin', 'Микрофон', 'Каким микрофоном говорить'], ['audioout', 'Динамик', 'Где слышать собеседника'], ['videoin', 'Камера', 'Какую камеру включать']].map(([k, t, d]) => { const sel = window.Calls?.devices?.select(k); return sel ? `<div class="cs-r"><div class="cs-l"><b>${t}</b><span>${d}. Применится к следующему звонку</span></div>${sel}</div>` : ''; }).join('')}</div>
+    <div class="cs-gt">Устройства для звонков</div><div class="cs-g">${[['audioin', 'Микрофон', 'Каким микрофоном говорить'], ['audioout', 'Динамик', 'Где слышать собеседника'], ['videoin', 'Камера', 'Какую камеру включать']].map(([k, t, d]) => { const sel = window.Calls?.devices?.select(k); return (sel ? `<div class="cs-r"><div class="cs-l"><b>${t}</b><span>${d}. Применится к следующему звонку</span></div>${sel}</div>` : '') + (k === 'audioin' ? `<div class="cs-r"><div class="cs-l"><b>Эхоподавление</b><span>Чтобы собеседник не слышал самого себя. Выключите, если вас не слышат, и говорите в наушниках. Применится к следующему звонку</span></div>${csTg(!window.Calls?.local?.get('noecho'), 'csCallLocal', 'Эхоподавление', 'noecho')}</div>` : ''); }).join('')}<div class="cs-r"><div class="cs-l"><b>Проверка устройств</b><span>Камера, микрофон и динамик — до звонка</span></div><button type="button" class="cl-acc cl-test" data-on-click="csDeviceCheck">Проверить</button></div></div>
     <div class="cs-gt">Связь</div><div class="cs-g"><div class="cs-r"><div class="cs-l"><b>Идти по UDP</b><span>Запасной вариант. По умолчанию звонок идёт через TCP (TURN по TLS): на Wi-Fi это не даёт пакетам теряться и видео не рассыпается. Включите, если TCP не соединяется или нужна минимальная задержка на хорошей сети. Применится к следующему звонку</span></div>${csTg(!!window.Calls?.local?.get('udp'), 'csCallLocal', 'Идти по UDP', 'udp')}</div></div>
     <div class="cs-gt">Диагностика</div><div class="cs-g"><div class="cs-r"><div class="cs-l"><b>Данные о соединении в звонке</b><span>Поверх звонка показываются скорость, потери, задержка и путь связи: пригодится, если видео или звук идут плохо. Меняется сразу</span></div>${csTg(!!window.Calls?.local?.get('diag'), 'csCallLocal', 'Данные о соединении в звонке', 'diag')}</div></div>
     ${window.Calls?.isIOS?.() ? `<div class="cs-g"><div class="cs-r"><div class="cs-l"><b>Звук через Web Audio</b><span>Для iPhone и iPad: голос идёт через скрытый элемент audio, чтобы кнопкой в звонке можно было выбрать трубку. Применится к следующему звонку</span></div>${csTg(!!window.Calls?.local?.get('wa'), 'csCallLocal', 'Звук через Web Audio', 'wa')}</div><div class="cs-r"><div class="cs-l"><b>Два аудиотрека (обход ошибки iOS)</b><span>Для iPhone и iPad: помогает, если кнопка выбора динамика ничего не меняет. Применится к следующему звонку</span></div>${csTg(!!window.Calls?.local?.get('two'), 'csCallLocal', 'Два аудиотрека', 'two')}</div></div>` : ''}
@@ -1544,6 +1555,8 @@ function callsMediaWatch() {
 }
 function csCallLocal(k) { const L = window.Calls?.local; if (L) L.set(k, !L.get(k)); csRefresh(); }
 window.csCallLocal = csCallLocal;
+function csDeviceCheck() { window.Calls?.devices?.check(); }
+window.csDeviceCheck = csDeviceCheck;
 async function csCallPref(key) { const p = Calls.prefs(); await Calls.setPref(key, !p[key]); csRefresh(); }
 const CS_PANES = { calls: csPaneCalls, profile: csPaneProfile, general: csPaneGeneral, appearance: csPaneAppearance, blocks: csPaneBlocks, modules: csPaneModules, folders: () => csPaneFolders(), update: csPaneUpdate };
 
@@ -6273,9 +6286,16 @@ function ctxReadSet(on) {
   wrap.classList.toggle('open', on);
   document.getElementById('ctx-info-btn').setAttribute('aria-expanded', on);
 }
+// Пока меню выезжает, пункты проезжают под неподвижным курсором: подменю открываем, когда оно встало
+function ctxWhenStill(id, open) {
+  const wrap = document.getElementById(id);
+  const moving = (wrap?.closest('.ctx-menu')?.getAnimations() || []).filter(a => a.playState !== 'finished');
+  if (!moving.length) return open();
+  Promise.allSettled(moving.map(a => a.finished)).then(() => { if (wrap.matches(':hover')) open(); });
+}
 function ctxReadHover(on) {
   clearTimeout(S.ctx.readT);
-  if (on) ctxReadSet(true);
+  if (on) ctxWhenStill('ctx-read', () => ctxReadSet(true));
   else S.ctx.readT = setTimeout(() => ctxReadSet(false), 170);
 }
 function ctxReadToggle() {
@@ -6847,7 +6867,7 @@ function connectWS() {
     setTimeout(() => {
       const initStatus = isViewing() ? 'online' : 'away';
       if (ws.readyState === 1) {
-        ws.send(JSON.stringify({ type: 'set_status', status: initStatus }));
+        ws.send(JSON.stringify({ type: 'set_status', status: initStatus, idle: _idle }));
         const isPwa = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
         ws.send(JSON.stringify({
           type: 'client_info',
@@ -7945,7 +7965,7 @@ function ctxMuteSet(on) {
 let _ctxMuteT = null;
 function ctxMuteHover(on) {
   clearTimeout(_ctxMuteT);
-  if (on) ctxMuteSet(true); else _ctxMuteT = setTimeout(() => ctxMuteSet(false), 170);
+  if (on) ctxWhenStill('ctx-chat-mute-sub', () => ctxMuteSet(true)); else _ctxMuteT = setTimeout(() => ctxMuteSet(false), 170);
 }
 function ctxMuteToggle(e) {
   e && e.stopPropagation();

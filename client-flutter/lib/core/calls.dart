@@ -31,6 +31,9 @@ abstract class CallTones {
 abstract class CallLocal {
   bool get udp;
   set udp(bool value);
+  /// Эхоподавление микрофона в звонке.
+  bool get echo;
+  set echo(bool value);
   /// 'audioin' | 'audioout' | 'videoin' → {id, label}
   Map<String, Map<String, String>> get devices;
   void setDevice(String kind, String? id, String label);
@@ -189,6 +192,7 @@ class Calls extends ChangeNotifier {
     return {
       'quality': extra?['quality'] ?? _quality(group),
       'devices': local?.devices ?? const {},
+      'echo': local?.echo ?? true,
       // Через TCP (TURN по TLS), если человек не выбрал UDP: как в нынешнем клиенте
       'tcp': local?.udp != true && url.toLowerCase().startsWith('wss:'),
       'url': url,

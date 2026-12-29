@@ -6,6 +6,7 @@ const maintenance = require('./maintenance');
 const spaces = require('./spaces');
 const unreadCounts = require('./unread');
 const statusMarks = require('./statusmarks');
+const { createPushHold } = require('./pushhold');
 const gifLib = require('./gif');
 const linkPrev = require('./linkprev');
 const { sanitizeHtml, safeMessage } = require('./sanitize');
@@ -73,6 +74,7 @@ const reactionNoted = new Map();    // когда автору уже сообщ
 
 // userId -> Set<ws>
 const clients = new Map();
+const pushHold = createPushHold({ clients, dal });
 // userId -> 'online'|'offline'
 const userStatus = new Map();
 // userId -> true, если человек сейчас «с телефона»: в сети, и последним активным был мобильный клиент (/m)
@@ -325,6 +327,8 @@ async function finishMessage(msgId, chat_id, senderId, clientId, exceptDk = null
     // не обслуживал никого: обращения к базе синхронные.
     if (!(await hasPushSubscription(user_id))) return;
     const chatTitle = chat?.is_secret ? 'Секретный чат' : chat?.type === 'direct' ? msg.sender_name : (chat?.name || 'Electron');
+    // Человек за компьютером: ждём, не прочтёт ли там (pushhold.js). Счётчик непрочитанного — на момент отправки
+    await pushHold.deliver(user_id, chat_id, msgId, async () => {
     const unread = await unreadCounts.total(user_id);
     // Секретный чат: в пуше только факт наличия сообщения, без содержимого —
     // сервер и так не может расшифровать текст, а превью сознательно не
@@ -334,6 +338,7 @@ async function finishMessage(msgId, chat_id, senderId, clientId, exceptDk = null
       body: chat?.is_secret ? 'Новое сообщение' : (String(msg.text || '').replace(/\|\|(?! )([^|\n]*[^|\n ])\|\|/g, (m, t) => maskSecret(t)) || (msg.attachment ? (msg.attachment.gif ? 'GIF' : msg.attachment.voice ? '🎤 Голосовое сообщение' : msg.attachment.more?.length ? `📎 Вложений: ${msg.attachment.more.length + 1}` : '🖼 Изображение') : '')),
       chatId: chat_id,
       unread,
+    });
     });
   } catch (e) { console.warn('[Push] уведомление не отправлено:', e.message); } });
   return msg;
@@ -770,6 +775,8 @@ function setup(server) {
           }
           ws._status = s;
           ws._statusAt = Date.now();
+          // Давно ли трогали мышь и клавиатуру: для уведомлений на телефон; статус человека это не меняет
+          ws._idle = typeof data.idle === 'boolean' ? data.idle : undefined;
           await broadcastStatus(user.id);
         }
       }
@@ -804,7 +811,8 @@ function setup(server) {
           const parentId = chatMeta?.parent_id || msg.chat_id;
           const muted = await dal.get('SELECT 1 FROM muted_chats WHERE user_id = ? AND (chat_id = ? OR chat_id = ?) AND (until IS NULL OR until > unixepoch())', msg.sender_id, msg.chat_id, parentId);
           if (!muted) {
-            if ((await hasPushSubscription(msg.sender_id))) {
+            // За компьютером реакцию видно там же: телефон не беспокоим
+            if (!pushHold.atComputer(msg.sender_id) && (await hasPushSubscription(msg.sender_id))) {
               await pushToUser(msg.sender_id, {
                 title: user.display_name,
                 body: `${reaction} на ваше сообщение`,

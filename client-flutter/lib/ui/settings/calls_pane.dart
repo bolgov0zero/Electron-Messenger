@@ -13,6 +13,7 @@ import '../design/controls.dart';
 import '../dialogs.dart';
 import '../design/icons.dart';
 import '../design/tokens.dart';
+import 'device_check.dart';
 import 'kit.dart';
 
 const _callWindow = MethodChannel('app/callwin');
@@ -188,7 +189,25 @@ class _CallsPaneState extends State<CallsPane> with WidgetsBindingObserver {
               trailing: _chipButton(t, 'screen', '')),
       ]),
       const SizedBox(height: 18),
-      if (selects.isNotEmpty) ...[_group('Устройства для звонков', selects), const SizedBox(height: 18)],
+      if (local != null) ...[
+        _group('Устройства для звонков', [
+          if (selects.isNotEmpty) selects.first,
+          // Сразу под микрофоном: это его настройка
+          SettingsRow(
+            title: 'Эхоподавление',
+            about: 'Чтобы собеседник не слышал самого себя. Выключите, если вас не слышат, и говорите в наушниках. Применится к следующему звонку',
+            trailing: SettingsSwitch(key: const ValueKey('call-echo'), value: local.echo, label: 'Эхоподавление', onChanged: (v) => setState(() => local.echo = v)),
+          ),
+          ...selects.skip(1),
+          SettingsRow(
+            title: 'Проверка устройств',
+            about: 'Камера, микрофон и динамик — до звонка',
+            trailing: SettingsButton('Проверить', key: const ValueKey('device-check'), small: true,
+                onTap: calls.call != null ? null : () => unawaited(deviceCheckDialog(context).then((_) => mounted ? setState(() {}) : null))),
+          ),
+        ]),
+        const SizedBox(height: 18),
+      ],
       if (local != null) ...[
         _group('Связь', [
           SettingsRow(

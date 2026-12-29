@@ -183,7 +183,7 @@ class AccountSession extends ChangeNotifier {
   ChatSocket? _socket;
   Timer? _refresh, _reload, _status;
   Future<bool>? _keyOperation;
-  var _viewing = true, _shownAway = false;
+  var _viewing = true, _shownAway = false, _idle = false;
   Timer? _away;
   var _epoch = 0; // растёт при выходе: ответы прежнего входа не применяются
   var _disposed = false;
@@ -605,7 +605,7 @@ class AccountSession extends ChangeNotifier {
   void _sendStatus() {
     _shownAway = !_viewing;
     final name = _viewing ? 'Онлайн' : 'Отошёл';
-    if (_socket?.send({'type': 'set_status', 'status': _viewing ? 'online' : 'away'}) ?? false) {
+    if (_socket?.send({'type': 'set_status', 'status': _viewing ? 'online' : 'away', 'idle': _idle}) ?? false) {
       log?.call('статус «$name» отправлен на сервер');
     } else if (session != null) {
       log?.call('ОШИБКА: статус «$name» не отправлен — соединение с сервером не открыто');
@@ -1563,6 +1563,13 @@ class AccountSession extends ChangeNotifier {
     } else {
       _away = Timer(awayDelay, _sendStatus);
     }
+  }
+
+  /// Давно не трогали мышь и клавиатуру: статус это не меняет, но уведомления на телефон уходят без задержки.
+  set idle(bool value) {
+    if (_idle == value) return;
+    _idle = value;
+    if (_viewing) _sendStatus();
   }
 
   bool send(Map<String, dynamic> message) => _socket?.send(message) ?? false;

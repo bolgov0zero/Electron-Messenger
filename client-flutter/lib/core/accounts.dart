@@ -181,8 +181,21 @@ class Accounts extends ChangeNotifier {
     _applyViewing();
   }
 
+  var _idle = false;
+
+  /// Человек отошёл от компьютера (давно не трогал мышь и клавиатуру).
+  bool get idle => _idle;
+
+  set idle(bool value) {
+    _idle = value;
+    for (final e in entries) {
+      e.session.idle = value;
+    }
+  }
+
   void _applyViewing() {
     for (final e in entries) {
+      e.session.idle = _idle;
       e.session.viewing = _focused && identical(e, current);
     }
   }

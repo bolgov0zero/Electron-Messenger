@@ -369,7 +369,8 @@ class _EmojiPickerState extends State<EmojiPicker> {
             PinnedHeaderSliver(
               child: Container(
                 height: _headerHeight,
-                color: t.sideBg,
+                // Тень на точку вверх: на дробной координате иначе над заголовком просвечивали бы смайлы
+                decoration: BoxDecoration(color: t.sideBg, boxShadow: [BoxShadow(color: t.sideBg, offset: const Offset(0, -1))]),
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 5),
                 child: Text(s.name.toUpperCase(), style: uiText(11, 700, t.muted, line: 14, spacing: .44), textScaler: TextScaler.noScaling),
               ),

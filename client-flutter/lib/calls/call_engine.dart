@@ -12,6 +12,7 @@ import 'package:livekit_client/livekit_client.dart';
 import '../core/flag.dart';
 import 'bridge.dart';
 import 'call_theme.dart';
+import 'devices.dart';
 
 // Разговор — перенос client/src/call.js: комната LiveKit, микрофон, камера, показ экрана, участники.
 // Живёт в окне звонка и от виджетов не зависит: окно аудиозвонка скрыто и кадров не рисует.
@@ -158,19 +159,42 @@ class CallEngine extends ChangeNotifier {
     }
   }
 
-  /// Выбранное в настройках устройство: по идентификатору, а если у этого окна он другой — по названию.
+  /// Выбранное в настройках устройство (или основное, где это нужно: devices.dart).
   Future<String?> _device(String key, String kind) async {
     final want = (init?['devices'] as Map?)?[key] as Map?;
-    if (want == null) return null;
+    if (want == null && !Platform.isWindows) return null;
     try {
       final list = await rtc.navigator.mediaDevices.enumerateDevices();
-      final found = list.where((d) => d.kind == kind && d.deviceId == want['id']).firstOrNull ??
-          list.where((d) => d.kind == kind && d.label == want['label']).firstOrNull;
+      final found = await pickDevice(list, kind, want, windows: Platform.isWindows);
+      if (key == 'audioin') _log('микрофон: ${found?.label ?? 'не определён'} из ${list.where((d) => d.kind == kind).length}');
       return found?.deviceId;
     } catch (_) {
       return null;
     }
   }
+
+  // Дважды за начало разговора пишем в журнал, идёт ли звук с микрофона и уходит ли он: по этому видно,
+  // где он пропадает, когда собеседник «никого не слышит»
+  void _watchMic(Room room, int generation) {
+    for (final seconds in const [6, 20]) {
+      unawaited(Future<void>.delayed(Duration(seconds: seconds), () async {
+        if (generation != _generation) return;
+        final track = room.localParticipant?.getTrackPublicationBySource(TrackSource.microphone)?.track;
+        if (track == null) return _log('микрофон, $seconds с: дорожки нет');
+        try {
+          final reports = await track.sender?.getStats() ?? const [];
+          Object value(String type, String key) => reports.where((r) => r.type == type && r.values[key] != null).firstOrNull?.values[key] ?? '—';
+          _log('микрофон, $seconds с: ${track.muted ? 'выключен' : 'включён'}, уровень ${value('media-source', 'audioLevel')}, '
+              'энергия ${value('media-source', 'totalAudioEnergy')}, отправлено ${value('outbound-rtp', 'bytesSent')} байт');
+        } catch (e) {
+          _log('микрофон, $seconds с: статистика недоступна: $e');
+        }
+      }));
+    }
+  }
+
+  /// Переключатель «Эхоподавление» из настроек.
+  bool get _echo => init?['echo'] != false;
 
   // ── Начало ──
 
@@ -214,7 +238,7 @@ class CallEngine extends ChangeNotifier {
       // В звонке двоих без слоёв качества: собеседник всегда получает полную картинку; слои нужны только в группе
       adaptiveStream: group,
       dynacast: true,
-      defaultAudioCaptureOptions: const AudioCaptureOptions(echoCancellation: true, noiseSuppression: true, autoGainControl: true),
+      defaultAudioCaptureOptions: AudioCaptureOptions(echoCancellation: _echo, noiseSuppression: true, autoGainControl: true),
       defaultCameraCaptureOptions: CameraCaptureOptions(
         params: VideoParameters(dimensions: VideoDimensions(quality_.$1, quality_.$2), encoding: VideoEncoding(maxBitrate: quality_.$4, maxFramerate: quality_.$3)),
       ),
@@ -248,10 +272,13 @@ class CallEngine extends ChangeNotifier {
       if (micOk) {
         try {
           final id = await _device('audioin', 'audioinput');
+          if (!_echo) _log('эхоподавление выключено в настройках');
           await room.localParticipant!.setMicrophoneEnabled(true,
-              audioCaptureOptions: id == null ? null : AudioCaptureOptions(deviceId: id, echoCancellation: true, noiseSuppression: true, autoGainControl: true));
+              audioCaptureOptions: id == null ? null : AudioCaptureOptions(deviceId: id, echoCancellation: _echo, noiseSuppression: true, autoGainControl: true));
           mic = true;
-        } catch (_) {
+          _watchMic(room, generation);
+        } catch (e) {
+          _log('микрофон не включился: $e');
           note = 'Микрофон не найден: вы только слушаете';
         }
       } else {
@@ -354,7 +381,7 @@ class CallEngine extends ChangeNotifier {
       if (on && !await _access('microphone')) throw const FileSystemException('нет доступа');
       final id = on ? await _device('audioin', 'audioinput') : null;
       await local.setMicrophoneEnabled(on,
-          audioCaptureOptions: id == null ? null : AudioCaptureOptions(deviceId: id, echoCancellation: true, noiseSuppression: true, autoGainControl: true));
+          audioCaptureOptions: id == null ? null : AudioCaptureOptions(deviceId: id, echoCancellation: _echo, noiseSuppression: true, autoGainControl: true));
       mic = on;
     } catch (e) {
       _log('микрофон: $e');

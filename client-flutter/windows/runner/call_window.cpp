@@ -4,6 +4,9 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <mmdeviceapi.h>
+#include <initguid.h>
+#include <functiondiscoverykeys_devpkey.h>
 
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
@@ -347,6 +350,44 @@ EncodableValue StartShare(const EncodableMap* args, Channel* channel) {
   return EncodableValue(EncodableMap{{EncodableValue("pill"), Bounds(g_share.pill)}, {EncodableValue("frame"), Bounds(g_share.frame)}});
 }
 
+std::string Utf8(const wchar_t* s) {
+  if (!s) return std::string();
+  const int n = ::WideCharToMultiByte(CP_UTF8, 0, s, -1, nullptr, 0, nullptr, nullptr);
+  if (n <= 1) return std::string();
+  std::string out(n - 1, '\0');
+  ::WideCharToMultiByte(CP_UTF8, 0, s, -1, out.data(), n, nullptr, nullptr);
+  return out;
+}
+
+// Микрофон или динамик, назначенный в Windows основным (для связи, иначе общий): {id, label}. Нужен звонкам:
+// без явного выбора библиотека пишет с первого микрофона в списке, а это часто пустой вход
+EncodableValue DefaultDevice(EDataFlow flow) {
+  EncodableValue out;
+  IMMDeviceEnumerator* devices = nullptr;
+  if (FAILED(::CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices)))) return out;
+  IMMDevice* device = nullptr;
+  if (FAILED(devices->GetDefaultAudioEndpoint(flow, eCommunications, &device))) devices->GetDefaultAudioEndpoint(flow, eConsole, &device);
+  if (device) {
+    LPWSTR id = nullptr;
+    std::string label;
+    IPropertyStore* store = nullptr;
+    if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &store))) {
+      PROPVARIANT name;
+      ::PropVariantInit(&name);
+      if (SUCCEEDED(store->GetValue(PKEY_Device_FriendlyName, &name)) && name.vt == VT_LPWSTR) label = Utf8(name.pwszVal);
+      ::PropVariantClear(&name);
+      store->Release();
+    }
+    if (SUCCEEDED(device->GetId(&id))) {
+      out = EncodableValue(EncodableMap{{EncodableValue("id"), EncodableValue(Utf8(id))}, {EncodableValue("label"), EncodableValue(label)}});
+      ::CoTaskMemFree(id);
+    }
+    device->Release();
+  }
+  devices->Release();
+  return out;
+}
+
 }  // namespace
 
 void RegisterCallWindow(flutter::FlutterViewController* controller, bool sub) {
@@ -378,6 +419,10 @@ void RegisterCallWindow(flutter::FlutterViewController* controller, bool sub) {
         opened = true;
       }
       result->Success(EncodableValue(EncodableMap{{EncodableValue("status"), EncodableValue(State(kind))}, {EncodableValue("opened"), EncodableValue(opened)}}));
+      return;
+    }
+    if (method == "defaultDevice") {
+      result->Success(DefaultDevice(Text(args, "kind") == "audiooutput" ? eRender : eCapture));
       return;
     }
     if (method == "allowForeground") {

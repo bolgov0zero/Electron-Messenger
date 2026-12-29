@@ -106,7 +106,16 @@
     '#cl-pick input{height:40px;border-radius:999px;border:1px solid var(--gl-edge,rgba(255,255,255,.3));background:var(--gl-card,rgba(127,127,127,.12));color:var(--text);padding:0 16px;font:inherit;font-size:14px;outline:none}' +
     '#cl-pick .ls{overflow:auto;display:flex;flex-direction:column;gap:2px;min-height:60px}#cl-pick .it{display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:16px;cursor:pointer;border:0;background:none;color:inherit;font:inherit;text-align:left}#cl-pick .it:hover{background:var(--gl-card,rgba(127,127,127,.16))}#cl-pick .it b{font-size:14px;font-weight:600}#cl-pick .em{padding:22px 8px;text-align:center;font-size:13px;color:var(--text2)}' +
     '#cl-diag{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 104px);z-index:100030;background:rgba(0,0,0,.78);color:#fff;font:11.5px/1.55 "Medeo Mono",ui-monospace,Menlo,monospace;padding:9px 11px;border-radius:12px;white-space:pre-wrap;pointer-events:none}' +
+    '.cl-dc{position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55)}' +
+    '.cl-dc-card{width:420px;max-width:100%;max-height:100%;overflow:auto;box-sizing:border-box;padding:16px 20px 20px;border-radius:22px;background:var(--side-bg,#18202a);color:var(--text);box-shadow:var(--pop-shadow,0 14px 40px rgba(0,0,0,.35))}' +
+    '.cl-dc-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:16px}.cl-dc-h button{width:36px;height:36px;display:grid;place-items:center;border:0;border-radius:12px;background:var(--surf2,rgba(127,127,127,.16));color:var(--muted);cursor:pointer}' +
+    '.cl-dc-cam{height:200px;display:grid;place-items:center;overflow:hidden;border-radius:14px;background:var(--surf2,rgba(127,127,127,.16));color:var(--muted);font-size:13px}.cl-dc-cam video{width:100%;height:200px;object-fit:cover;transform:scaleX(-1)}.cl-dc-cam [hidden]{display:none}' +
+    '.cl-dc-l{margin:14px 0 6px;font-size:12px;color:var(--muted)}.cl-dc .cl-sel{width:100%;max-width:none;height:36px}' +
+    '.cl-dc-meter{display:flex;gap:3px;height:14px;margin-top:9px}.cl-dc-meter i{flex:1;border-radius:3px;background:var(--surf2,rgba(127,127,127,.2))}.cl-dc-meter i.on{background:var(--accent,#29d6b8)}' +
+    '.cl-dc-note{min-height:17px;margin-top:7px;font-size:12.5px;color:var(--muted)}.cl-dc-note.ok{color:var(--accent-ink,#1da88c)}.cl-dc-note.bad{color:var(--danger,#e5534b)}' +
+    '.cl-dc-play,.cl-dc-ok{display:block;height:36px;border:0;border-radius:12px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}.cl-dc-play{width:100%;margin-top:8px;background:var(--accent-soft,rgba(41,214,184,.12));color:var(--accent-ink,#1da88c)}.cl-dc-ok{margin:16px 0 0 auto;padding:0 18px;background:var(--accent-fill,#177a69);color:#fff}' +
     '.cl-sel{height:32px;max-width:220px;border-radius:10px;padding:0 10px;font:inherit;font-size:13px;color:var(--text);background:var(--gl-card,rgba(127,127,127,.14));border:1px solid var(--gl-edge,rgba(127,127,127,.3));outline:none}' +
+    '.cl-acc.cl-test{color:var(--text);background:var(--gl-card,rgba(127,127,127,.14));border-color:var(--gl-edge,rgba(127,127,127,.3))}' +
     '.cl-acc{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;font:inherit;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer;border:1px solid transparent}.cl-acc.ok{color:#1f9f4c;background:rgba(31,159,76,.14);border-color:rgba(31,159,76,.3)}.cl-acc.no{color:#d9534f;background:rgba(217,83,79,.14);border-color:rgba(217,83,79,.3)}.cl-acc .i{font-size:14px}.cl-acc[disabled]{opacity:.6}' +
     '@media (prefers-reduced-motion:reduce){.cl-card,.cl-full,.cl-ring::before,.cl-ring::after{animation:none}}';
   function css() { if (document.getElementById('cl-css')) return; var s = document.createElement('style'); s.id = 'cl-css'; s.textContent = CSS; document.head.appendChild(s); }
@@ -591,7 +600,7 @@
     ensureVideos();
     var R = LK.RoomEvent, T = LK.Track, Q = qualOf(c);
     // В звонке двоих без слоёв качества: приёмник всегда получает полную картинку, а передатчик не гоняет три кодировщика (на телефоне это тяжело, и картинка падала до 180×320 при 7 к/с). Слои нужны только в группе
-    room = new LK.Room({ adaptiveStream: !!c.group, dynacast: true, audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, deviceId: devOpt('audioin') }, videoCaptureDefaults: { resolution: { width: Q.w, height: Q.h, frameRate: Q.fps }, deviceId: devOpt('videoin') }, publishDefaults: { simulcast: !!c.group, videoCodec: isIOS ? 'h264' : undefined, audioPreset: { maxBitrate: 40000 }, videoEncoding: Q.enc } });
+    room = new LK.Room({ adaptiveStream: !!c.group, dynacast: true, audioCaptureDefaults: { echoCancellation: !lget('noecho'), noiseSuppression: true, autoGainControl: true, deviceId: devOpt('audioin') }, videoCaptureDefaults: { resolution: { width: Q.w, height: Q.h, frameRate: Q.fps }, deviceId: devOpt('videoin') }, publishDefaults: { simulcast: !!c.group, videoCodec: isIOS ? 'h264' : undefined, audioPreset: { maxBitrate: 40000 }, videoEncoding: Q.enc } });
     room.on(R.TrackSubscribed, function (track) {
       if (track.kind === T.Kind.Audio && waOn() && waAttach(track)) { setTimeout(reapplyEarpiece, 800); setTimeout(reapplyEarpiece, 3500); remoteState(); return; }
       if (track.kind === T.Kind.Audio) { document.querySelectorAll('audio[data-sid="' + track.sid + '"]').forEach(function (o) { o.remove(); }); var el = track.attach(); el.dataset.cl = '1'; el.dataset.sid = track.sid; el.setAttribute('playsinline', ''); document.body.appendChild(el);
@@ -934,6 +943,106 @@
   }
   document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-cl-media]'); if (b && !b.disabled) mediaAsk(b.dataset.clMedia); });
   window.addEventListener('focus', function () { if (document.querySelector('[data-cl-media]')) mediaRefresh(); });
+  // ── Проверка устройств: картинка с камеры, шкала микрофона и проверочный звук в динамик ──
+  var dc = null;   // открытое окно проверки
+  var DC_BARS = 24;
+  function dcStop(stream) { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); }
+  function dcNote(text, cls) { var n = dc && dc.el.querySelector('[data-dc-note]'); if (n) { n.textContent = text; n.className = 'cl-dc-note ' + (cls || ''); } }
+  async function dcMic() {
+    var me = dc, serial = ++me.micN;
+    dcStop(me.mic); me.mic = null; me.heard = false; me.since = Date.now();
+    dcNote('Скажите что-нибудь — шкала должна двигаться');
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: devOpt('audioin'), echoCancellation: !lget('noecho'), noiseSuppression: true, autoGainControl: true } });
+      if (dc !== me || serial !== me.micN) return dcStop(stream);
+      me.mic = stream;
+      me.ac = me.ac || new (window.AudioContext || window.webkitAudioContext)();
+      if (me.ac.state === 'suspended') me.ac.resume();
+      if (me.src) me.src.disconnect();
+      me.src = me.ac.createMediaStreamSource(stream);
+      me.an = me.ac.createAnalyser(); me.an.fftSize = 1024; me.src.connect(me.an);
+      dcLists();   // после разрешения у устройств появляются названия
+    } catch (e) { if (dc === me && serial === me.micN) { me.an = null; dcNote('Не удалось включить микрофон. Проверьте доступ и выберите другой', 'bad'); } }
+  }
+  async function dcCam() {
+    var me = dc, serial = ++me.camN, video = me.el.querySelector('video'), text = me.el.querySelector('[data-dc-nocam]');
+    dcStop(me.cam); me.cam = null; video.hidden = true; text.hidden = false; text.textContent = 'Включаем камеру…';
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: devOpt('videoin') } });
+      if (dc !== me || serial !== me.camN) return dcStop(stream);
+      me.cam = stream; video.srcObject = stream; video.hidden = false; text.hidden = true; video.play().catch(function () {});
+      dcLists();
+    } catch (e) { if (dc === me && serial === me.camN) text.textContent = /NotFound|Overconstrained/.test(e && e.name || '') ? 'Камера не найдена' : 'Не удалось включить камеру'; }
+  }
+  async function dcLists() {
+    var me = dc; if (!me) return;
+    try { media.devs = await navigator.mediaDevices.enumerateDevices(); } catch (e) { return; }
+    if (dc !== me) return;
+    ['videoin', 'audioin', 'audioout'].forEach(function (k) {
+      var box = me.el.querySelector('[data-dc="' + k + '"]'), html = devSelect(k);
+      // открытый список не перерисовываем: он бы закрылся
+      if (box && box.innerHTML !== html && !box.contains(document.activeElement)) box.innerHTML = html;
+    });
+  }
+  // Три ноты в выбранный динамик
+  async function dcSound() {
+    if (!dc) return;
+    try {
+      var ac2 = new (window.AudioContext || window.webkitAudioContext)(), out = ac2.destination, sink = (devGet('audioout') || {}).id, el = null;
+      if (sink && canSink()) {
+        out = ac2.createMediaStreamDestination(); el = new Audio(); el.srcObject = out.stream;
+        await el.setSinkId(sink).catch(function () {}); await el.play().catch(function () {});
+      }
+      [523, 659, 784].forEach(function (hz, i) {
+        var o = ac2.createOscillator(), g = ac2.createGain(), t = ac2.currentTime + .05 + i * .25;
+        o.frequency.value = hz; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.15, t + .03); g.gain.exponentialRampToValueAtTime(.0001, t + .24);
+        o.connect(g); g.connect(out); o.start(t); o.stop(t + .26);
+      });
+      setTimeout(function () { if (el) el.srcObject = null; ac2.close(); }, 1200);
+    } catch (e) {}
+  }
+  function dcTick() {
+    var me = dc; if (!me) return;
+    var level = 0;
+    if (me.an) {
+      var data = new Float32Array(me.an.fftSize); me.an.getFloatTimeDomainData(data);
+      for (var i = 0; i < data.length; i++) level = Math.max(level, Math.abs(data[i]));
+      var lit = level <= 0 ? 0 : Math.max(0, Math.min(DC_BARS, Math.round((20 * Math.log10(level) + 50) / 50 * DC_BARS)));
+      me.el.querySelectorAll('.cl-dc-meter i').forEach(function (b, n) { b.classList.toggle('on', n < lit); });
+      if (level > .02 && !me.heard) { me.heard = true; dcNote('Микрофон слышит вас', 'ok'); }
+      // Тишина при шумоподавлении — тоже ноль, поэтому о пустом микрофоне говорим не сразу
+      else if (!me.heard && Date.now() - me.since > 6000) dcNote('С микрофона не идёт звук. Если шкала не двигается, когда вы говорите, выберите другой микрофон или выключите эхоподавление', 'bad');
+    }
+  }
+  function dcClose() {
+    var me = dc; if (!me) return;
+    dc = null; clearInterval(me.timer); dcStop(me.mic); dcStop(me.cam);
+    if (me.ac) me.ac.close().catch(function () {});
+    me.el.remove();
+  }
+  function devCheck() {
+    if (dc) return;
+    if (st.call) return H.toast('Во время звонка недоступно');
+    if (!hasMedia()) return H.toast('Нужен https');
+    var el = document.createElement('div'); el.className = 'cl-dc';
+    var sink = canSink() ? '<div class="cl-dc-l">Динамик</div><div data-dc="audioout">' + devSelect('audioout') + '</div>' : '<div class="cl-dc-l">Динамик</div>';
+    el.innerHTML = '<div class="cl-dc-card" role="dialog" aria-label="Проверка устройств"><div class="cl-dc-h"><b>Проверка устройств</b><button type="button" data-dc-x aria-label="Закрыть">' + svg('x') + '</button></div>' +
+      '<div class="cl-dc-cam"><video muted playsinline autoplay hidden></video><span data-dc-nocam>Включаем камеру…</span></div>' +
+      '<div class="cl-dc-l">Камера</div><div data-dc="videoin">' + devSelect('videoin') + '</div>' +
+      '<div class="cl-dc-l">Микрофон</div><div data-dc="audioin">' + devSelect('audioin') + '</div>' +
+      '<div class="cl-dc-meter">' + new Array(DC_BARS + 1).join('<i></i>') + '</div><div class="cl-dc-note" data-dc-note></div>' +
+      sink + '<button type="button" class="cl-dc-play" data-dc-play>Проверить звук</button>' +
+      '<button type="button" class="cl-dc-ok" data-dc-x>Готово</button></div>';
+    el.addEventListener('click', function (e) {
+      if (e.target === el || e.target.closest('[data-dc-x]')) return dcClose();
+      if (e.target.closest('[data-dc-play]')) dcSound();
+    });
+    // Выбор в списках запоминает общий обработчик; здесь только переключаемся на новое устройство
+    el.addEventListener('change', function (e) { var k = e.target.dataset && e.target.dataset.clDev; e.target.blur(); if (k === 'audioin') dcMic(); else if (k === 'videoin') dcCam(); });
+    document.body.appendChild(el);
+    dc = { el: el, mic: null, cam: null, ac: null, src: null, an: null, micN: 0, camN: 0, heard: false, since: Date.now(), timer: setInterval(dcTick, 100) };
+    dcMic(); dcCam();
+  }
   function init(host) {
     H = host; css();
     window.addEventListener('beforeunload', function () { if (st.call) { try { navigator.sendBeacon && 0; } catch (e) {} } });
@@ -945,6 +1054,6 @@
     if (typeof H.onConfig === 'function') H.onConfig(st);
     return st.prefs;
   }
-  window.Calls = { joinLink: joinLink, hangup: hangup, ensureMedia: ensureMedia, available: function () { return st.enabled; }, prefs: function () { return st.prefs; }, setPref: setPref, init: init, load: load, onWs: onWs, canCall: canCall, btns: btns, start: start, state: st, inCall: function (chatId) { return !!st.groups[chatId]; }, local: { get: function (k) { return k === 'wa' ? waOn() : lget(k); }, set: function (k, v) { if (k === 'wa') { try { localStorage.setItem('cl_wa', v ? '1' : '0'); } catch (e) {} } else lset(k, v); } }, isIOS: function () { return isIOS; }, devices: { select: devSelect }, media: { chip: mediaChip, refresh: mediaRefresh, ask: mediaAsk, get: function () { return { audio: media.audio, video: media.video }; }, onChange: function (f) { media.subs.push(f); } } };
+  window.Calls = { joinLink: joinLink, hangup: hangup, ensureMedia: ensureMedia, available: function () { return st.enabled; }, prefs: function () { return st.prefs; }, setPref: setPref, init: init, load: load, onWs: onWs, canCall: canCall, btns: btns, start: start, state: st, inCall: function (chatId) { return !!st.groups[chatId]; }, local: { get: function (k) { return k === 'wa' ? waOn() : lget(k); }, set: function (k, v) { if (k === 'wa') { try { localStorage.setItem('cl_wa', v ? '1' : '0'); } catch (e) {} } else lset(k, v); } }, isIOS: function () { return isIOS; }, devices: { select: devSelect, check: devCheck }, media: { chip: mediaChip, refresh: mediaRefresh, ask: mediaAsk, get: function () { return { audio: media.audio, video: media.video }; }, onChange: function (f) { media.subs.push(f); } } };
   window.callStart = function (chatId, video) { start(Number(chatId), !!video); };
 })();

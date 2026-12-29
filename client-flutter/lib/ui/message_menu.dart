@@ -212,7 +212,7 @@ class MessageMenuState extends State<MessageMenu> with TickerProviderStateMixin 
                 // Пока капсула развёрнута, меню не мешает
                 child: IgnorePointer(
                   ignoring: _expanded,
-                  child: Opacity(opacity: _expanded ? 0 : 1, child: popped(_Menu(data: d), d.mine ? Alignment.topRight : Alignment.topLeft)),
+                  child: Opacity(opacity: _expanded ? 0 : 1, child: popped(_Menu(data: d, opening: _open), d.mine ? Alignment.topRight : Alignment.topLeft)),
                 ),
               ),
             ),
@@ -307,9 +307,12 @@ class _MenuPlace extends SingleChildLayoutDelegate {
 }
 
 class _Menu extends StatefulWidget {
-  const _Menu({required this.data});
+  const _Menu({required this.data, required this.opening});
 
   final MessageMenuData data;
+
+  /// Анимация появления меню.
+  final Animation<double> opening;
 
   @override
   State<_Menu> createState() => _MenuState();
@@ -318,20 +321,27 @@ class _Menu extends StatefulWidget {
 class _MenuState extends State<_Menu> {
   Map<String, dynamic>? _info;
   var _loaded = false;
-  var _fly = false;
+  /// Курсор на пункте «Прочитано».
+  var _over = false;
   StreamSubscription<void>? _changes;
 
   @override
   void initState() {
     super.initState();
+    widget.opening.addStatusListener(_opened);
     widget.data.read?.info.then(_show);
     _changes = widget.data.read?.changes?.listen((_) => widget.data.read?.reload?.call().then(_show));
   }
 
   @override
   void dispose() {
+    widget.opening.removeStatusListener(_opened);
     unawaited(_changes?.cancel());
     super.dispose();
+  }
+
+  void _opened(AnimationStatus status) {
+    if (mounted && _over && status == AnimationStatus.completed) setState(() {});
   }
 
   void _show(Map<String, dynamic>? value) {
@@ -432,14 +442,17 @@ class _MenuState extends State<_Menu> {
                 ? Stack(children: [tick(AppIcon.readSecond, t.accentInk), tick(AppIcon.readFirst, blue)])
                 : tick(AppIcon.read, t.accentInk);
 
+    // Пока меню выезжает, пункты проезжают под неподвижным курсором: список открывается, когда оно встало
+    final fly = _over && !flat && widget.opening.isCompleted;
+
     return MouseRegion(
       cursor: flat ? MouseCursor.defer : SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _fly = !flat),
-      onExit: (_) => setState(() => _fly = false),
+      onEnter: (_) => setState(() => _over = true),
+      onExit: (_) => setState(() => _over = false),
       child: Stack(clipBehavior: Clip.none, children: [
         _row(
           t,
-          active: _fly,
+          active: _over && !flat,
           icon: icon,
           label: Text.rich(
             TextSpan(style: uiText(13, 500, t.text, line: 17), children: [
@@ -454,7 +467,7 @@ class _MenuState extends State<_Menu> {
           ),
           trailing: flat ? null : Ic(AppIcon.next, size: 14, color: t.muted),
         ),
-        if (_fly)
+        if (fly)
           Positioned(
             // Карточка со списком — вправо от меню, у края окна — влево
             left: _flyLeft(context),

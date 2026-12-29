@@ -244,7 +244,7 @@ function ctxSubSet(on) {
 }
 function ctxSubHover(on) {
   clearTimeout(S.ctxSubT);
-  if (on) ctxSubSet(true); else S.ctxSubT = setTimeout(() => ctxSubSet(false), 170);
+  if (on) ctxWhenStill('ctx-chat-folder', () => ctxSubSet(true)); else S.ctxSubT = setTimeout(() => ctxSubSet(false), 170);
 }
 function ctxSubToggle(e) {
   e && e.stopPropagation();
