@@ -103,5 +103,16 @@
     c.timer = setTimeout(() => finish(c), Math.max(dur, 350) + 20);
   }
 
-  window.MsgLift = { show, hide, isOpen: () => !!cur };
+  // Тень капсулы реакций под сообщением. Сама капсула рисуется поверх окна и тень отсюда не отбрасывает (msglift.css).
+  // at: { left, top } в единицах style окна, width — ширина капсулы, origin — угол, из которого она выезжает
+  function capShadow(at, width, origin, k) {
+    const c = cur; if (!c) return;
+    const hr = c.layer.getBoundingClientRect();
+    const el = document.createElement('div');
+    el.className = 'ml-capshadow';
+    el.style.cssText = `left:${at.left - hr.left / k}px;top:${at.top - hr.top / k}px;width:${width}px;transform-origin:${origin}`;
+    c.layer.insertBefore(el, c.clone);
+  }
+
+  window.MsgLift = { show, hide, capShadow, isOpen: () => !!cur };
 })();

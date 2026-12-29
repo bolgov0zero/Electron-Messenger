@@ -5402,7 +5402,9 @@ function placeMsgCtx(menu, msgId, e, isMine) {
   menu.style.animation = '';
   // Уже поставленные вами реакции подсвечены
   const reacted = new Set([...document.querySelectorAll(`.reaction-btn.mine[data-react-id="${msgId}"]`)].map(b => b.dataset.reaction));
-  EmojiPanel.showCapsule({ anchorX: anchorX / m.k, align, top: capY / m.k, reacted, onPick: ctxReact, lift: !!lift });
+  const cap = EmojiPanel.showCapsule({ anchorX: anchorX / m.k, align, top: capY / m.k, reacted, onPick: ctxReact, lift: !!lift });
+  const capEl = document.getElementById('rx-cap');
+  if (lift && cap && capEl) MsgLift.capShadow({ left: parseFloat(capEl.style.left), top: parseFloat(capEl.style.top) }, cap.width, (isMine ? 'right' : 'left') + ' bottom', m.k);
 }
 
 function placeCtxMenu(menu, clientX, clientY, anchor) {

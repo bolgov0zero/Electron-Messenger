@@ -17,8 +17,13 @@
 .ctx-menu.lifted.pop-out { animation: mlPopOut .22s ease-in forwards !important; }
 .rx-cap.show.lift { animation: mlPopIn .4s var(--gl-ease, cubic-bezier(.22,1,.36,1)) backwards, mlFade .2s linear backwards; }
 .rx-cap.show.lift.pop-out { animation: mlPopOut .22s ease-in forwards; }
+/* тень свёрнутой капсулы лежит под сообщением (MsgLift.capShadow), а не падает на него; развёрнутой панели — своя */
+.rx-cap.show.lift:not(.exp) { box-shadow: none; }
+.ml-capshadow { position: absolute; height: 46px; border-radius: 16px; box-shadow: var(--pop-shadow); pointer-events: none; animation: mlPopIn .4s var(--gl-ease, cubic-bezier(.22,1,.36,1)) backwards, mlFade .2s linear backwards; }
+.ml-layer.off .ml-capshadow { animation: mlPopOut .22s ease-in forwards; }
+body.rx-exp .ml-capshadow { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .ml-scrim { transition-duration: .01s !important; }
-  .ctx-menu.open.lifted, .ctx-menu.lifted.pop-out, .rx-cap.show.lift, .rx-cap.show.lift.pop-out { animation-duration: .001ms !important; }
+  .ctx-menu.open.lifted, .ctx-menu.lifted.pop-out, .rx-cap.show.lift, .rx-cap.show.lift.pop-out, .ml-capshadow { animation-duration: .001ms !important; }
 }

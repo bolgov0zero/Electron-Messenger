@@ -297,9 +297,12 @@ B.menu = {
     if (rx) {
       rxe = document.createElement('div'); rxe.className = 'cmr glass-pop';
       rxe.innerHTML = rx.map(function (e) { return '<button data-e="' + e + '">' + e + '</button>'; }).join('') + '<button class="more" data-more>' + I('plus') + '</button>';
-      rxe.style.top = (top - rxh - gap + 4) + 'px'; rxe.style[mine ? 'right' : 'left'] = (mine ? 12 : Math.max(12, r.x)) + 'px'; rxe.style.transformOrigin = (mine ? 'right' : 'left') + ' bottom'; L.append(rxe);
+      rxe.style.top = (top - rxh - gap + 4) + 'px'; rxe.style[mine ? 'right' : 'left'] = (mine ? 12 : Math.max(12, r.x)) + 'px'; rxe.style.transformOrigin = (mine ? 'right' : 'left') + ' bottom';
+      L.insertBefore(rxe, clone);   // раньше копии: тень панели уходит под сообщение
     }
     L.append(mn); layer.append(L);
+    // от панели реакций до сообщения — столько же, сколько от сообщения до меню; высоту панели берём настоящую
+    if (rxe) rxe.style.top = (top - rxe.offsetHeight - 6) + 'px';
     var M = { L: L, items: items, mn: mn, rxe: rxe, elem: elem, clone: clone, dy: r.y - top, o: o }; B.menu.cur = M;
     void L.offsetWidth; L.classList.add('on'); mn.classList.add('in'); rxe && rxe.classList.add('in');
     elem.style.visibility = 'hidden'; var t0 = performance.now();

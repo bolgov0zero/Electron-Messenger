@@ -153,6 +153,17 @@ class MessageMenuState extends State<MessageMenu> with TickerProviderStateMixin 
         Widget popped(Widget child, Alignment origin) =>
             Opacity(opacity: fade, child: Transform.scale(scale: pop, alignment: origin, child: child));
 
+        // Капсула и её тень стоят на одном месте, но рисуются порознь: тень — под сообщением, капсула — над всем
+        Widget atCapsule(Widget child) => AnimatedPositioned(
+              duration: const Duration(milliseconds: 300),
+              curve: const Cubic(.22, 1, .36, 1),
+              left: _expanded ? fit(d.mine ? d.bubble.right - _pickerWidth : d.bubble.left, _pickerWidth) : capsuleLeft,
+              top: _expanded
+                  ? max(_gap, min(bubbleTop - _capsuleHeight - _gap, window.height - _gap - _pickerHeight))
+                  : bubbleTop - _capsuleHeight - _gap,
+              child: popped(child, d.mine ? Alignment.bottomRight : Alignment.bottomLeft),
+            );
+
         // Material нужен тексту в слое поверх окна: без него Flutter подчёркивает его жёлтым
         return Material(
           type: MaterialType.transparency,
@@ -171,6 +182,18 @@ class MessageMenuState extends State<MessageMenu> with TickerProviderStateMixin 
                 ),
               ),
             ),
+            // Развёрнутая панель лежит поверх сообщения: тогда тень у неё своя
+            atCapsule(IgnorePointer(
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 150),
+                opacity: _expanded ? 0 : 1,
+                child: Container(
+                  width: _capsuleWidth,
+                  height: _capsuleHeight,
+                  decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(16), boxShadow: t.popShadow),
+                ),
+              ),
+            )),
             Positioned(
               left: d.row.left,
               top: top + offset,
@@ -193,15 +216,7 @@ class MessageMenuState extends State<MessageMenu> with TickerProviderStateMixin 
                 ),
               ),
             ),
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 300),
-              curve: const Cubic(.22, 1, .36, 1),
-              left: _expanded ? fit(d.mine ? d.bubble.right - _pickerWidth : d.bubble.left, _pickerWidth) : capsuleLeft,
-              top: _expanded
-                  ? max(_gap, min(bubbleTop - _capsuleHeight - _gap, window.height - _gap - _pickerHeight))
-                  : bubbleTop - _capsuleHeight - _gap,
-              child: popped(_capsule(t), d.mine ? Alignment.bottomRight : Alignment.bottomLeft),
-            ),
+            atCapsule(_capsule(t)),
           ]),
           ),
         );
@@ -218,7 +233,8 @@ class MessageMenuState extends State<MessageMenu> with TickerProviderStateMixin 
           width: _expanded ? _pickerWidth : _capsuleWidth,
           height: _expanded ? _pickerHeight : _capsuleHeight,
           clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(16), boxShadow: t.popShadow),
+          // Тень свёрнутой капсулы рисуется отдельно, под сообщением
+          decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(16), boxShadow: _expanded ? t.popShadow : const []),
           child: _expanded
               ? OverflowBox(
                   alignment: Alignment.topLeft,
