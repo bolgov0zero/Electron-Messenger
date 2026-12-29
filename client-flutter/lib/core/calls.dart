@@ -93,7 +93,15 @@ class Calls extends ChangeNotifier {
     required this.myId,
     this.soundOn,
     this.alert,
+    this.avatarFile,
+    this.avatarCached,
   });
+
+  /// Файл с аватаркой для окон звонка (у них нет своей связи с сервером): скачать или взять готовый.
+  final Future<String?> Function(String kind, int id)? avatarFile;
+
+  /// То же без скачивания: null — ещё не скачана.
+  final String? Function(String kind, int id)? avatarCached;
 
   final Future<ApiResult> Function(String method, String path, [Object? body]) request;
   final void Function(String text) notice;
@@ -192,7 +200,7 @@ class Calls extends ChangeNotifier {
     return {
       'quality': extra?['quality'] ?? _quality(group),
       'devices': local?.devices ?? const {},
-      'echo': local?.echo ?? true,
+      'echo': local?.echo ?? false,
       // Через TCP (TURN по TLS), если человек не выбрал UDP: как в нынешнем клиенте
       'tcp': local?.udp != true && url.toLowerCase().startsWith('wss:'),
       'url': url,
@@ -372,6 +380,9 @@ class Calls extends ChangeNotifier {
       'by': from['name'],
       'count': count,
       'color': avatarColorName((from['id'] as num?)?.toInt() ?? 0, people().where((u) => u['id'] == from['id']).firstOrNull?['tag'] as String?),
+      'avatar': group
+          ? avatarCached?.call('chats', (inc['chat_id'] as num?)?.toInt() ?? 0)
+          : avatarCached?.call('users', (from['id'] as num?)?.toInt() ?? 0),
       'theme': theme(),
     });
     _incomingTimer?.cancel();

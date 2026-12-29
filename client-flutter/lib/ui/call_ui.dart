@@ -121,7 +121,12 @@ class _CallDockState extends State<CallDock> {
               Container(
                 padding: const EdgeInsets.all(2),
                 decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: t.accent, width: 2, strokeAlign: BorderSide.strokeAlignOutside)),
-                child: Avatar(size: 32, fontSize: 13, letters: initials(c.peerName), color: avatarColorName(c.peerId == 0 ? (chat?.id ?? 0) : c.peerId, null)),
+                child: Avatar(
+                    size: 32,
+                    fontSize: 13,
+                    letters: initials(c.peerName),
+                    color: avatarColorName(c.peerId == 0 ? (chat?.id ?? 0) : c.peerId, null),
+                    url: c.peerId != 0 ? account.avatarUrl('users', c.peerId) : (chat == null ? null : account.avatarUrl('chats', chat.id))),
               ),
               const SizedBox(width: 10),
               Expanded(

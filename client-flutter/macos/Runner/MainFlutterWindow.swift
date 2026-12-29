@@ -140,6 +140,8 @@ final class CallWindowChannel: NSObject, NSWindowDelegate {
   private weak var controller: FlutterViewController?
   private let channel: FlutterMethodChannel
   private var placed = false
+  /// Окно прячут, но оно было во весь экран: убираем после выхода из него.
+  private var leaving = false
   private let share = ShareOverlay()
 
   init(_ controller: FlutterViewController, sub: Bool) {
@@ -152,6 +154,12 @@ final class CallWindowChannel: NSObject, NSWindowDelegate {
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     channel.invokeMethod("closeRequested", arguments: nil)
     return false
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    guard leaving, let window = notification.object as? NSWindow else { return }
+    leaving = false
+    window.orderOut(nil)
   }
 
   private func state(_ kind: String) -> String {
@@ -244,7 +252,9 @@ final class CallWindowChannel: NSObject, NSWindowDelegate {
         window.setFrame(NSRect(x: screen.maxX - width - 6, y: screen.maxY - height - 6, width: width, height: height), display: true)
         window.orderFrontRegardless()
       } else {
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        // Признак «во весь экран» сохраняем: снять его присваиванием нельзя — AppKit бросает исключение и приложение падает
+        window.styleMask = NSWindow.StyleMask([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
+          .union(window.styleMask.intersection(.fullScreen))
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         // Пустая панель делает шапку выше: светофор встаёт по центру строки с именем (hiddenInset в Electron)
@@ -264,6 +274,7 @@ final class CallWindowChannel: NSObject, NSWindowDelegate {
       }
       result(nil)
     case "show":
+      leaving = false
       if args["activate"] as? Bool ?? true {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -272,7 +283,13 @@ final class CallWindowChannel: NSObject, NSWindowDelegate {
       }
       result(nil)
     case "hide":
-      window.orderOut(nil)
+      // Спрятанное в полном экране окно оставило бы пустой рабочий стол и открылось бы так же в следующий раз
+      if window.styleMask.contains(.fullScreen) {
+        leaving = true
+        window.toggleFullScreen(nil)
+      } else {
+        window.orderOut(nil)
+      }
       result(nil)
     case "title":
       window.title = args["text"] as? String ?? "Звонок"

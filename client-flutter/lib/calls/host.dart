@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 
+import '../platform/diag.dart';
 import '../core/calls.dart';
 import 'bridge.dart';
 
@@ -29,8 +30,15 @@ class CallHost implements CallSurface {
           } else {
             unawaited(owner.accept(action == 'accept-video'));
           }
+        // Окно звонка просит фото участника: отдаём путь к скачанному файлу
+        case 'avatar':
+          final id = (data['id'] as num?)?.toInt() ?? 0;
+          final path = await _owner?.avatarFile?.call('users', id);
+          if (path != null && _owner != null) command({'cmd': 'avatar', 'id': id, 'path': path});
         case 'log':
           log?.call('звонок: ${data['text']}');
+        case 'error':
+          Diag.current?.error('окно звонка, ${data['where']}', '${data['error']}', data['stack']);
       }
       return true;
     }));

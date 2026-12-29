@@ -363,6 +363,8 @@ class Conversation extends ChangeNotifier {
     switch (event['type']) {
       case 'message':
         final m = Message(event['message'] as Map<String, dynamic>);
+        // Ответил сам — значит, прочитал: плашка «Непрочитанные» больше не нужна
+        if (m.chatId == chatId && m.senderId == account.userId) firstUnreadId = null;
         if (m.chatId != chatId || hasMoreAfter) return;
         final i = _raw.indexWhere((x) => x.id == m.id);
         _raw = i < 0 ? [..._raw, m] : ([..._raw]..[i] = m);
@@ -456,6 +458,14 @@ class Conversation extends ChangeNotifier {
 
   /// Человек вернулся в окно: пришедшее без него уже нарисовано, и лента сама не перерисуется — отмечаем заново.
   void looked() => _changed();
+
+  /// Ушёл из окна, прочитав: вернувшись, плашку «Непрочитанные» уже не увидит.
+  void left() {
+    final first = firstUnreadId;
+    if (first == null || _readSent < first) return;
+    firstUnreadId = null;
+    _changed();
+  }
 
   /// «Прочитано до сообщения [id]»: уходит по мере показа, пока человек смотрит в окно.
   void markRead(int id) {

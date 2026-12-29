@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -135,6 +136,7 @@ class CallEngine extends ChangeNotifier {
   }
 
   void _setPhase(String next, [Map<String, dynamic> extra = const {}]) {
+    if (next != phase) _log('этап: $next');
     phase = next;
     if (next == 'live' && since == 0) {
       since = DateTime.now().millisecondsSinceEpoch;
@@ -168,7 +170,8 @@ class CallEngine extends ChangeNotifier {
       final found = await pickDevice(list, kind, want, windows: Platform.isWindows);
       if (key == 'audioin') _log('микрофон: ${found?.label ?? 'не определён'} из ${list.where((d) => d.kind == kind).length}');
       return found?.deviceId;
-    } catch (_) {
+    } catch (e) {
+      _log('устройство $kind не выбрано: $e');
       return null;
     }
   }
@@ -193,8 +196,46 @@ class CallEngine extends ChangeNotifier {
     }
   }
 
+  // Показ экрана иногда уходит мутным: пишем в журнал, какой кадр и с какой скоростью идёт и что его держит
+  void _watchScreen(LocalVideoTrack track, int generation) {
+    var bytes = 0, at = DateTime.now();
+    for (final seconds in const [3, 8, 20, 60]) {
+      unawaited(Future<void>.delayed(Duration(seconds: seconds), () async {
+        if (generation != _generation || !screen) return;
+        try {
+          final reports = await track.sender?.getStats() ?? const [];
+          Map? sent, path;
+          for (final r in reports) {
+            if (r.type == 'outbound-rtp' && r.values['bytesSent'] != null) sent = r.values;
+            if (r.type == 'candidate-pair' && r.values['availableOutgoingBitrate'] != null) path = r.values;
+          }
+          if (sent == null) return _log('показ экрана, $seconds с: отправка не идёт');
+          final now = DateTime.now(), total = (sent['bytesSent'] as num).toInt();
+          final rate = (total - bytes) * 8 ~/ max(1, now.difference(at).inMilliseconds);
+          bytes = total;
+          at = now;
+          final room = (path?['availableOutgoingBitrate'] as num?)?.toInt();
+          _log('показ экрана, $seconds с: ${sent['frameWidth'] ?? '?'}×${sent['frameHeight'] ?? '?'}, ${sent['framesPerSecond'] ?? 0} кадр/с, '
+              '$rate кбит/с${room == null ? '' : ' из ${room ~/ 1000} доступных'}, ограничивает: ${sent['qualityLimitationReason'] ?? '?'}');
+        } catch (e) {
+          _log('показ экрана, $seconds с: статистика недоступна: $e');
+        }
+      }));
+    }
+  }
+
+  final _photos = <int, String>{};
+  final _asked = <int>{};
+
+  /// Файл с фото человека; null — фото нет или его ещё не принесли. Первый вопрос о человеке уходит главному окну.
+  String? photoOf(int userId) {
+    if (userId <= 0) return null;
+    if (_asked.add(userId)) scheduleMicrotask(() => toMain.invokeMethod('avatar', {'id': userId}).catchError((Object _) => null));
+    return _photos[userId];
+  }
+
   /// Переключатель «Эхоподавление» из настроек.
-  bool get _echo => init?['echo'] != false;
+  bool get _echo => init?['echo'] == true;
 
   // ── Начало ──
 
@@ -202,6 +243,8 @@ class CallEngine extends ChangeNotifier {
     await _close();
     final generation = ++_generation;
     init = next;
+    _photos.clear();
+    _asked.clear();
     phase = 'connecting';
     mic = true;
     cam = screen = remoteCam = remoteScreen = false;
@@ -272,7 +315,7 @@ class CallEngine extends ChangeNotifier {
       if (micOk) {
         try {
           final id = await _device('audioin', 'audioinput');
-          if (!_echo) _log('эхоподавление выключено в настройках');
+          if (_echo) _log('эхоподавление включено в настройках');
           await room.localParticipant!.setMicrophoneEnabled(true,
               audioCaptureOptions: id == null ? null : AudioCaptureOptions(deviceId: id, echoCancellation: _echo, noiseSuppression: true, autoGainControl: true));
           mic = true;
@@ -289,7 +332,9 @@ class CallEngine extends ChangeNotifier {
       if (output != null) {
         try {
           await rtc.Helper.selectAudioOutput(output);
-        } catch (_) {}
+        } catch (e) {
+          _log('динамик не выбран: $e');
+        }
       }
       if (generation != _generation) return;
       if (group || room.remoteParticipants.isNotEmpty) {
@@ -298,7 +343,14 @@ class CallEngine extends ChangeNotifier {
       } else {
         _setPhase('waiting');
       }
-      if (video) await setCamera(true);
+      // Камеры нет — видеозвонок идёт с выключенной: аватарка вместо картинки, показ экрана доступен
+      if (video) {
+        if (await _hasCamera()) {
+          await setCamera(true);
+        } else {
+          _log('камеры нет: звонок с выключенной камерой');
+        }
+      }
     } catch (e) {
       if (generation != _generation) return;
       _log('не соединились: $e');
@@ -390,9 +442,23 @@ class CallEngine extends ChangeNotifier {
     _update();
   }
 
+  Future<bool> _hasCamera() async {
+    try {
+      return (await rtc.navigator.mediaDevices.enumerateDevices()).any((d) => d.kind == 'videoinput');
+    } catch (_) {
+      return true; // спросить не вышло — пробуем включить
+    }
+  }
+
   Future<void> setCamera(bool on) async {
     final local = room?.localParticipant;
     if (local == null) return;
+    if (on && !await _hasCamera()) {
+      cam = false;
+      _setNote('Камера не найдена');
+      _update();
+      return;
+    }
     try {
       if (on && !await _access('camera')) throw const FileSystemException('нет доступа');
       final id = on ? await _device('videoin', 'videoinput') : null;
@@ -492,6 +558,8 @@ class CallEngine extends ChangeNotifier {
         await local.publishVideoTrack(track);
         shared = source;
         screen = true;
+        _log('показ экрана: ${source?.screen ?? true ? 'весь экран' : 'окно'}');
+        _watchScreen(track, _generation);
       }
       note = '';
     } catch (e) {
@@ -527,6 +595,9 @@ class CallEngine extends ChangeNotifier {
 
   Future<void> command(Map<String, dynamic> c) async {
     switch (c['cmd']) {
+      case 'avatar':
+        _photos[(c['id'] as num?)?.toInt() ?? 0] = '${c['path']}';
+        notifyListeners();
       case 'mic':
         await setMicrophone(c['on'] is bool ? c['on'] as bool : !mic);
       case 'cam':

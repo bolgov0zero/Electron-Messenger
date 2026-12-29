@@ -10,7 +10,7 @@ class FileCallLocal implements CallLocal {
     try {
       final json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
       _udp = flag(json['udp']);
-      _echo = json['echo'] != false;
+      _echo = flag(json['aec']);
       for (final e in (json['devices'] as Map? ?? const {}).entries) {
         if (e.value is Map) _devices['${e.key}'] = {'id': '${e.value['id']}', 'label': '${e.value['label']}'};
       }
@@ -20,7 +20,7 @@ class FileCallLocal implements CallLocal {
   }
 
   final File file;
-  var _udp = false, _echo = true;
+  var _udp = false, _echo = false;
   final _devices = <String, Map<String, String>>{};
 
   @override
@@ -56,7 +56,7 @@ class FileCallLocal implements CallLocal {
 
   void _save() {
     try {
-      file.writeAsStringSync(jsonEncode({'udp': _udp, 'echo': _echo, 'devices': _devices}));
+      file.writeAsStringSync(jsonEncode({'udp': _udp, 'aec': _echo, 'devices': _devices}));
     } on FileSystemException {
       // не записалось — выбор не переживёт перезапуск
     }

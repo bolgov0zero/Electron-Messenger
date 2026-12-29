@@ -431,7 +431,9 @@
     clearInterval(tickT);
     var c = st.call, dock = document.getElementById('cl-dock'), win = document.getElementById('cl-win'), dim = document.getElementById('cl-dim'), bar = document.getElementById('cl-bar'), full = document.getElementById('cl-full');
     if (!c) { [dock, win, dim, bar, full].forEach(function (e) { e && e.remove(); }); releaseWake(); diagStop(); return; }
-    var videoLayout = c.group || c.cam || c.remoteCam, mob = H.mobile;
+    // Видеозвонок с выключенной камерой на компьютере остаётся в видеоокне: там показ экрана. На телефоне показа нет,
+    // а на звуковом экране есть выбор динамика
+    var mob = H.mobile, videoLayout = c.group || (c.video && !mob) || c.cam || c.remoteCam;
     // веб клиент: панель звонка в списке чатов; окно с видео — когда есть видео и оно не свёрнуто
     if (!mob) {
       if (!dock) { var side = document.querySelector('.sidebar'); if (side) { dock = document.createElement('div'); dock.id = 'cl-dock'; side.appendChild(dock); } }
@@ -624,7 +626,7 @@
     try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) {}
     if (c.group) { c.since = Date.now(); liveNow(); }
     else if (room.remoteParticipants.size) { liveNow(); remoteState(); } else { c.phase = c.outgoing ? 'ringing' : 'connecting'; render(); }
-    if (withVideo) await setCam(true);
+    if (withVideo) await setCam(true, true);
   }
   function liveNow() { var c = st.call; if (!c) return; stopRing(); if (c.phase !== 'live') { c.phase = 'live'; c.since = c.since || Date.now(); } render(); }
   function remoteState() {
@@ -646,8 +648,13 @@
     try { await room.localParticipant.setMicrophoneEnabled(on); c.mic = on; } catch (e) { H.toast('Нет доступа к микрофону. Разрешите его в настройках браузера'); }
     render();
   }
-  async function setCam(on) {
+  async function hasCamera() {
+    try { return (await navigator.mediaDevices.enumerateDevices()).some(function (d) { return d.kind === 'videoinput'; }); } catch (e) { return true; }
+  }
+  // quiet — камера включается сама в начале видеозвонка: если её нет, звонок просто идёт с выключенной
+  async function setCam(on, quiet) {
     var c = st.call; if (!c || !room) return;
+    if (on && !(await hasCamera())) { c.cam = false; if (!quiet) H.toast('Камера не найдена'); render(); return; }
     try {
       var pub = await room.localParticipant.setCameraEnabled(on); c.cam = on;
       ensureVideos();

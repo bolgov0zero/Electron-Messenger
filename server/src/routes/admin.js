@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const { authMiddleware, staffMiddleware } = require('../auth');
 const { nameError } = require('../limits');
 const announcements = require('../announcements');
-const { sendTo, broadcast, broadcastAll, getStatus, isConnected, getClients, sendToConn, getConnCount, getConnMeta, initUpdateProgress, getUpdateProgress, getMessageWithStatus } = require('../ws');
+const { sendTo, broadcast, broadcastAll, getStatus, isConnected, getClients, sendToConn, getConnCount, getConnMeta, requestLog, initUpdateProgress, getUpdateProgress, getMessageWithStatus } = require('../ws');
 const monitor = require('../monitor');
 const restore = dal.pg ? require('../restorepg') : require('../restore');
 
@@ -529,6 +529,19 @@ router.get('/clients', async (req, res) => {
   const latestVersion = await fetchLatestVersion(req.query.force === 'true');
   // latestVersion — для приложений, которые обновляются только с GitHub; catalog — что раздаёт сам сервер
   res.json({ clients, latestVersion, ...(await require('../updates').catalog()) });
+});
+
+// Журнал приложения (diag.log): в нём общие строки и строки учётных записей этого сервера. Ничего не хранится,
+// и в аудит-лог такие запросы не пишутся
+router.get('/clients/:connId/log', async (req, res) => {
+  const connId = Number(req.params.connId);
+  const meta = getConnMeta(connId);
+  if (!meta) return res.status(404).json({ error: 'Приложение уже не в сети' });
+  if (!meta.journal) return res.status(400).json({ error: 'Эта версия приложения не присылает журнал' });
+  const text = await requestLog(connId);
+  if (text === null) return res.status(504).json({ error: 'Приложение не ответило' });
+  res.set('Cache-Control', 'no-store');
+  res.json({ text });
 });
 
 // ── Настройки ──

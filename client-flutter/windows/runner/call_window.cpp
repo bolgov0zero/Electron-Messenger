@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -388,6 +389,36 @@ EncodableValue DefaultDevice(EDataFlow flow) {
   return out;
 }
 
+// Вылет: дописываем, где упали, в файл рядом с журналом; приложение перенесёт это в журнал при следующем запуске.
+// Обработчик только пишет и отдаёт исключение дальше — системе
+wchar_t g_crash_file[MAX_PATH] = L"";
+
+LONG WINAPI OnCrash(EXCEPTION_POINTERS* info) {
+  if (!g_crash_file[0] || !info || !info->ExceptionRecord) return EXCEPTION_CONTINUE_SEARCH;
+  void* at = info->ExceptionRecord->ExceptionAddress;
+  HMODULE module = nullptr;
+  wchar_t name[MAX_PATH] = L"?";
+  if (::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCWSTR>(at), &module)) {
+    ::GetModuleFileNameW(module, name, MAX_PATH);
+  }
+  const wchar_t* base = ::wcsrchr(name, L'\\');
+  base = base ? base + 1 : name;
+  SYSTEMTIME t;
+  ::GetLocalTime(&t);
+  char line[400];
+  const int n = std::snprintf(line, sizeof(line), "%02d.%02d %02d:%02d:%02d, код 0x%08lX, %ls+0x%llX\r\n", t.wDay, t.wMonth, t.wHour,
+                              t.wMinute, t.wSecond, info->ExceptionRecord->ExceptionCode, base,
+                              static_cast<unsigned long long>(static_cast<char*>(at) - reinterpret_cast<char*>(module)));
+  const HANDLE file = ::CreateFileW(g_crash_file, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file != INVALID_HANDLE_VALUE) {
+    DWORD written = 0;
+    if (n > 0) ::WriteFile(file, line, static_cast<DWORD>((std::min)(n, static_cast<int>(sizeof(line)) - 1)), &written, nullptr);
+    ::CloseHandle(file);
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
 }  // namespace
 
 void RegisterCallWindow(flutter::FlutterViewController* controller, bool sub) {
@@ -419,6 +450,13 @@ void RegisterCallWindow(flutter::FlutterViewController* controller, bool sub) {
         opened = true;
       }
       result->Success(EncodableValue(EncodableMap{{EncodableValue("status"), EncodableValue(State(kind))}, {EncodableValue("opened"), EncodableValue(opened)}}));
+      return;
+    }
+    if (method == "crashFile") {
+      const std::wstring path = Utf16(Text(args, "path"));
+      ::wcsncpy_s(g_crash_file, path.c_str(), _TRUNCATE);
+      ::SetUnhandledExceptionFilter(OnCrash);
+      result->Success();
       return;
     }
     if (method == "defaultDevice") {

@@ -90,7 +90,7 @@ class _DeviceCheckState extends State<DeviceCheck> {
       if (mounted && !_heard) setState(() => _silent = true);
     });
     try {
-      await widget.probe.listen(_local?.devices['audioin'], echo: _local?.echo ?? true, onLevel: (level) {
+      await widget.probe.listen(_local?.devices['audioin'], echo: _local?.echo ?? false, onLevel: (level) {
         if (!mounted) return;
         _level.value = level;
         if (level > .02 && !_heard) {

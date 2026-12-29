@@ -25,6 +25,7 @@ import 'core/electron_import.dart';
 import 'core/ha.dart';
 import 'core/secret_store.dart';
 import 'core/update.dart';
+import 'platform/crashes.dart';
 import 'platform/diag.dart';
 import 'platform/electron_secrets.dart';
 import 'platform/ha_windows.dart';
@@ -43,7 +44,14 @@ final _held = <RandomAccessFile>[];
 Future<void> main(List<String> args) async {
   AppBinding.ensure();
   // Окна звонка запускают тот же main: у них свои связь и память, ни замка, ни учётных записей им не нужно
-  switch (await subWindowKind()) {
+  final window = await subWindowKind();
+  if (window == callWindowKind || window == incomingWindowKind) {
+    // Свои ошибки окно отдаёт главному: журнал пишет он
+    catchErrors((where, error, stack) => unawaited(
+        toMain.invokeMethod('error', {'where': where, 'error': '$error', 'stack': '$stack'}).catchError((Object _) => null)));
+    unawaited(watchCrashes(appDataDir()));
+  }
+  switch (window) {
     case callWindowKind:
       await startCallWindow();
       return;
@@ -74,6 +82,9 @@ Future<void> main(List<String> args) async {
   }
   _held.add(lock);
   final diag = Diag(dir);
+  catchErrors(diag.error);
+  unawaited(watchCrashes(dir));
+  unawaited(reportCrashes(dir, diag));
   appearance = Appearance(File('${dir.path}${Platform.pathSeparator}appearance.json'));
   final vault = SharedVault(smokeEnabled && Platform.environment['CHAT_SMOKE_PLAIN_KEY'] == '1'
       ? PlainFileVault(File('${dir.path}${Platform.pathSeparator}vault.key'))
@@ -143,7 +154,8 @@ Future<void> main(List<String> args) async {
     releasesUrl: smokeEnabled ? env['CHAT_SMOKE_RELEASES'] : null,
     dryRun: smokeEnabled && env['CHAT_SMOKE_INSTALL'] == 'dry',
   );
-  final accounts = Accounts(
+  late final Accounts accounts;
+  accounts = Accounts(
     dir: dir,
     create: (folder) {
       late final AccountSession session;
@@ -169,6 +181,14 @@ Future<void> main(List<String> args) async {
             notice: session.notice));
       };
       session.onForceRestart = () => unawaited(updater.relaunch('--restart'));
+      session.onJournal = () {
+        final own = session.session;
+        if (own == null) return '';
+        return journalFor(diag.read(), server: own.server, others: [
+          for (final entry in accounts.listed)
+            if (entry.session.session case final s?) s.server,
+        ]);
+      };
       return session;
     },
     log: diag.call,

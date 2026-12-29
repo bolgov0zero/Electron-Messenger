@@ -867,10 +867,16 @@ function setup(server) {
 
       if (data.type === 'client_info') {
         const meta = connMeta.get(ws._connId);
-        if (meta) { meta.hostname = data.hostname || '—'; meta.clientVersion = data.clientVersion || '—'; meta.osPlatform = data.osPlatform || '—'; meta.osRelease = data.osRelease || '—'; meta.installScope = data.installScope || null; meta.updates = Number(data.updates) || 0; meta.channel = data.channel === 'beta' ? 'beta' : 'stable'; }
+        if (meta) { meta.hostname = data.hostname || '—'; meta.clientVersion = data.clientVersion || '—'; meta.osPlatform = data.osPlatform || '—'; meta.osRelease = data.osRelease || '—'; meta.installScope = data.installScope || null; meta.updates = Number(data.updates) || 0; meta.channel = data.channel === 'beta' ? 'beta' : 'stable'; meta.journal = data.journal === true; }
         // Мобильная версия (/m) сообщает о себе: от этого зависит значок «с телефона» у статуса
         const mob = data.mobile === true;
         if (ws._mobile !== mob) { ws._mobile = mob; await broadcastStatus(user.id); }
+      }
+
+      if (data.type === 'client_log') {
+        // Принимаем только от того соединения, которое спрашивали
+        const waiter = logWaiters.get(data.req);
+        if (waiter && waiter.ws === ws && typeof data.text === 'string') waiter.done(data.text);
       }
 
       if (data.type === 'update_progress') {
@@ -947,6 +953,7 @@ function getClients() {
     osRelease: m.osRelease,
     installScope: m.installScope,
     updates: m.updates || 0,
+    journal: !!m.journal,
     channel: m.channel || 'stable',
     connectedAt: m.connectedAt,
     clientIp: m.clientIp,
@@ -962,6 +969,21 @@ function sendToConn(connId, payload) {
 function getConnCount() { return connMeta.size; }
 
 function getConnMeta(connId) { return connMeta.get(connId) || null; }
+
+// Журнал приложения по запросу админа: приложение отвечает сообщением client_log с тем же номером
+const logWaiters = new Map();   // номер запроса -> { ws, done }
+let logRequests = 0;
+function requestLog(connId, timeout = 10000) {
+  const meta = connMeta.get(connId);
+  if (!meta || meta.ws.readyState !== 1) return Promise.resolve(null);
+  const req = ++logRequests;
+  return new Promise(resolve => {
+    const done = text => { clearTimeout(timer); logWaiters.delete(req); resolve(text); };
+    const timer = setTimeout(done, timeout, null);
+    logWaiters.set(req, { ws: meta.ws, done });
+    meta.ws.send(JSON.stringify({ type: 'get_log', req }));
+  });
+}
 
 function broadcastAll(payload) {
   for (const [uid, conns] of clients) {
@@ -985,4 +1007,4 @@ function kick(userId) {
   getConn(userId).forEach(ws => { ws._forced = true; try { ws.close(4001, 'guest_ended'); } catch {} });
 }
 
-module.exports = { hasFocusedMobile, setup, kick, dropSessions, kickDevice, finishMessage, getMessageWithStatus, setRemoteStatus, hasOpenConnection, onlineUserCount, getPins, broadcast, broadcastAll, sendTo, getStatus, getMobile, isConnected, getClients, sendToConn, getConnCount, getConnMeta, initUpdateProgress, getUpdateProgress, clearUpdateProgress, getMessageWithStatus };
+module.exports = { hasFocusedMobile, setup, kick, dropSessions, kickDevice, finishMessage, getMessageWithStatus, setRemoteStatus, hasOpenConnection, onlineUserCount, getPins, broadcast, broadcastAll, sendTo, getStatus, getMobile, isConnected, getClients, sendToConn, getConnCount, getConnMeta, requestLog, initUpdateProgress, getUpdateProgress, clearUpdateProgress, getMessageWithStatus };

@@ -410,6 +410,7 @@ function refreshActivity() {
     sendRead(S.activeChatId);
     }
   }
+  if (!viewing) dropUnreadDivider(true);
   sendPresence(viewing);
 }
 
@@ -3035,6 +3036,15 @@ function insertUnreadDivider(firstUnreadId) {
   return div;
 }
 
+// Ответил сам или прочитал и ушёл из окна — плашка «Непрочитанные» больше не нужна
+function dropUnreadDivider(readOnly) {
+  const div = document.querySelector('#messages .unread-divider');
+  if (!div) return;
+  // readOnly: только если «прочитано» уже дошло до первого сообщения под плашкой
+  if (readOnly && !((_readSent[S.activeChatId] || 0) >= Number(div.nextElementSibling?.dataset.msgId))) return;
+  div.remove();
+}
+
 // ── ЯКОРЬ ЛЕНТЫ ──
 // Одной прокрутки при открытии чата недостаточно: после неё лента продолжает
 // менять высоту — грузятся картинки, шрифты и вложения, появляется панель
@@ -4594,6 +4604,7 @@ function appendMsg(m) {
   const container = document.getElementById('messages');
   if (!container) return;
   if (m.id > 0 && container.querySelector(`[data-msg-id="${m.id}"]`)) return;
+  if (m.sender_id === S.user.id) dropUnreadDivider();
   const distBefore = container.scrollHeight - container.scrollTop - container.clientHeight;
   const chat = S.chats.find(c=>c.id===S.activeChatId);
   const allMsgs = [...container.querySelectorAll('[data-msg-id]')];
@@ -8154,6 +8165,7 @@ function initCalls() {
       isFed: id => !!S.allUsers.find(u => u.id === id)?.federated,
       chatInfo: id => { const c = S.chats.find(x => x.id === id); return c ? { type: c.type, name: chatName(c) } : null; },
       contacts: () => S.allUsers.filter(u => u.id !== S.user.id && !u.is_bot && !u.banned && (typeof isPickable !== 'function' || isPickable(u))).map(u => ({ id: u.id, name: (u.display_name || u.username) + (u.federated ? ' · ' + (u.server_name || u.server_id || 'другой сервер') : '') })),
+      decorate: () => applyAvatars(),   // фото поверх букв в окне, плашке и списках звонка
       onConfig: () => { rehead(); callsSettingsSync(); if (typeof renderChatListSoon === 'function') renderChatListSoon(); },
       sound: () => S.settings?.soundEnabled !== false,
       notify: (t, b) => { try { if (Notification.permission === 'granted') new Notification(t, { body: b }); } catch {} },

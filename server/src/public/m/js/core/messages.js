@@ -309,6 +309,7 @@ B.msgs = {
     var m = d.message; if (m.chat_id !== M.chatId) return;
     var mine = m.sender_id === B.S.user.id;
     if (mine && m.client_id) M._confirm(m.client_id);
+    if (mine) M.unreadFromId = null;   // ответил сам — плашка «Новые сообщения» не нужна
     if (M.find(m.id)) return;   // повтор после обрыва связи
     // Окно не доходит до конца переписки: сообщение в него не вставляем (получился бы пропуск), оно придёт при догрузке вниз
     if (M.hasMoreNewer) { bus.emit('msgs:new', { message: m, mine: mine, detached: true }); if (!mine) B.ws.send({ type: 'delivered', message_id: m.id }); return; }

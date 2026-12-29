@@ -73,6 +73,9 @@ class AccountSession extends ChangeNotifier {
   String Function()? updateChannel;
   void Function()? onForceRestart;
 
+  /// Журнал работы для админки этого сервера (только приложение: в тестах и без него — пусто).
+  String Function()? onJournal;
+
   /// Ход дистанционного обновления — в админку.
   void reportUpdate(int percent, String status, String? error) => _socket?.send({'type': 'update_progress', 'pct': percent, 'status': status, 'error': error});
 
@@ -145,6 +148,8 @@ class AccountSession extends ChangeNotifier {
     people: () => people,
     myId: () => session?.userId ?? 0,
     soundOn: () => soundEnabled,
+    avatarFile: _avatarFile,
+    avatarCached: _avatarCached,
     alert: (title, body, chatId) {
       if (!_viewing) onAlert?.call(title, body, chatId);
     },
@@ -507,6 +512,26 @@ class AccountSession extends ChangeNotifier {
     socket.connect();
   }
 
+  String? _avatarCached(String kind, int id) {
+    final url = avatarUrl(kind, id);
+    try {
+      return url == null ? null : media.cached(url)?.path;
+    } catch (_) {
+      return null; // кэша картинок нет (тесты)
+    }
+  }
+
+  Future<String?> _avatarFile(String kind, int id) async {
+    final url = avatarUrl(kind, id);
+    if (url == null) return null;
+    try {
+      await media.bytes(url, MediaKind.other, MediaTier.small);
+      return media.cached(url)?.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Адрес фото человека ('users') или чата ('chats'); null — фото нет, рисуем буквы.
   Uri? avatarUrl(String kind, int id) {
     final version = avatars['${kind == 'users' ? 'u' : 'c'}$id'];
@@ -599,17 +624,13 @@ class AccountSession extends ChangeNotifier {
       'installScope': system.installScope,
       'updates': 1,   // умеет брать обновления с сервера
       'channel': updateChannel?.call() ?? 'stable',
+      if (onJournal != null) 'journal': true,
     });
   }
 
   void _sendStatus() {
     _shownAway = !_viewing;
-    final name = _viewing ? 'Онлайн' : 'Отошёл';
-    if (_socket?.send({'type': 'set_status', 'status': _viewing ? 'online' : 'away', 'idle': _idle}) ?? false) {
-      log?.call('статус «$name» отправлен на сервер');
-    } else if (session != null) {
-      log?.call('ОШИБКА: статус «$name» не отправлен — соединение с сервером не открыто');
-    }
+    _socket?.send({'type': 'set_status', 'status': _viewing ? 'online' : 'away', 'idle': _idle});
     _notify();
   }
 
@@ -1562,6 +1583,7 @@ class AccountSession extends ChangeNotifier {
       if (session != null && asked != null && DateTime.now().difference(asked) > const Duration(seconds: 30)) unawaited(loadPushPrefs());
     } else {
       _away = Timer(awayDelay, _sendStatus);
+      conversation?.left();
     }
   }
 
@@ -1739,6 +1761,9 @@ class AccountSession extends ChangeNotifier {
       onForceUpdate?.call(event['downloadUrl'] as String?, event['version'] as String?);
     } else if (type == 'force_restart') {
       onForceRestart?.call();
+    } else if (type == 'get_log') {
+      final journal = onJournal?.call();
+      if (journal != null) _socket?.send({'type': 'client_log', 'req': event['req'], 'text': journal});
     } else if (type == 'folders_changed') {
       _foldersChanged();
     } else if (type == 'blocks_changed') {

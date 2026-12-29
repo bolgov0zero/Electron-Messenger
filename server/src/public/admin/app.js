@@ -2683,6 +2683,7 @@ async function rmSave() {
 // ── Общие части списков: «Пользователи» и «Клиенты» ──
 const uxSvg = (p, sw = 2, fill = false) => `<svg width="12" height="12" viewBox="0 0 24 24" fill="${fill ? 'currentColor' : 'none'}" stroke="${fill ? 'none' : 'currentColor'}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
 const UX_I = {
+  journal: uxSvg('<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>'),
   search: uxSvg('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>'),
   edit: uxSvg('<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>'),
   laptop: uxSvg('<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>'),
@@ -3994,12 +3995,18 @@ function clMenu(e, connId) {
   const c = CL.clients.find(x => x.connId === connId);
   if (!c) return;
   const logout = `<button role="menuitem" class="danger" data-on-click="__h55" data-a-click="${esc(JSON.stringify([connId]))}">${UX_I.logout}Завершить сеанс</button>`;
+  const journal = c.journal
+    ? `<button role="menuitem" data-on-click="clJournal" data-a-click="${esc(JSON.stringify([connId]))}">${UX_I.journal}Журнал</button>`
+    : `<button role="menuitem" disabled title="Нужна более новая версия приложения">${UX_I.journal}Журнал</button>`;
   uxOpenMenu(e, 'cl' + connId, clIsWeb(c)
     ? `<div class="note">Веб и PWA обновляются сами — достаточно обновить страницу в браузере</div><hr>${logout}`
     : `${clUpdateItems(c)}
+       ${journal}
        <button role="menuitem" ${clBusy(c) ? 'disabled' : ''} data-on-click="__h57" data-a-click="${esc(JSON.stringify([connId]))}">${UX_I.restart}Перезапустить клиент</button>
        <hr>${logout}`);
 }
+
+function clJournal(connId) { uxCloseMenu(); lgOpen(connId); }
 
 const clFind = ids => ids.map(id => CL.clients.find(c => c.connId === id)).filter(Boolean);
 // Пункты «обновить» в меню строки: раздаваемая версия и любая другая загруженная новее установленной
@@ -7194,12 +7201,7 @@ const flMeta = (f, kind) => kind === 'voice' ? `Голосовое · ${Math.flo
 const flChatChip = type => type === 'direct' ? '<span class="rm-chip rm-direct">личный</span>'
   : type === 'group' ? '<span class="rm-chip rm-group">группа</span>' : type === 'room' ? '<span class="rm-chip rm-topics">комната</span>' : '';
 
-// ── АУДИТ-ЛОГ ──
-// Один запрос, дальше фильтр по категории и поиск — на клиенте (как у «Файлов»).
-const AL = { all: [], category: 'all', q: '', open: new Set(), fresh: null };
 const RE = { f: 'all', q: '', open: new Set(), fresh: null, list: [], first: true };
-function alFilter(cat) { AL.category = cat; alRender(); }
-function alSearch(q) { AL.q = q; alRender(); }
 /* ── ЗВОНКИ: журнал ── */
 const CALOG = { active: [], period: 'week', kind: 'all', q: '', rows: [], total: 0, sum: null, open: new Set(), busy: false, t: null };
 try { CALOG.period = localStorage.getItem('calog-period') || 'week'; } catch {}
@@ -7368,75 +7370,6 @@ function caTog(id) {
   if (old) old.remove();
   row.insertAdjacentHTML('beforeend', caXw(r, false));
   const w = row.lastElementChild; w.getBoundingClientRect(); w.classList.add('open');
-}
-
-async function renderAudit() {
-  setTopbarActions('');
-  document.getElementById('page-body').innerHTML = `<div class="ux-page"><div class="ux-empty">Загрузка…</div></div>`;
-  const data = await api('GET', '/api/admin/audit-log');
-  if (currentPage !== 'audit') return;
-  AL.all = Array.isArray(data) ? data : [];
-  alRender();
-}
-const AL_CAT = { moderation: 'Модерация', rooms: 'Комнаты и чаты', server: 'Сервер', security: 'Безопасность' };
-const alClock = ts => new Date(ts * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-function alDayLabel(ts) {
-  const d = new Date(ts * 1000), now = new Date();
-  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const diff = Math.round((day(now) - day(d)) / 86400000);
-  return diff === 0 ? 'Сегодня' : diff === 1 ? 'Вчера' : d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
-}
-function alRender() {
-  if (currentPage !== 'audit') return;
-  const page = document.getElementById('page-body');
-  const q = AL.q.trim().toLowerCase();
-  const rows = AL.all
-    .filter(r => AL.category === 'all' || r.category === AL.category)
-    .filter(r => !q || [r.actor_name, r.action, r.target].some(x => (x || '').toLowerCase().includes(q)));
-  const count = cat => AL.all.filter(r => cat === 'all' || r.category === cat).length;
-  const nowS = Math.floor(Date.now() / 1000), day = AL.all.filter(r => r.created_at >= nowS - 86400);
-  const sec = day.filter(r => r.category === 'security');
-  const per = {}; day.forEach(r => { if (r.actor_name) per[r.actor_name] = (per[r.actor_name] || 0) + 1; });
-  const top = Object.entries(per).sort((a, b) => b[1] - a[1])[0];
-  const hrs = Array.from({ length: 12 }, (_, i) => day.filter(r => Math.floor((nowS - r.created_at) / 7200) === 11 - i).length), hmax = Math.max(1, ...hrs);
-  const last = AL.all[0];
-  const cats = ['all', ...Object.keys(AL_CAT)];
-  const keepTop = page.querySelector('.ub-rows')?.scrollTop || 0;
-  const flt = k => `<button type="button" aria-pressed="${AL.category === k}" data-on-click="alFilter" data-a-click="${esc(JSON.stringify([`${k}`]))}">${k === 'all' ? 'Все' : AL_CAT[k]}<span class="n">${count(k)}</span></button>`;
-  let prev = '';
-  uxKeepFocus(() => {
-    page.innerHTML = `<div class="ub" id="al-page">
-      <div class="ub-tiles">
-        <div class="ub-tile static"><div class="ub-lbl">Событий за сутки</div><div class="ub-big">${day.length}</div>
-          <div class="rb-bars">${hrs.map((v, i) => `<div title="${v}"><i class="${i === 11 ? 'cur' : ''}" style="height:${Math.max(2, Math.round(v / hmax * 26))}px"></i><span>${i % 3 === 0 ? (12 - i) * 2 + 'ч' : ''}</span></div>`).join('')}</div></div>
-        <button type="button" class="ub-tile" data-on-click="alFilter" data-a-click='["security"]' title="Показать события безопасности"><div class="ub-lbl">Безопасность</div><div class="ub-big" style="color:${sec.length ? 'var(--c-red-text)' : 'var(--c-green-text)'}">${sec.length}</div><div class="ub-sub">за сутки: входы, неудачные попытки, завершение сеансов</div></button>
-        <div class="ub-tile static"><div class="ub-lbl">Самый активный</div>${top ? `<div class="ub-big" style="font-size:17px;line-height:1.3;margin-top:8px;font-family:var(--f-ui)">${esc(top[0])}</div><div class="ub-sub">${top[1]} ${uxPlural(top[1], 'действие', 'действия', 'действий')} за сутки</div>` : '<div class="ub-sub" style="margin-top:8px">за сутки действий не было</div>'}</div>
-        <div class="ub-tile static"><div class="ub-lbl">Последнее</div>${last ? `<div class="ub-big" style="font-size:15px;line-height:1.3;margin-top:8px;font-family:var(--f-ui)">${esc(last.action)}</div><div class="ub-sub">${alClock(last.created_at)} · ${esc(last.actor_name || '—')}</div>` : '<div class="ub-sub" style="margin-top:8px">пока пусто</div>'}</div>
-      </div>
-      <div class="ub-head"><h3>Журнал <span>${rows.length}</span></h3>
-        <div class="ub-sort" role="group" aria-label="Категория">${cats.map(flt).join('')}</div>
-        ${uxSearch('al-q', AL.q, 'Кто, что, кого…', 'alSearch')}</div>
-      <div class="ub-rows">${rows.map(r => {
-        const open = AL.open.has(r.id ?? r.created_at + r.action), key = r.id ?? (r.created_at + r.action), d = alDayLabel(r.created_at), sep = d !== prev ? `<div class="al-day2">${esc(d)}</div>` : ''; prev = d;
-        const cat = r.category || '';
-        return `${sep}<div class="rb-row"><div class="pg-top" style="grid-template-columns:22px 60px minmax(0,1.2fr) minmax(0,1.5fr) minmax(0,1.2fr) minmax(0,.8fr)" data-on-click="alTog" data-a-click="${esc(JSON.stringify([`${esc(String(key))}`]))}">
-          <button class="rb-cv" aria-expanded="${open}" aria-label="Развернуть">${UX_I.chev}</button>
-          <div class="al-tm2">${alClock(r.created_at)}</div>
-          <div style="display:flex;align-items:center;gap:9px;min-width:0">${avHtml(r.actor_name || '?', 26, 8, r.actor_id, false, r.actor_has_avatar)}<span style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.actor_name || '—')}</span></div>
-          <div style="min-width:0"><span class="al-t2 ${cat}">${esc(r.action)}</span></div>
-          <div class="pg-h2 rb-meta" style="color:var(--c-text);font-size:12.5px">${esc(r.target || '—')}</div>
-          <div class="pg-h1 rb-meta" style="font-family:var(--f-mono)">${esc(r.ip || '—')}</div></div>
-        ${open ? `<div class="pg-exp" style="grid-template-columns:repeat(4,minmax(0,1fr))"><div><h4>Кто</h4><b>${esc(r.actor_name || '—')}</b></div><div><h4>Над чем</h4><b>${esc(r.target || '—')}</b></div><div><h4>Откуда</h4><span style="font-family:var(--f-mono)">${esc(r.ip || '—')}</span> <span class="rb-meta">${/^(::ffff:)?(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(r.ip || '') ? 'локальная сеть' : r.ip ? 'внешний адрес' : ''}</span></div><div><h4>Категория</h4><span class="al-t2 ${cat}">${esc(AL_CAT[cat] || cat || '—')}</span></div></div>` : ''}</div>`;
-      }).join('') || `<div class="ub-empty">${AL.all.length ? 'Ничего не нашли' : 'Пока пусто'}</div>`}</div></div>`;
-  });
-  const list = page.querySelector('.ub-rows');
-  if (list && keepTop) list.scrollTop = keepTop;
-}
-function alTog(key) {
-  const rec = AL.all.find(r => String(r.id ?? (r.created_at + r.action)) === key);
-  const k = rec ? (rec.id ?? (rec.created_at + rec.action)) : key;
-  AL.open.has(k) ? AL.open.delete(k) : AL.open.add(k);
-  alRender();
 }
 
 // ── РЕЛИЗЫ ──
@@ -8205,7 +8138,6 @@ document.addEventListener('click', e => {
 // Функции из const-объявлений: обработчики из HTML (act.js) находят их по имени в window
 window.$hm = $hm;
 window.WH_DAYS = WH_DAYS;
-window.alClock = alClock;
 window.anMissing = anMissing;
 window.anNow = anNow;
 window.anSvg = anSvg;

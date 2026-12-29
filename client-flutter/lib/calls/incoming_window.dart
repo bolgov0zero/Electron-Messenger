@@ -13,6 +13,7 @@ import '../ui/design/avatar.dart';
 import '../ui/design/icons.dart';
 import '../ui/design/tokens.dart';
 import 'bridge.dart';
+import 'call_window.dart' show photoCircle;
 import 'call_theme.dart';
 
 // Карточка входящего звонка в отдельном окне поверх всех — callin.html, callin.js и callin.css.
@@ -61,6 +62,8 @@ class IncomingController extends ChangeNotifier {
   Future<void> _startPreview(int generation) async {
     try {
       final stream = await rtc.navigator.mediaDevices.getUserMedia({'video': true});
+      // Без камеры Windows отдаёт пустой поток без ошибки: предпросмотр был бы чёрным квадратом
+      if (stream.getVideoTracks().isEmpty) return await stream.dispose();
       final renderer = rtc.RTCVideoRenderer();
       await renderer.initialize();
       if (generation != _generation) {
@@ -228,7 +231,12 @@ class _IncomingCardState extends State<IncomingCard> with TickerProviderStateMix
                       },
                     ),
                   ),
-                Avatar(size: 48, letters: initials(name), color: '${info['color'] ?? 'blue'}'),
+                Container(
+                  width: 48,
+                  height: 48,
+                  foregroundDecoration: photoCircle(info['avatar'] as String?),
+                  child: Avatar(size: 48, letters: initials(name), color: '${info['color'] ?? 'blue'}'),
+                ),
               ]),
             ),
             const SizedBox(width: 14),

@@ -195,7 +195,7 @@ class _CallsPaneState extends State<CallsPane> with WidgetsBindingObserver {
           // Сразу под микрофоном: это его настройка
           SettingsRow(
             title: 'Эхоподавление',
-            about: 'Чтобы собеседник не слышал самого себя. Выключите, если вас не слышат, и говорите в наушниках. Применится к следующему звонку',
+            about: 'Чтобы собеседник не слышал самого себя, когда вы говорите без наушников. Если с ним вас перестают слышать, выключите. Применится к следующему звонку',
             trailing: SettingsSwitch(key: const ValueKey('call-echo'), value: local.echo, label: 'Эхоподавление', onChanged: (v) => setState(() => local.echo = v)),
           ),
           ...selects.skip(1),

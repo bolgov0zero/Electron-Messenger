@@ -209,7 +209,7 @@ class CallView extends StatelessWidget {
                 ? VideoTrackRenderer(track, key: ValueKey(track.sid), fit: VideoViewFit.contain, autoCenter: false)
                 : _CameraView(track, key: ValueKey(track.sid))
           else
-            _Placeholder(hue: hueOf(engine.peerId), child: _bigAvatar(engine.peerName, hueOf(engine.peerId), min(min(box.maxWidth, box.maxHeight) * .34, 200), min(min(box.maxWidth, box.maxHeight) * .11, 64))),
+            _Placeholder(hue: hueOf(engine.peerId), child: _bigAvatar(engine.peerName, hueOf(engine.peerId), min(min(box.maxWidth, box.maxHeight) * .34, 200), min(min(box.maxWidth, box.maxHeight) * .11, 64), engine.photoOf(engine.peerId))),
           Positioned(
             left: 12,
             top: 12,
@@ -245,7 +245,8 @@ class CallView extends StatelessWidget {
     );
   }
 
-  Widget _bigAvatar(String name, int hue, double size, double font) => Container(
+  Widget _bigAvatar(String name, int hue, double size, double font, [String? photo]) => Container(
+        foregroundDecoration: photoCircle(photo),
         width: size,
         height: size,
         alignment: Alignment.center,
@@ -375,7 +376,7 @@ class CallView extends StatelessWidget {
           if (track != null)
             _CameraView(track, key: ValueKey(track.sid), mirror: self)
           else
-            _Placeholder(hue: hueOf(uid), child: _bigAvatar(name, hueOf(uid), size, font)),
+            _Placeholder(hue: hueOf(uid), child: _bigAvatar(name, hueOf(uid), size, font, engine.photoOf(uid))),
           Positioned(
             left: small ? 6 : 10,
             bottom: small ? 6 : 10,
@@ -395,7 +396,7 @@ class CallView extends StatelessWidget {
         colors: colors,
         child: LayoutBuilder(builder: (context, box) {
           return Stack(fit: StackFit.expand, children: [
-            _Placeholder(hue: hue, child: _bigAvatar(name, hue, small ? 44 : min(box.maxWidth * .4, 110), small ? 15 : min(min(box.maxWidth, box.maxHeight) * .2, 32))),
+            _Placeholder(hue: hue, child: _bigAvatar(name, hue, small ? 44 : min(box.maxWidth * .4, 110), small ? 15 : min(min(box.maxWidth, box.maxHeight) * .2, 32), engine.photoOf((u['id'] as num?)?.toInt() ?? 0))),
             Positioned(left: 10, bottom: 10, child: _NameChip(colors: colors, name: '$name · звоним…', kind: small ? _Chip.strip : _Chip.tile)),
           ]);
         }),
@@ -861,6 +862,7 @@ class _PeoplePickerState extends State<_PeoplePicker> {
                               height: 34,
                               alignment: Alignment.center,
                               decoration: BoxDecoration(shape: BoxShape.circle, color: hsl(hue, .40, .42)),
+                              foregroundDecoration: photoCircle(engine.photoOf((u['id'] as num?)?.toInt() ?? 0)),
                               child: Text(initials(name), style: uiText(13, 600, Colors.white)),
                             ),
                             const SizedBox(width: 12),
@@ -922,3 +924,7 @@ class _CameraViewState extends State<_CameraView> {
               ),
       );
 }
+
+/// Фото участника кругом поверх букв; null — фото нет.
+BoxDecoration? photoCircle(String? path) =>
+    path == null ? null : BoxDecoration(shape: BoxShape.circle, image: DecorationImage(image: FileImage(File(path)), fit: BoxFit.cover));

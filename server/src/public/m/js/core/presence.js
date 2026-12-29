@@ -24,6 +24,8 @@ B.presence = {
   setViewing: function (viewing) {
     var p = B.presence;
     if (viewing) { clearTimeout(p._awayTimer); p._awayTimer = null; p.sendStatus('online'); return; }
+    // Свернул приложение, посмотрев чат: вернувшись, плашку «Новые сообщения» уже не увидит
+    if (B.msgs && B.msgs.unreadFromId) { B.msgs.unreadFromId = null; B.bus.emit('msgs:changed', { mode: 'smart' }); }
     if (p._awayTimer) return;
     p._awayTimer = setTimeout(function () { p._awayTimer = null; p.sendStatus('away'); }, p.AWAY_DELAY);
   },

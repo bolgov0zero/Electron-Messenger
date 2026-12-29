@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
-/// Журнал работы (diag.log в папке данных): понятные строки о записях, соединениях и обновлениях, как в client/main.js.
+import 'package:flutter/foundation.dart' show FlutterError;
+
+/// Журнал работы (diag.log в папке данных): записи и соединения, обновления, звонки, ошибки и вылеты.
 /// Пароли, токены и тексты сообщений сюда не попадают. Дорос до 200 КБ — остаются свежие 150.
 class Diag {
   Diag(Directory dir) : _file = File('${dir.path}${Platform.pathSeparator}diag.log') {
@@ -13,11 +16,33 @@ class Diag {
 
   static const _max = 200 * 1024, _keep = 150 * 1024;
   final File _file;
+  var _lastError = '';
+  DateTime _lastErrorAt = DateTime(0);
 
-  void call(String message) {
+  void call(String message) => _write(message, 400);
+
+  /// Ошибка с местом в коде: первые строки стека; одна и та же подряд — не чаще раза в минуту.
+  void error(String where, Object error, [Object? stack]) {
+    final head = '$where: $error';
+    final now = DateTime.now();
+    if (head == _lastError && now.difference(_lastErrorAt) < const Duration(minutes: 1)) return;
+    _lastError = head;
+    _lastErrorAt = now;
+    final frames = '${stack ?? ''}'.split('\n').where((l) => l.trim().isNotEmpty).take(12).map((l) => '    ${l.trim()}');
+    _write(['ОШИБКА $head', ...frames].join('\n'), 2400);
+  }
+
+  /// Отчёт о вылете прошлого запуска — целиком, со стеком.
+  void crash(String summary) => _write(summary, 2400);
+
+  // Адрес в тексте ошибки может нести токен
+  static final _secret = RegExp(r'(token=|Bearer )[A-Za-z0-9._\-]+');
+
+  void _write(String message, int limit) {
     final now = DateTime.now();
     String two(int n) => '$n'.padLeft(2, '0');
-    final line = '${two(now.day)}.${two(now.month)}, ${two(now.hour)}:${two(now.minute)}:${two(now.second)}  ${message.length > 400 ? message.substring(0, 400) : message}';
+    final clean = message.replaceAllMapped(_secret, (m) => '${m[1]}…');
+    final line = '${two(now.day)}.${two(now.month)}, ${two(now.hour)}:${two(now.minute)}:${two(now.second)}  ${clean.length > limit ? clean.substring(0, limit) : clean}';
     stdout.writeln(line);
     try {
       if (_file.existsSync() && _file.lengthSync() + line.length > _max) {
@@ -40,4 +65,61 @@ class Diag {
       return '';
     }
   }
+}
+
+/// Журнал для админа сервера [server]: общие строки и строки его учётных записей. Строки записей других серверов
+/// выбрасываются вместе со стеком, их адреса в остальных строках заменяются. Не влезает в сообщение — уходят старые.
+String journalFor(String journal, {required String server, Iterable<String> others = const [], int maxBytes = 240 * 1024}) {
+  String host(String address) => address.replaceFirst(RegExp(r'^https?://'), '');
+  final own = host(server);
+  // Адрес целиком: «example.ru» не должен задеть «chat.example.ru» и «example.ru:8443»
+  final hidden = [
+    for (final other in {for (final o in others) host(o)})
+      if (other.isNotEmpty && other != own)
+        RegExp('(?<![A-Za-z0-9.\\-])${RegExp.escape(other)}(?![A-Za-z0-9\\-]|\\.[A-Za-z0-9]|:\\d)', caseSensitive: false),
+  ];
+  const stamp = r'^\d\d\.\d\d, \d\d:\d\d:\d\d  ';
+  final header = RegExp(stamp);
+  final account = RegExp('$stampЗапись «.*?» \\(([^()]*)\\): ');
+  final entries = <StringBuffer>[];
+  var keep = true;
+  for (var line in journal.split('\n')) {
+    if (line.isEmpty) continue;
+    final starts = header.hasMatch(line);
+    if (starts) {
+      final named = account.firstMatch(line);
+      keep = named == null || host(named[1]!) == own;
+    }
+    if (!keep) continue;
+    for (final address in hidden) {
+      line = line.replaceAll(address, 'другой сервер');
+    }
+    if (starts || entries.isEmpty) {
+      entries.add(StringBuffer(line));
+    } else {
+      entries.last.write('\n$line');
+    }
+  }
+  // Размер считается так, как строка уйдёт по сети: с экранированием
+  var size = 0, from = entries.length;
+  while (from > 0) {
+    final bytes = utf8.encode(jsonEncode(entries[from - 1].toString())).length;
+    if (size + bytes > maxBytes) break;
+    size += bytes;
+    from--;
+  }
+  return entries.skip(from).join('\n');
+}
+
+/// Всё, что приложение не поймало само, уходит в [report]: в главном окне — в журнал, из окон звонка — главному.
+void catchErrors(void Function(String where, Object error, Object? stack) report) {
+  final previous = FlutterError.onError;
+  FlutterError.onError = (details) {
+    if (!details.silent) report(details.library ?? 'интерфейс', details.exception, details.stack);
+    previous?.call(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    report('необработанная ошибка', error, stack);
+    return true;
+  };
 }
