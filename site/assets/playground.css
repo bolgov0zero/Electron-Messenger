@@ -137,6 +137,7 @@
 .call i{width:9px;height:9px;border-radius:50%;flex:none}
 .call span{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .call b{font-variant-numeric:tabular-nums}
+.call small{margin-left:9px;color:var(--text3);font-size:11.5px}
 .call button{padding:5px 12px;border-radius:99px;font-weight:600;font-size:12.5px;flex:none}
 .call .more{border:1px solid var(--border-h)}
 .call .end{background:var(--bad);color:#fff}
@@ -156,6 +157,7 @@
 .stack>span{font-size:12px;color:var(--text3)}
 .stack label{display:flex;gap:8px;align-items:flex-start}
 .stack input{accent-color:var(--accent);margin-top:3px}
+.stack small{color:var(--text3);font-size:11.5px}
 .btns{display:flex;gap:7px;margin-top:13px;flex-wrap:wrap}
 .btns button{padding:6px 12px;border-radius:8px;border:1px solid var(--border-h);background:var(--surface);font-size:13px}
 .btns button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:600}

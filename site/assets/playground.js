@@ -22,7 +22,7 @@ const KIND = { desktop: 'компьютер', web: 'браузер', phone: 'т�
 const isClient = n => !!n && n.type in KIND;
 
 /* ───────────── готовые схемы ───────────── */
-const srv = (id, name, x, y, o = {}) => ({ id, type: 'server', name, x, y, proxy: true, exposed: false, lk: null, share: true, ...o });
+const srv = (id, name, x, y, o = {}) => ({ id, type: 'server', name, x, y, proxy: true, exposed: false, lk: null, space: true, allow: {}, ...o });
 const lkn = (id, x, y, o = {}) => ({ id, type: 'lk', name: 'Сервер звонков', x, y, mode: 'wss', exposed: false, ...o });
 const cli = (id, type, name, server, x, y, open = true) => ({ id, type, name, server, x, y, open });
 const zone = (id, name, x, y, w, h) => ({ id, name, x, y, w, h, net: true });
@@ -186,12 +186,16 @@ function linkInfo(a, b) {
 /** Маршрут между серверами: прямой туннель или сквозной канал через соседей. */
 function serverChain(a, b, onlyAlive = true) {
   if (a === b) return [a];
+  if (linked(a, b) && (!onlyAlive || !linkInfo(a, b).broken)) return [a, b];
+  // через соседа — только если все по пути состоят в общем пространстве
+  const shared = id => node(id)?.space !== false;
+  if (!shared(a) || !shared(b)) return null;
   const prev = { [a]: null }, queue = [a];
   while (queue.length) {
     const cur = queue.shift();
     for (const [x, y] of S.links) {
       const nx = x === cur ? y : y === cur ? x : null;
-      if (!nx || nx in prev || (onlyAlive && linkInfo(cur, nx).broken)) continue;
+      if (!nx || nx in prev || !shared(nx) || (onlyAlive && linkInfo(cur, nx).broken)) continue;
       prev[nx] = cur;
       if (nx === b) { const out = [b]; while (prev[out[0]]) out.unshift(prev[out[0]]); return out; }
       queue.push(nx);
@@ -498,7 +502,7 @@ function toast(text) {
   const t = $('#toast');
   t.textContent = text; t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 4500);
+  toastTimer = setTimeout(() => { t.hidden = true; }, Math.max(4500, text.length * 70));
 }
 function shake(id) { const e = nodeEls.get(id); if (!e) return; e.classList.remove('shake'); void e.offsetWidth; e.classList.add('shake'); }
 
@@ -684,22 +688,36 @@ const MEDIA = ['var(--media)', 'var(--media2)', 'var(--media3)', 'var(--media4)'
 const GROUP_MAX = 12;
 const callOf = id => calls.find(c => c.parts.has(id));
 const activeIn = c => [...c.parts].filter(([, p]) => p.state === 'active').map(([id]) => id);
-const hostable = (server, k) => !!k && server.share && k.mode !== 'lan' && (!zoneOf(k) || (zoneOf(k).net && k.exposed));
-// разрешить свой сервер звонков можно только прямому соседу: сквозной канал для переписки годится, для звонка — нет
+// Свой сервер звонков сервер разрешает поимённо: прямым соседям отметка стоит сразу (чтобы схемы работали из коробки),
+// серверам через соседа по общему пространству — пока не поставите сами. Так же, как в настройках на настоящем сервере
 const direct = (a, b) => linked(a, b) && !linkInfo(a, b).broken;
-const ONLY_RELAY = 'серверы связаны только через соседа: свой сервер звонков разрешают лишь прямому соединению';
+const allowed = (owner, other) => owner.allow?.[other.id] ?? direct(owner.id, other.id);
+const reachable = (k) => !!k && k.mode !== 'lan' && (!zoneOf(k) || (zoneOf(k).net && k.exposed));
+const hostable = (owner, k, other) => reachable(k) && !!serverChain(owner.id, other.id) && allowed(owner, other);
+/** Чего не хватает, чтобы люди other вошли в разговор на сервере звонков owner; null — всё есть. */
+function whyNotHost(owner, k, other) {
+  if (!k) return `${owner.name}: нет своего сервера звонков`;
+  if (!serverChain(owner.id, other.id)) return `нет связи между ${owner.name} и ${other.name}`;
+  if (!reachable(k)) return `сервер звонков (${owner.name}) не виден из интернета по wss://`;
+  return allowed(owner, other) ? null : `комнату держит ${owner.name}: отметьте в нём ${other.name} в «Пускаем к себе»`;
+}
+/** Серверы, которые можно отметить: соединённые напрямую и через соседа. */
+const allowList = owner => nodesOf('server').filter(o => o !== owner && serverChain(owner.id, o.id)).map(o => {
+  const chain = serverChain(owner.id, o.id);
+  return { o, on: allowed(owner, o), via: chain.length > 2 ? node(chain[1]).name : '' };
+});
+const setAllow = (owner, other, on) => { owner.allow = { ...owner.allow, [other.id]: on }; changed(); };
 const nameList = ids => ids.map(id => node(id)?.name).filter(Boolean).join(', ');
 
-/** Чей сервер звонков понесёт разговор двоих — те же правила, что на сервере чата. */
+/** Чей сервер звонков понесёт разговор — те же правила, что на сервере чата: сначала звонящего, потом собеседника. */
 function pickLk(SA, SB) {
   if (SA === SB) {
     const k = node(SA.lk);
     return k ? { k, owner: SA } : { why: `${SA.name}: нет своего сервера звонков` };
   }
   if (!serverChain(SA.id, SB.id)) return { why: 'нет связи с сервером собеседника' };
-  if (!direct(SA.id, SB.id)) return { why: ONLY_RELAY };
-  for (const owner of [SA, SB]) if (hostable(owner, node(owner.lk))) return { k: node(owner.lk), owner };
-  return { why: 'ни у вас, ни у собеседника нет сервера звонков, доступного из интернета (wss://) и разрешённого другой стороне' };
+  for (const [owner, other] of [[SA, SB], [SB, SA]]) if (hostable(owner, node(owner.lk), other)) return { k: node(owner.lk), owner };
+  return { why: whyNotHost(SA, node(SA.lk), SB) || 'нет сервера звонков, доступного из интернета и разрешённого другой стороне' };
 }
 function browserBlock(c, k) {
   if (c.type === 'desktop') return null;
@@ -781,11 +799,7 @@ async function invite(c, id) {
   let why = null;
   if (callOf(id)) why = 'занят в другом звонке';
   else if (!SB) why = 'не выбран сервер';
-  else if (SB !== host) {
-    if (!serverChain(host.id, SB.id)) why = 'нет связи между серверами';
-    else if (!direct(host.id, SB.id)) why = ONLY_RELAY;
-    else if (!hostable(host, k)) why = `сервер звонков (${host.name}) недоступен другому серверу: нужен wss:// из интернета и разрешение`;
-  }
+  else if (SB !== host) why = whyNotHost(host, k, SB);
   why = why || browserBlock(B, k) || ringBlock(B);
   if (why) { t.step(`${B.name} не подключится: ${why}`, { bad: true }); shake(id); toast(`${B.name}: ${why}`); return; }
   const audioOnly = c.parts.size >= GROUP_MAX;
@@ -825,7 +839,7 @@ function startCall(aId, ids) {
       if (whyB) return callFail(t, B.id, `собеседник не в сети: ${whyB}`);
     } else {
       // комната там, где живёт группа: у своего сервера, а если у него нет сервера звонков — у соседа
-      host = [SA, ...others.map(o => node(o.server))].find(s => s && node(s.lk) && (s === SA || (direct(SA.id, s.id) && hostable(s, node(s.lk)))));
+      host = [SA, ...others.map(o => node(o.server))].find(s => s && node(s.lk) && (s === SA || hostable(s, node(s.lk), SA)));
       if (!host) return callFail(t, A.id, 'ни у одного из серверов участников нет подходящего сервера звонков');
       k = node(host.lk);
       const why = browserBlock(A, k);
@@ -838,7 +852,7 @@ function startCall(aId, ids) {
     renderCallbar(); renderNodes();
     const up = signalUp(A, host);
     await go(t, group ? `${A.name} начинает звонок в группе` : `${A.name} просит сервер начать звонок`, up, { label: 'позвонить' }); alive(c, A.id);
-    await go(t, `${host.name} выдаёт адрес сервера звонков и пропуск в комнату`, reverse(up), { label: 'пропуск', seen: host === SA ? undefined : `Комнату держит ${host.name}: пропуск пришёл оттуда по туннелю.` }); alive(c, A.id);
+    await go(t, `${host.name} выдаёт адрес сервера звонков и пропуск в комнату`, reverse(up), { label: 'пропуск', seen: host === SA ? `Комнату держит ${host.name}: это сервер того, кто звонит.` : `Комнату держит ${host.name}: пропуск пришёл оттуда по туннелю.` }); alive(c, A.id);
     if (group) {
       await join(c, A.id); alive(c);
       await Promise.all(others.map(o => invite(c, o.id).catch(e => { if (e !== CANCEL) throw e; })));
@@ -938,7 +952,7 @@ function renderCallbar() {
   bar.hidden = !calls.length;
   for (const c of calls) {
     const names = [...c.parts].map(([id, p]) => `${node(id)?.name || '…'}${p.state === 'ringing' ? ' (звоним)' : ''}`).join(', ');
-    const row = el('div', 'call', `<i></i><span>${c.kind === 'direct' ? '' : 'Группа: '}${esc(names)}</span><b>${c.started ? mmss(c.sec) : ''}</b><button class="more">+ участник</button><button class="end">Завершить</button>`);
+    const row = el('div', 'call', `<i></i><span>${c.kind === 'direct' ? '' : 'Группа: '}${esc(names)}<small>комната: ${esc(node(c.host)?.name || '…')}</small></span><b>${c.started ? mmss(c.sec) : ''}</b><button class="more">+ участник</button><button class="end">Завершить</button>`);
     row.style.borderColor = c.color;
     row.querySelector('i').style.background = c.color;
     c.time = row.querySelector('b');
@@ -1167,7 +1181,8 @@ function nodeMenu(n, x, y) {
       '-',
       { label: 'Обратный прокси с HTTPS', check: n.proxy, action: () => { n.proxy = !n.proxy; changed(); } },
       ...exposed,
-      { label: 'Наш сервер звонков — соседям', sub: 'звонки с других серверов', check: n.share, action: () => { n.share = !n.share; changed(); } },
+      { label: 'Пускаем к себе', sub: 'кто может звонить через наш сервер звонков', children: allowList(n).length ? allowList(n).map(({ o, on, via }) => ({ label: o.name, sub: via ? `через «${via}», по общему пространству` : 'соединён напрямую', check: on, action: () => setAllow(n, o, !on) })) : [{ label: 'Соединённых серверов нет', disabled: true }] },
+      { label: 'В общем пространстве', sub: 'связь с серверами через соседа', check: n.space !== false, action: () => { n.space = n.space === false; changed(); } },
       '-', del];
   } else {
     head = `<b>${esc(n.name)}</b>${esc(nodeSub(n))}`;
@@ -1222,7 +1237,17 @@ function renderInspector() {
     check('Прокси с HTTPS', n.proxy, v => { n.proxy = v; });
     if (zoneOf(n)) check('Открыт из интернета', n.exposed, v => { n.exposed = v; });
     choose('Сервер звонков', n.lk || '', [['', 'без своего'], ...nodesOf('lk').map((k, i) => [k.id, `${k.name} ${i + 1}`])], v => { n.lk = v || null; });
-    check('Давать его соседям', n.share, v => { n.share = v; });
+    check('В общем пространстве', n.space !== false, v => { n.space = v; });
+    const guests = allowList(n);
+    if (guests.length) {
+      const st = el('div', 'stack', '<span>Пускаем к себе</span>');
+      for (const { o, on, via } of guests) {
+        const l = el('label', '', `<input type="checkbox"${on ? ' checked' : ''}><span>${esc(o.name)}${via ? ` <small>через «${esc(via)}»</small>` : ''}</span>`);
+        l.querySelector('input').onchange = e => setAllow(n, o, e.target.checked);
+        st.appendChild(l);
+      }
+      box.appendChild(st);
+    }
     const others = nodesOf('server').filter(s => s.id !== n.id);
     if (others.length) {
       const st = el('div', 'stack', '<span>Туннели с серверами</span>');
