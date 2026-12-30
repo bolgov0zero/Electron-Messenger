@@ -32,7 +32,7 @@ function parseDevice(d) {
   if (!/^[\w-]{8,64}$/.test(id)) return null;
   const platform = ['web', 'mobile'].includes(d.platform) ? d.platform : 'app';
   // Система компьютера: приложение присылает process.platform, браузер и телефон узнаются по названию устройства
-  const os = ({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' })[d.os] || clean(d.os, 20);
+  const os = ({ darwin: 'macOS', win32: 'Windows', linux: 'Linux', ios: 'iOS' })[d.os] || clean(d.os, 20);
   return { id, platform, name: clean(d.name, 80) || 'Устройство', os_user: clean(d.os_user, 80), os };
 }
 // Ключ браузера или телефона не использовался дольше срока

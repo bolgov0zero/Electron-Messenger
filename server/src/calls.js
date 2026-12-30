@@ -337,9 +337,17 @@ function onDisconnect(userId, inst) {
   clearTimeout(lost.get(userId)?.timer);
   lost.delete(userId);
   if (!inst || !id) return dropCall(userId);
+  if (stillRinging(userId, id)) return;
   const timer = setTimeout(() => { lost.delete(userId); if (busy.get(userId) === id) dropCall(userId); }, GRACE_MS);
   timer.unref?.();
   lost.set(userId, { inst, timer });
+}
+// Вызываемый ещё не ответил: обрыв его связи разговора не касается. Свёрнутый телефон теряет соединение как раз тогда,
+// когда ему звонят, — вызов идёт свой срок, и открытое по уведомлению приложение его застаёт
+function stillRinging(userId, id) {
+  const c = calls.get(id);
+  if (c) return c.state === 'ringing' && c.calleeId === userId;
+  return !!(confs.get(id)?.pending.has(userId) || remoteConfs.get(id)?.pending.has(userId));
 }
 function onConnect(userId, inst) {
   const l = lost.get(userId);

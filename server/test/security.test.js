@@ -136,8 +136,7 @@ test('«видео» со ссылкой на другой файл сервер
 
 test('адрес из X-Forwarded-For принимается только от прокси на этой машине', () => {
   const proxyaddr = require('proxy-addr');
-  const { TRUST } = require('../src/netutil');
-  const trust = proxyaddr.compile(TRUST);
+  const { trust } = require('../src/netutil');
   const req = remote => ({ socket: { remoteAddress: remote }, headers: { 'x-forwarded-for': '6.6.6.6' } });
   assert.equal(proxyaddr(req('203.0.113.7'), trust), '203.0.113.7', 'чужой заголовок не меняет адрес');
   assert.equal(proxyaddr(req('127.0.0.1'), trust), '6.6.6.6', 'прокси на этой машине');

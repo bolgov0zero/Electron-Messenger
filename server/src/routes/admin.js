@@ -544,6 +544,41 @@ router.get('/clients/:connId/log', async (req, res) => {
   res.json({ text });
 });
 
+// ── Доверенные прокси ──
+// Менеджеру недоступно: доверенный прокси вправе называть любой адрес клиента
+const netutil = require('../netutil');
+function proxyState(req) {
+  const via = req.socket?.remoteAddress;
+  return {
+    ...netutil.info(),
+    // Как сервер видит того, кто сейчас смотрит: по этому и понятно, верно ли настроено
+    you: { via: netutil.plain(via), ip: netutil.plain(req.ip), proxied: !!req.headers['x-forwarded-for'], trusted: netutil.trust(via, 0) },
+  };
+}
+router.get('/proxy', (req, res) => res.json(proxyState(req)));
+router.put('/proxy', async (req, res) => {
+  if (netutil.fixed) return res.status(400).json({ error: 'Правило задано переменной TRUST_PROXY службы — измените её' });
+  const list = req.body?.list;
+  if (!Array.isArray(list) || list.length > 20) return res.status(400).json({ error: 'Нужен список не длиннее 20 адресов' });
+  const bad = list.find(x => typeof x !== 'string' || !netutil.checkEntry(x));
+  if (bad !== undefined) return res.status(400).json({ error: `«${String(bad).slice(0, 60)}» — не адрес и не подсеть (маска не короче /8)` });
+  const before = netutil.info().list;
+  const saved = netutil.setTrusted(list);
+  await dal.run('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', 'trusted_proxies', saved.join(','));
+  require('../ws').refreshClientIps();
+  // По записи на адрес: в аудит-логе действие названо словами, рядом — только адрес, чтобы он не обрезался в колонке.
+  // В журнале сервера — то же и что от этого меняется
+  for (const x of saved.filter(x => !before.includes(x))) {
+    logAudit(req, 'server', 'Добавлен доверенный прокси', x);
+    console.log(`[Прокси] добавлен доверенный прокси ${x} (@${req.user.username}): адреса клиентов за ним берутся из X-Forwarded-For`);
+  }
+  for (const x of before.filter(x => !saved.includes(x))) {
+    logAudit(req, 'server', 'Убран доверенный прокси', x);
+    console.log(`[Прокси] убран доверенный прокси ${x} (@${req.user.username}): клиенты за ним видны под адресом самого прокси`);
+  }
+  res.json(proxyState(req));
+});
+
 // ── Настройки ──
 router.get('/settings', async (req, res) => {
   const rows = await dal.all('SELECT key, value FROM settings');

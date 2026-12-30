@@ -120,3 +120,28 @@ test('обрыв связи не завершает звонок, если то�
   assert.ok(await until(async () => (await busy()) === null, 400), 'без метки — сразу');
   peer.close();
 });
+
+test('обрыв связи у того, кому звонят, вызов не сбрасывает: свёрнутый телефон застаёт его, открывшись', async () => {
+  const dina = await s.user('dina'), egor = await s.user('egor');
+  const chat = (await s.api(dina.token, 'POST', '/chats/direct', { user_id: egor.id })).body.id;
+  const open = (who, inst) => new Promise((resolve, reject) => {
+    const ws = new (require('ws'))(`${s.base.replace('http', 'ws')}/ws?token=${who.token}&inst=${inst}`);
+    ws.on('open', () => resolve(ws)); ws.on('error', reject);
+  });
+  const current = async () => (await s.api(egor.token, 'GET', '/calls/config')).body.current;
+  const caller = await open(dina, 'desk');
+  const asleep = await open(egor, 'phone1');
+  const started = (await s.api(dina.token, 'POST', '/calls/start', { chat_id: chat, video: true })).body;
+  const id = started.call_id;
+  assert.ok(id, JSON.stringify(started));
+  asleep.terminate();                 // система оборвала соединение уснувшего приложения
+  await sleep(900);                   // дольше срока на переподключение
+  const again = await open(egor, 'phone2');   // приложение запустилось заново по уведомлению
+  const call = await current();
+  assert.equal(call?.call_id, id, 'вызов ещё идёт');
+  assert.equal(call.incoming, true);
+  assert.equal(call.state, 'ringing');
+  await s.api(dina.token, 'POST', `/calls/${id}/end`);
+  assert.ok(!(await current()), 'звонивший отменил — вызова нет');
+  again.close(); caller.close();
+});

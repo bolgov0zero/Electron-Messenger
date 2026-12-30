@@ -2850,7 +2850,7 @@ function uxOsName(platform) {
   const p = String(platform || '');
   if (p === 'win32' || /^win/i.test(p)) return 'Windows';
   if (p === 'darwin' || /mac/i.test(p)) return 'macOS';
-  if (/iphone|ipad|ipod/i.test(p)) return 'iOS';
+  if (p === 'ios' || /iphone|ipad|ipod/i.test(p)) return 'iOS';
   if (/android|arm|aarch/i.test(p)) return 'Android';
   if (/linux/i.test(p)) return 'Linux';
   return '';
@@ -2873,7 +2873,7 @@ const uaAway = u => !u.banned && u.status === 'away';
 const uaDot = u => uaOnline(u) ? true : uaAway(u) ? 'away' : false;
 function uaDevices(u) {
   const name = c => c.version === 'web' ? (c.scope === 'pwa' || c.hostname === 'PWA' ? 'PWA' : 'Веб')
-    : c.version && c.version !== '—' ? `Electron ${c.version}` : 'Клиент';
+    : c.version && c.version !== '—' ? `${c.platform === 'ios' ? 'Приложение' : 'Electron'} ${c.version}` : 'Клиент';
   return [...new Set((u.clients || []).map(c => [name(c), uxOsName(c.platform)].filter(Boolean).join(' · ')))].join(', ');
 }
 function uaSeen(ts) {
@@ -3792,8 +3792,10 @@ const clNewest = list => list.filter(Boolean).reduce((a, b) => (!a || clGt(b, a)
 const clMain = () => (CL.managed ? CL.live : CL.latest);
 // До какой версии обновлять этот компьютер. Приложения, не умеющие брать обновления с сервера, видят только GitHub
 const clTarget = c => (CL.managed && c.updates ? clNewest([CL.live, c.channel === 'beta' ? CL.liveBeta : null]) : CL.latest);
-const clOutdated = c => !clIsWeb(c) && clGt(clTarget(c), c.clientVersion);
-const clCanGet = (c, v) => !clIsWeb(c) && clGt(v, c.clientVersion);
+// Приложение на iPhone ставится из ipa: обновить его отсюда нечем
+const clIsPhoneApp = c => c.osPlatform === 'ios';
+const clOutdated = c => !clIsWeb(c) && !clIsPhoneApp(c) && clGt(clTarget(c), c.clientVersion);
+const clCanGet = (c, v) => !clIsWeb(c) && !clIsPhoneApp(c) && clGt(v, c.clientVersion);
 // Откуда компьютер возьмёт обновление: с этого сервера — только если он раздаёт и приложение это умеет
 const clFromServer = c => !!(CL.managed && c.updates);
 function clSource(server, c) {
@@ -3844,6 +3846,7 @@ function clVersion(c) {
   }
   if (clIsWeb(c)) return '<span class="cl-ver web" title="Веб и PWA загружают свежую версию сами при открытии">обновляется сам</span>';
   if (!clVerOk(c.clientVersion)) return '<span class="cl-ver web">—</span>';
+  if (clIsPhoneApp(c)) return `<span class="cl-ver ok" title="Ставится на iPhone заново, с сервера не обновляется">${UX_I.check}${esc(c.clientVersion)}</span>`;
   const to = clTarget(c);
   if (clOutdated(c)) return `<span class="cl-ver old" title="Доступна ${esc(to)}">${UX_I.up}${esc(c.clientVersion)} <span class="to">→ ${esc(to)}</span></span>${clSource(clFromServer(c), c)}`;
   if (CL.managed && c.updates && to && clGt(c.clientVersion, to)) return `<span class="cl-ver ok">${UX_I.check}${esc(c.clientVersion)} <span class="up-tag wait" title="Новее той, что раздаётся всем">пробная</span></span>`;
@@ -3857,7 +3860,7 @@ function clActions(c) {
 // Адрес из локальной сети: частные диапазоны. Остальные считаем удалёнными
 const clIsLocal = ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|::1$|fe80:|f[cd])/i.test(String(ip || '').replace(/^::ffff:/i, ''));
 const clPlatName = c => clIsWeb(c) ? 'Браузер' : (uxOsName(c.osPlatform) || 'Другое');
-const CL_PLAT_COLOR = { Windows: 'var(--dv-c2)', macOS: 'var(--dv-c4)', Linux: 'var(--dv-c3)', 'Браузер': 'var(--dv-c1)' };
+const CL_PLAT_COLOR = { Windows: 'var(--dv-c2)', macOS: 'var(--dv-c4)', Linux: 'var(--dv-c3)', iOS: 'var(--dv-c5)', 'Браузер': 'var(--dv-c1)' };
 
 // Три плитки: подключено, версии Electron, платформы. Версии по порядку:
 // актуальная зелёная, ближайшая устаревшая жёлтая, дальше остальные цвета палитры
@@ -4947,6 +4950,8 @@ async function renderSettings() {
   SP.disk = overview?.storage?.disk || null;
   if (Array.isArray(users)) { allUsersCache = users; SP.online = users.filter(u => u.status === 'online' && !u.banned).length; }
   SP.audit = Array.isArray(audit) ? audit.filter(a => a.category === 'server') : [];
+  const net = await api('GET', '/api/admin/proxy').catch(() => null);
+  SP.net = net && !net.error ? net : null; SP.netErr = '';
   SP.db.info = dbInfo && !dbInfo.error ? dbInfo : null; SP.db.job = SP.db.info?.job || null;
   if (SP.db.job && (SP.db.job.state === 'running' || SP.db.job.state === 'restarting')) { SP.open.add('database'); spDbPoll(); }
   if (SP.db.info?.install && SP.db.info.install.state === 'running') { SP.open.add('database'); pgiResume(SP.db.info.install); }
@@ -5092,8 +5097,8 @@ function spTiles() {
   </div>`;
 }
 
-const SP_ORDER = ['messages', 'attachments', 'backups', 'database', 'calls', 'github', 'history'];
-const spAttn = k => k === 'github' ? !ST.gh.set : k === 'backups' ? stBackupOld() : k === 'database' ? SP.db.job?.state === 'failed' : false;
+const SP_ORDER = ['messages', 'attachments', 'backups', 'database', 'calls', 'network', 'github', 'history'];
+const spAttn = k => k === 'network' ? spProxyMissing().length > 0 : k === 'github' ? !ST.gh.set : k === 'backups' ? stBackupOld() : k === 'database' ? SP.db.job?.state === 'failed' : false;
 const spRow = (title, desc, ctl, extra = '', cls = '', kw = '') => spHit(title, desc, kw) ? `<div class="sp-r ${cls}"><div class="sp-l"><b>${title}</b>${desc ? `<span>${desc}</span>` : ''}${extra}</div><div class="sp-c">${ctl}</div></div>` : '';
 const spStepH = k => `<div class="sp-step"><button type="button" aria-label="Меньше" data-on-click="spStep" data-a-click="${esc(JSON.stringify([`${k}`, -1]))}">−</button><input id="sp-n-${k}" type="number" min="1" max="500" value="${spSv(k)}" aria-label="Размер в мегабайтах" data-on-input="spNum" data-a-input="${esc(JSON.stringify([`${k}`, "__value"]))}"><button type="button" aria-label="Больше" data-on-click="spStep" data-a-click="${esc(JSON.stringify([`${k}`, 1]))}">+</button><span class="u">МБ</span></div>`;
 const spTokH = (k, any) => `<div class="sp-tok">${spSv(k).map(x => `<span class="sp-tk">${esc(x)}<button type="button" aria-label="Убрать ${esc(x)}" data-on-click="spTokDel" data-a-click="${esc(JSON.stringify([`${k}`, `${esc(x)}`]))}">×</button></span>`).join('')}${!spSv(k).length && any ? `<span class="any">${any}</span>` : ''}<input id="sp-tok-${k}" placeholder="${spSv(k).length ? 'ещё…' : 'например, pdf'}" aria-label="Добавить формат" autocomplete="off" spellcheck="false" data-on-keydown="spTokKey" data-a-keydown="${esc(JSON.stringify(["__event", `${k}`]))}" data-on-input="__h82" data-a-input="${esc(JSON.stringify([k]))}"></div>`;
@@ -5405,6 +5410,42 @@ function spCalls() {
       cfg?.ready && pairsN !== null ? spLk('Посторонние серверы', pairsN + ' ' + uxPlural(pairsN, 'пара', 'пары', 'пар'), 'lkkExtOpen', '', 'ext', 'посторонние серверы пара ключей отозвать доступ копировать данные подключения', spLkI(SPI.users)) : '')
     + spGrp('Обслуживание', spLk('Установить на другой сервер', '', 'lkiOpen', '', 'inst', 'установить ssh сервер livekit caddy сертификат домен', spLkI(SPI.term)));
 }
+/* ── Сеть и прокси ── */
+// Прокси, через которые приходят запросы, но которым сервер не верит: сначала тот, через который зашли сейчас
+function spProxyMissing() {
+  const n = SP.net;
+  if (!n || n.fixed) return [];
+  const now = n.you.proxied && !n.you.trusted ? [n.you.via] : [];
+  return [...new Set([...now, ...n.seen])];
+}
+function spNetwork() {
+  const n = SP.net;
+  if (!n) return '';
+  const kw = 'прокси nginx адрес ip x-forwarded-for доверенные сеть';
+  const you = spRow('Ваш адрес', n.you.proxied ? `Каким его видит сервер. Запрос пришёл через ${esc(n.you.via)}` : 'Каким его видит сервер. Запрос пришёл напрямую, без прокси', `<span class="sp-v">${esc(n.you.ip || '—')}</span>`, '', '', kw);
+  if (n.fixed) return spRow('Доверенные прокси', `Правило задано переменной TRUST_PROXY службы: ${esc(n.fixed)}. Список здесь не действует`, '', '', '', kw) + you;
+  const missing = spProxyMissing().map(ip => spRow(`Прокси ${esc(ip)} не добавлен`, 'Через него приходят запросы, но сервер ему не верит: все, кто за ним, видны под его адресом',
+    `<button type="button" class="btn btn-primary btn-sm" data-on-click="spProxyAdd" data-a-click="${esc(JSON.stringify([ip]))}">Это наш прокси</button>`, '', 'wide', kw)).join('');
+  const chips = n.env.filter(x => x !== 'loopback').map(x => `<span class="sp-tk" title="Задан переменной TRUST_PROXY службы">${esc(x)}</span>`).join('')
+    + n.list.map(x => `<span class="sp-tk">${esc(x)}<button type="button" aria-label="Убрать ${esc(x)}" data-on-click="spProxyDel" data-a-click="${esc(JSON.stringify([x]))}">×</button></span>`).join('');
+  return missing + spRow('Доверенные прокси', 'Адрес или подсеть: 172.20.1.4 или 10.0.0.0/24. Enter добавляет',
+    `<div class="sp-tok">${chips}<input id="sp-proxy-n" placeholder="адрес прокси" aria-label="Адрес прокси" autocomplete="off" spellcheck="false" data-on-keydown="spProxyKey" data-a-keydown='["__event"]'></div>`,
+    SP.netErr ? `<em class="w">${esc(SP.netErr)}</em>` : '', 'wide', kw) + you;
+}
+async function spProxySave(list) {
+  const r = await api('PUT', '/api/admin/proxy', { list }).catch(() => null);
+  if (!r || r.error) { SP.netErr = r?.error || 'Не удалось сохранить'; return spRender('sp-proxy-n'); }
+  SP.net = r; SP.netErr = '';
+  toast('Список прокси сохранён', 'success');
+  spRender();
+}
+function spProxyAdd(value) {
+  const v = String(value || '').trim();
+  if (v) spProxySave([...SP.net.list, v]);
+}
+function spProxyDel(value) { spProxySave(SP.net.list.filter(x => x !== value)); }
+function spProxyKey(e) { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); spProxyAdd(e.target.value); } }
+
 /* окна раздела: сервер, сертификат, федерация */
 const LKQ = { open: false, k: '', msg: '', err: '', busy: '' };
 function lkqOpen(a) {
@@ -5792,7 +5833,7 @@ function spHistory() {
   if (!rows.length) return spHit('история изменений журнал') ? '<div class="rb-meta" style="padding:14px 4px">Изменений пока не было</div>' : '';
   return `${list.map(a => `<div class="sp-log"><span class="tm">${esc(uaSeen(a.created_at))}</span><span>${esc(a.title || a.action)}${a.target ? `: <span class="rb-meta">${esc(a.target)}</span>` : ''}</span><span class="rb-meta">${esc(a.actor_name || '')}</span></div>`).join('')}${rows.length > 5 ? `<div style="padding:10px 4px"><button type="button" class="sp-link" data-on-click="__h88">${SP.showLog ? 'Свернуть' : 'Показать всё · ' + rows.length}</button></div>` : ''}`;
 }
-const SP_BODY = { messages: spMessages, attachments: spAttachments, backups: spBackups, database: spDatabase, calls: spCalls, github: spGithub, history: spHistory };
+const SP_BODY = { messages: spMessages, attachments: spAttachments, backups: spBackups, database: spDatabase, calls: spCalls, network: spNetwork, github: spGithub, history: spHistory };
 function spSug2(text, btn, fn, arg) { return `<div class="sp-sg"><span>${text}</span><button type="button" class="btn btn-ghost btn-sm" data-on-click="${actName('click', fn)}" data-a-click="${esc(JSON.stringify([arg]))}" style="color:var(--c-primary)">${btn}</button></div>`; }
 const SP_SIDE = {
   messages: () => `<h5>Как это работает</h5><div class="st-ex" style="margin:0">${stEditExample()}</div><div class="st-cmp" style="margin-top:12px"><span>Для сравнения:</span><span>WhatsApp: <b>15 минут</b></span><span>Telegram: <b>48 часов</b></span></div>`,
@@ -5812,6 +5853,7 @@ const SP_SIDE = {
   github: () => `<h5>Лимит запросов в час</h5><div class="sp-lim"><div><span>без токена</span><i style="width:${ST.gh.set ? 2 : 100}%;background:${ST.gh.set ? 'var(--c-muted)' : 'var(--c-orange)'}"></i><b>60</b></div><div><span>с токеном</span><i style="width:100%;background:${ST.gh.set ? 'var(--c-green)' : 'var(--c-muted)'}"></i><b>5000</b></div></div><p class="sp-sd">Сейчас: <b>${ST.gh.set ? 'с токеном' : 'без токена'}</b>.${SP.rate && !SP.rate.error ? ` Потрачено <b>${SP.rate.used} из ${SP.rate.limit}</b>, остаток обнулится в ${hmClock(SP.rate.reset * 1000)}.` : ''} Проверка обновлений делает несколько запросов.</p>${ST.gh.set ? '' : spSug2('Задайте токен: лимит вырастет в 80 раз', 'К полю токена', 'spSug', 'gh')}`,
   database: () => spDbSide(),
   calls: () => spCallsSide(),
+  network: () => `<h5>Зачем это</h5><p class="sp-sd">Если перед сервером стоит nginx или другой прокси на <b>другой машине</b>, добавьте сюда его адрес. Тогда вместо адреса прокси будут видны настоящие: местные — местными, внешние — внешними.</p><p class="sp-sd">Прокси должен передавать заголовок, в том числе для WebSocket:</p><p class="sp-sd"><code>proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;</code></p><p class="sp-sd">Добавляйте только свои прокси: доверенный адрес вправе назвать любой адрес клиента. Прокси на этой же машине доверен сразу.</p>`,
   history: () => '',
 };
 function spQuickBtn(k) {
@@ -5821,6 +5863,13 @@ function spQuickBtn(k) {
 }
 function spSummary(k) {
   if (k === 'calls') { const c = SP.calls.cfg; return !c ? '—' : c.enabled ? 'включены' : c.ready ? 'выключены' : 'не настроены'; }
+  if (k === 'network') {
+    const n = SP.net; if (!n) return '—';
+    if (spProxyMissing().length) return `прокси ${spProxyMissing()[0]} не добавлен: все видны под его адресом`;
+    if (n.fixed) return `TRUST_PROXY = ${n.fixed}`;
+    const all = [...n.env.filter(x => x !== 'loopback'), ...n.list];
+    return all.length ? `прокси: ${all.join(', ')}` : 'доверен только прокси на этой машине';
+  }
   const last = ST.backups[0];
   if (k === 'messages') return `${stDur(spSv('edit'))} на правку`;
   if (k === 'attachments') return `картинки до ${spSv('imgMax')} МБ · видео до ${spSv('videoMax')} МБ · файлы до ${spSv('fileMax')} МБ · хранение ${spSv('life') ? spSv('life') + ' дн' : 'всегда'}`;
@@ -5834,8 +5883,9 @@ function spMini(k) {
   if (k === 'backups') return `<span class="sp-md" title="Копии за 14 дней">${Array.from({ length: 14 }, (_, i) => 13 - i).map(i => { const d = new Date(); d.setDate(d.getDate() - i); return `<i class="${ST.backups.some(b => new Date(b.created_at * 1000).toDateString() === d.toDateString()) ? 'have' : ''}"></i>`; }).join('')}</span>`;
   return '';
 }
-const SP_META = { messages: ['Сообщения', ST_I.msg], attachments: ['Вложения', ST_I.clip], backups: ['Резервные копии', ST_I.db], database: ['База данных', ST_I.db], calls: ['Звонки и голос', ST_I.phone], github: ['GitHub', ST_I.gh], history: ['История', ST_I.clock] };
+const SP_META = { messages: ['Сообщения', ST_I.msg], attachments: ['Вложения', ST_I.clip], backups: ['Резервные копии', ST_I.db], database: ['База данных', ST_I.db], calls: ['Звонки и голос', ST_I.phone], network: ['Сеть и прокси', ST_I.server], github: ['GitHub', ST_I.gh], history: ['История', ST_I.clock] };
 function spLastChange(k) {
+  if (k === 'network') return SP.audit.find(a => / доверенный прокси$/.test(a.action)) || null;
   const key = SP_AUDIT_KEY[k]; if (!key) return null;
   return SP.audit.find(a => a.action === 'Изменение настроек' && String(a.target || '').includes(key));
 }

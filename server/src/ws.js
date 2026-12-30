@@ -442,6 +442,8 @@ function setup(server) {
     const clientIp = netutil.clientIp(req) || '—';
     connMeta.set(connId, { ws, userId: user.id, username: user.username, displayName: user.display_name, hostname: '—', clientVersion: '—', osPlatform: '—', osRelease: '—', installScope: null, connectedAt: Date.now(), clientIp });
     ws._connId = connId;
+    // Откуда пришло соединение: чтобы пересчитать адрес, когда меняется список прокси
+    ws._from = { headers: { 'x-forwarded-for': req.headers['x-forwarded-for'] }, socket: { remoteAddress: req.socket.remoteAddress } };
 
     // Изменения переписки от одного соединения выполняются по очереди: иначе на PostgreSQL второе сообщение могло
     // записаться раньше первого, а пачка одинаковых — пройти проверки одновременно
@@ -971,6 +973,9 @@ function sendToConn(connId, payload) {
 function getConnCount() { return connMeta.size; }
 
 function getConnMeta(connId) { return connMeta.get(connId) || null; }
+function refreshClientIps() {
+  for (const m of connMeta.values()) if (m.ws._from) m.clientIp = netutil.clientIp(m.ws._from) || '—';
+}
 
 // Журнал приложения по запросу админа: приложение отвечает сообщением client_log с тем же номером
 const logWaiters = new Map();   // номер запроса -> { ws, done }
@@ -1009,4 +1014,4 @@ function kick(userId) {
   getConn(userId).forEach(ws => { ws._forced = true; try { ws.close(4001, 'guest_ended'); } catch {} });
 }
 
-module.exports = { hasFocusedMobile, setup, kick, dropSessions, kickDevice, finishMessage, getMessageWithStatus, setRemoteStatus, hasOpenConnection, onlineUserCount, getPins, broadcast, broadcastAll, sendTo, getStatus, getMobile, isConnected, getClients, sendToConn, getConnCount, getConnMeta, requestLog, initUpdateProgress, getUpdateProgress, clearUpdateProgress, getMessageWithStatus };
+module.exports = { refreshClientIps, hasFocusedMobile, setup, kick, dropSessions, kickDevice, finishMessage, getMessageWithStatus, setRemoteStatus, hasOpenConnection, onlineUserCount, getPins, broadcast, broadcastAll, sendTo, getStatus, getMobile, isConnected, getClients, sendToConn, getConnCount, getConnMeta, requestLog, initUpdateProgress, getUpdateProgress, clearUpdateProgress, getMessageWithStatus };
