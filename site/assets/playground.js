@@ -244,10 +244,11 @@ function pushBlock(server, client) {
 }
 
 /* ───────────── отрисовка ───────────── */
-const stage = $('#stage'), world = $('#world'), linksSvg = $('#links'), fxSvg = $('#fx');
+const stage = $('#stage'), layers = document.querySelectorAll('.layer'), linksSvg = $('#links'), fxSvg = $('#fx');   // linksSvg и fxSvg — группы внутри SVG
 const view = { x: 0, y: 0, k: 1 };
 const applyView = () => {
-  world.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
+  for (const l of layers) l.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
+  for (const g of [linksSvg, fxSvg]) g.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.k})`);
   stage.style.backgroundPosition = `${view.x}px ${view.y}px`;
   stage.style.backgroundSize = `${22 * view.k}px ${22 * view.k}px`;
 };

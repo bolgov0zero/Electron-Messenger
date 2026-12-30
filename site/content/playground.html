@@ -21,13 +21,11 @@
 
   <div class="main">
   <div class="stage" id="stage">
-    <div id="world">
-      <div id="zones"></div>
-      <svg id="links" aria-hidden="true"></svg>
-      <div id="nodes"></div>
-      <svg id="fx" aria-hidden="true"></svg>
-      <div id="bubbles" aria-live="polite"></div>
-    </div>
+    <div class="layer"><div id="zones"></div></div>
+    <svg class="wire" aria-hidden="true"><g id="links"></g></svg>
+    <div class="layer"><div id="nodes"></div></div>
+    <svg class="wire" aria-hidden="true"><g id="fx"></g></svg>
+    <div class="layer"><div id="bubbles" aria-live="polite"></div></div>
 
     <div class="empty-card" hidden><b>Соберите свою схему</b><span>Серверы, офисы, сервер звонков и люди</span><button type="button" id="empty-add">Добавить</button></div>
     <div class="hint">Правый щелчок по устройству: что отправить и кому. Устройства и офисы можно перетаскивать.</div>
