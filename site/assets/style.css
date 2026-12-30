@@ -289,15 +289,15 @@ footer .right{margin-left:auto}
 @media (max-width:940px){.side{max-height:none;overflow:visible;padding-right:0}}
 
 /* Electron Messenger: окна приложения без полосы заголовка, телефоны уже в рамках */
-.shot-win{display:block;width:100%;height:auto;filter:drop-shadow(0 26px 40px rgba(20,30,30,.26))}
-:root[data-theme=dark] .shot-win{filter:drop-shadow(0 26px 40px rgba(0,0,0,.55))}
+/* тень — box-shadow, а не filter: drop-shadow: фильтр моргал в такт курсору заголовка. Скругление повторяет углы на картинке */
+.shot-win{display:block;width:100%;height:auto;border-radius:.95% / 1.45%;box-shadow:var(--shadow-big)}
 .hero .shot-win{margin-top:54px}
 .phone-row{display:flex;justify-content:center;gap:34px;align-items:flex-start;flex-wrap:wrap}
 .phone-row figure{width:min(250px,44vw)}
-.phone-row img{display:block;width:100%;height:auto;filter:drop-shadow(0 22px 30px rgba(0,0,0,.28))}
+.phone-row img{display:block;width:100%;height:auto;border-radius:14.5% / 6.9%;box-shadow:var(--shadow-big)}
 .phone-row figure:nth-child(2){transform:translateY(24px)}
 .cmd.long code{white-space:pre}
-.hero .cmd.long{max-width:790px;font-size:13px}
+.hero .cmd.long{max-width:830px;font-size:13px}
 .row .term{white-space:pre-wrap}
 @media (max-width:600px){.phone-row figure:nth-child(2){transform:none}}
 /* на узком экране отступ .wrap не должен съедать верхний и нижний отступы этих страниц */
