@@ -1,12 +1,13 @@
 // Сайт проекта для GitHub Pages: главная, установка, документация, история версий и песочница связи.
 // Без сторонних пакетов. Сборка: node site/build.mjs — результат в site/dist.
-//   тексты статей       site/content/docs/*.md и index.json
+//   тексты статей       site/content/docs/*.md и index.json, схемы к ним — diagrams.mjs
 //   история версий      RELEASE_HISTORY.md из корня репозитория
 //   файлы для загрузки  последний релиз на GitHub (без сети — ссылки на страницу релизов)
 //   песочница связи     content/playground.html и assets/playground.{css,js}
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DIAGRAMS } from './diagrams.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
@@ -40,7 +41,7 @@ function inline(text, link) {
 
 const slugOf = t => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
 
-/** Заголовки, абзацы, списки, код, примечания и таблицы — того, что есть в статьях, достаточно. */
+/** Заголовки, абзацы, списки, код, примечания, таблицы и схемы — того, что есть в статьях, достаточно. */
 function markdown(source, link) {
   const lines = source.split(/\r?\n/);
   let html = '', para = [];
@@ -75,6 +76,10 @@ function markdown(source, link) {
         i++;
       }
       html += `<${tag}>${items.map(t => `<li>${inline(t, link)}</li>`).join('')}</${tag}>\n`;
+    } else if ((m = line.match(/^!\[([^\]]*)\]\(diagram:([a-z0-9-]+)\)$/))) {
+      flush();
+      if (!DIAGRAMS[m[2]]) throw new Error('нет схемы ' + m[2]);
+      html += `<figure class="diagram"><div class="scroll-x">${DIAGRAMS[m[2]](esc(m[1]))}</div><figcaption>${inline(m[1], link)}</figcaption></figure>\n`;
     } else if (line.startsWith('>')) {
       flush();
       const quote = [line.replace(/^>\s?/, '')];
@@ -362,6 +367,7 @@ flat.forEach((a, i) => {
     at: 'docs/' + a.slug, section: 'docs', title: `${a.title} · ${NAME}`, description: `${a.title}: документация ${NAME}.`,
     body: up => {
       const doc = markdown(source, to => {
+        if (to.startsWith('playground')) return `${up}playground/`;
         const m = to.match(/^([a-z0-9-]+)\.md(#.*)?$/);
         if (!m) return to;
         if (!known.has(m[1])) throw new Error(`${a.slug}.md ссылается на несуществующую статью ${m[1]}`);

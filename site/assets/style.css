@@ -307,3 +307,37 @@ footer .right{margin-left:auto}
   .log{padding-top:28px;padding-bottom:50px}
   .pill .more{display:none}
 }
+
+/* схемы статей (diagrams.mjs): цвета соединений те же, что в песочнице */
+.diagram{margin:20px 0 4px}
+.diagram .scroll-x{border:1px solid var(--border);border-radius:var(--r);background:var(--surface);padding:8px}
+.diagram figcaption{margin-top:8px;font-size:13px;color:var(--text3)}
+.dg{display:block;width:100%;min-width:560px;height:auto;font-family:var(--sans);--dg-tunnel:#6254d8;--dg-media:#d6336c;--dg-bad:#d03b2f;--dg-ok:#0e7a4f}
+:root[data-theme=dark] .dg{--dg-tunnel:#9d92ff;--dg-media:#ff6b9d;--dg-bad:#ff6f61;--dg-ok:#5bd9a3}
+.dg text{text-anchor:middle;dominant-baseline:central;font-size:12px;fill:var(--text2)}
+.dg .dg-title{font-size:14px;font-weight:600;fill:var(--text)}
+.dg .dg-sub{font-size:11.5px;fill:var(--text3)}
+.dg .dg-note{font-size:12.5px;fill:var(--text3)}
+.dg .dg-zl{text-anchor:start;font:600 10px var(--mono);letter-spacing:.1em;fill:var(--text3)}
+.dg-zone rect{fill:var(--bg2);stroke:var(--border-h);stroke-dasharray:5 5}
+.dg-box rect{fill:var(--surface);stroke:var(--border-hh);stroke-width:1.5}
+.dg-box.dg-server rect{stroke:var(--accent);stroke-width:2}
+.dg-box.dg-lk rect{stroke:var(--dg-media);stroke-width:1.8}
+.dg path{fill:none;stroke-linecap:round}
+.dg .dg-app{stroke:var(--accent);stroke-width:2.4}
+.dg .dg-tube-o{stroke:var(--dg-tunnel);stroke-width:13}
+.dg .dg-tube-i{stroke:var(--surface);stroke-width:9}
+.dg .dg-tube-c{stroke:var(--dg-tunnel);stroke-width:1.6;stroke-dasharray:4 8}
+.dg .dg-virt{stroke:var(--dg-tunnel);stroke-width:2.2;stroke-dasharray:4 7}
+.dg .dg-media{stroke:var(--dg-media);stroke-width:2.6;stroke-dasharray:2 7}
+.dg .dg-bad{stroke:var(--dg-bad);stroke-width:2;stroke-dasharray:6 6}
+.dg .dg-x{stroke:var(--dg-bad);stroke-width:2.6}
+.dg .dg-head{fill:var(--dg-tunnel);stroke:none}
+.dg-label rect{fill:var(--surface);stroke:var(--border-h)}
+.dg .dg-label text{font-size:11.5px}
+.dg .dg-label.dg-t text{fill:var(--dg-tunnel)}
+.dg .dg-label.dg-m text{fill:var(--dg-media)}
+.dg .dg-label.dg-ok text{fill:var(--dg-ok);font-weight:600}
+.dg .dg-label.dg-bad-l text{fill:var(--dg-bad);font-weight:600}
+.dg-step circle{fill:var(--accent)}
+.dg .dg-step text{fill:var(--accent-fg);font-weight:700}

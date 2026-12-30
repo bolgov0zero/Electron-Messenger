@@ -12,8 +12,14 @@
       { "slug": "iphone", "title": "Приложение для iPhone" }
     ] },
     { "icon": "globe", "title": "Общение", "articles": [
-      { "slug": "calls", "title": "Звонки" },
-      { "slug": "federation", "title": "Федерация и общие пространства" }
+      { "slug": "calls", "title": "Звонки" }
+    ] },
+    { "icon": "network", "title": "Федерация серверов", "articles": [
+      { "slug": "federation", "title": "Как соединить серверы" },
+      { "slug": "federation-chat", "title": "Переписка и группы" },
+      { "slug": "spaces", "title": "Общие пространства" },
+      { "slug": "federation-calls", "title": "Звонки между серверами" },
+      { "slug": "federation-faq", "title": "Вопросы и неполадки" }
     ] },
     { "icon": "server", "title": "Сервер", "articles": [
       { "slug": "manage", "title": "Управление и обновление" },

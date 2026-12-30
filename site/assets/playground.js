@@ -28,6 +28,7 @@ const cli = (id, type, name, server, x, y, open = true) => ({ id, type, name, se
 const zone = (id, name, x, y, w, h) => ({ id, name, x, y, w, h, net: true });
 
 const SCENES = {
+  blank: () => ({ zones: [], nodes: [], links: [], push: { x: 600, y: 90 } }),
   two: () => ({
     zones: [zone('z1', 'Офис «Север»', 20, 90, 500, 600)],
     nodes: [
@@ -236,7 +237,10 @@ function fit() {
   for (const z of S.zones) { xs.push(z.x, z.x + z.w); ys.push(z.y, z.y + z.h); }
   for (const n of S.nodes) { xs.push(n.x - 80, n.x + 80); ys.push(n.y - 60, n.y + 55); }
   if (hasPushNode()) { xs.push(S.push.x - 80, S.push.x + 80); ys.push(S.push.y - 40, S.push.y + 40); }
-  if (!xs.length) return;
+  if (!xs.length) {   // пустой лист: масштаб один к одному, рабочая середина по центру
+    view.k = 1; view.x = stage.clientWidth / 2 - 600; view.y = stage.clientHeight / 2 - 350;
+    return applyView();
+  }
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const W = stage.clientWidth, H = stage.clientHeight;
   view.k = clamp(Math.min((W - 24) / (x1 - x0), (H - 90) / (y1 - y0)), .3, 1.25);
@@ -383,7 +387,9 @@ function renderLinks() {
   chips.forEach(c => chip(...c));
   drawMedia();
 }
-function render() { renderZones(); renderNodes(); renderLinks(); renderInspector(); placeBubbles(); }
+const HINT = 'Правый щелчок по устройству: что отправить и кому. Устройства и офисы можно перетаскивать.';
+const HINT_EMPTY = 'Лист пуст. Добавьте сервер кнопкой сверху или правым щелчком по полю.';
+function render() { renderZones(); renderNodes(); renderLinks(); renderInspector(); placeBubbles(); $('.hint').textContent = S.nodes.length ? HINT : HINT_EMPTY; }
 function changed() { render(); save(); checkCalls(); flushPending(); }
 
 /* ───────────── время ───────────── */
@@ -679,6 +685,9 @@ const GROUP_MAX = 12;
 const callOf = id => calls.find(c => c.parts.has(id));
 const activeIn = c => [...c.parts].filter(([, p]) => p.state === 'active').map(([id]) => id);
 const hostable = (server, k) => !!k && server.share && k.mode !== 'lan' && (!zoneOf(k) || (zoneOf(k).net && k.exposed));
+// разрешить свой сервер звонков можно только прямому соседу: сквозной канал для переписки годится, для звонка — нет
+const direct = (a, b) => linked(a, b) && !linkInfo(a, b).broken;
+const ONLY_RELAY = 'серверы связаны только через соседа: свой сервер звонков разрешают лишь прямому соединению';
 const nameList = ids => ids.map(id => node(id)?.name).filter(Boolean).join(', ');
 
 /** Чей сервер звонков понесёт разговор двоих — те же правила, что на сервере чата. */
@@ -688,6 +697,7 @@ function pickLk(SA, SB) {
     return k ? { k, owner: SA } : { why: `${SA.name}: нет своего сервера звонков` };
   }
   if (!serverChain(SA.id, SB.id)) return { why: 'нет связи с сервером собеседника' };
+  if (!direct(SA.id, SB.id)) return { why: ONLY_RELAY };
   for (const owner of [SA, SB]) if (hostable(owner, node(owner.lk))) return { k: node(owner.lk), owner };
   return { why: 'ни у вас, ни у собеседника нет сервера звонков, доступного из интернета (wss://) и разрешённого другой стороне' };
 }
@@ -772,10 +782,9 @@ async function invite(c, id) {
   if (callOf(id)) why = 'занят в другом звонке';
   else if (!SB) why = 'не выбран сервер';
   else if (SB !== host) {
-    const remote = new Set([...c.parts.keys()].map(p => node(p)?.server).filter(s => s && s !== host.id));
     if (!serverChain(host.id, SB.id)) why = 'нет связи между серверами';
+    else if (!direct(host.id, SB.id)) why = ONLY_RELAY;
     else if (!hostable(host, k)) why = `сервер звонков (${host.name}) недоступен другому серверу: нужен wss:// из интернета и разрешение`;
-    else if (c.kind === 'conf' && remote.size && !remote.has(SB.id)) why = 'в звонок двоих, ставший общим, зовут только своих и людей сервера собеседника';
   }
   why = why || browserBlock(B, k) || ringBlock(B);
   if (why) { t.step(`${B.name} не подключится: ${why}`, { bad: true }); shake(id); toast(`${B.name}: ${why}`); return; }
@@ -816,7 +825,7 @@ function startCall(aId, ids) {
       if (whyB) return callFail(t, B.id, `собеседник не в сети: ${whyB}`);
     } else {
       // комната там, где живёт группа: у своего сервера, а если у него нет сервера звонков — у соседа
-      host = [SA, ...others.map(o => node(o.server))].find(s => s && node(s.lk) && (s === SA || (serverChain(SA.id, s.id) && hostable(s, node(s.lk)))));
+      host = [SA, ...others.map(o => node(o.server))].find(s => s && node(s.lk) && (s === SA || (direct(SA.id, s.id) && hostable(s, node(s.lk)))));
       if (!host) return callFail(t, A.id, 'ни у одного из серверов участников нет подходящего сервера звонков');
       k = node(host.lk);
       const why = browserBlock(A, k);
@@ -974,9 +983,10 @@ function reset(next) {
   emptyLog(); render(); fit(); save();
 }
 function freeSpot(x, y) {
-  const busy = p => S.nodes.some(n => Math.abs(n.x - p.x) < 150 && Math.abs(n.y - p.y) < 105);
+  // с запасом: рядом с сервером встаёт ещё и его прокси
+  const busy = p => S.nodes.some(n => Math.abs(n.x - p.x) < 250 && Math.abs(n.y - p.y) < 150);
   for (let r = 0; r < 12; r++) for (let a = 0; a < 8; a++) {
-    const p = { x: Math.round(x + Math.cos(a * Math.PI / 4) * r * 90), y: Math.round(y + Math.sin(a * Math.PI / 4) * r * 75) };
+    const p = { x: Math.round(x + Math.cos(a * Math.PI / 4) * r * 135), y: Math.round(y + Math.sin(a * Math.PI / 4) * r * 90) };
     if (!busy(p)) return p;
   }
   return { x, y };
@@ -997,7 +1007,9 @@ function add(type, at, serverId) {
   const nearest = () => nodesOf('server').sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
   if (type === 'server') {
     n = srv(uid('s'), pickName(['Сервер «Кедр»', 'Сервер «Маяк»', 'Сервер «Орбита»', 'Сервер «Гранит»'], used), p.x, p.y);
-    toast('Сервер добавлен. Чтобы люди с него переписывались с другими, нажмите по нему правой кнопкой → «Соединить с сервером».');
+    for (const c of S.nodes) if (isClient(c) && !node(c.server)) c.server = n.id;
+    if (!nodesOf('server').length) n.lk = nodesOf('lk')[0]?.id || null;
+    if (nodesOf('server').length) toast('Сервер добавлен. Чтобы люди с него переписывались с другими, нажмите по нему правой кнопкой → «Соединить с сервером».');
   } else if (type === 'lk') {
     n = lkn(uid('k'), p.x, p.y);
     const owner = node(serverId) || nodesOf('server').find(s => !node(s.lk)) || nearest();
