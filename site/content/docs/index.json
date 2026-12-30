@@ -11,14 +11,19 @@
       { "slug": "mobile", "title": "Телефон и браузер" },
       { "slug": "iphone", "title": "Приложение для iPhone" }
     ] },
-    { "icon": "globe", "title": "Общение", "articles": [
-      { "slug": "calls", "title": "Звонки" }
+    { "icon": "globe", "title": "Звонки", "articles": [
+      { "slug": "calls", "title": "Что умеют звонки" },
+      { "slug": "calls-server", "title": "Сервер звонков" },
+      { "slug": "federation-calls", "title": "Звонки между серверами" },
+      { "slug": "calls-faq", "title": "Вопросы и неполадки" }
+    ] },
+    { "icon": "boxes", "title": "Пространства", "articles": [
+      { "slug": "spaces-basics", "title": "Кто кого видит" },
+      { "slug": "spaces", "title": "Общие пространства" }
     ] },
     { "icon": "network", "title": "Федерация серверов", "articles": [
       { "slug": "federation", "title": "Как соединить серверы" },
       { "slug": "federation-chat", "title": "Переписка и группы" },
-      { "slug": "spaces", "title": "Общие пространства" },
-      { "slug": "federation-calls", "title": "Звонки между серверами" },
       { "slug": "federation-faq", "title": "Вопросы и неполадки" }
     ] },
     { "icon": "server", "title": "Сервер", "articles": [

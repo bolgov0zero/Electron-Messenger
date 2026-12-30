@@ -7,16 +7,6 @@
       <button data-s="chain">Три филиала</button>
       <button data-s="blank">Чистый лист</button>
     </div>
-    <div class="adds" aria-label="Добавить на схему">
-      <span class="lbl">Добавить</span>
-      <button data-add="server">Сервер</button>
-      <button data-add="lk">Сервер звонков</button>
-      <button data-add="zone">Офис</button>
-      <i></i>
-      <button data-add="desktop">Компьютер</button>
-      <button data-add="web">Браузер</button>
-      <button data-add="phone">Телефон</button>
-    </div>
     <div class="play">
       <button id="pause" aria-pressed="false">Пауза</button>
       <div class="seg" id="speed" role="group" aria-label="Скорость">
@@ -24,6 +14,8 @@
         <button data-v="1" class="on">Обычно</button>
         <button data-v="2.2">Быстро</button>
       </div>
+      <button type="button" class="tbtn" id="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 1c0 1.7-2.5 2-2.5 3.8M12 17.4h.01"/></svg>Обозначения</button>
+      <button type="button" class="tbtn" id="side" aria-pressed="true" title="Показать или скрыть панель справа"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg>Панель</button>
     </div>
   </div>
 
@@ -37,6 +29,7 @@
       <div id="bubbles" aria-live="polite"></div>
     </div>
 
+    <div class="empty-card" hidden><b>Соберите свою схему</b><span>Серверы, офисы, сервер звонков и люди</span><button type="button" id="empty-add">Добавить</button></div>
     <div class="hint">Правый щелчок по устройству: что отправить и кому. Устройства и офисы можно перетаскивать.</div>
 
     <div class="zoom">
@@ -50,15 +43,6 @@
     <div class="toast" id="toast" role="status" hidden></div>
   </div>
 
-  <ul class="legend" aria-label="Обозначения">
-    <li title="HTTPS / WSS, шифрует прокси"><svg viewBox="0 0 46 16" aria-hidden="true"><path class="l-tls" d="M2 8H44"/></svg><span><b>Обычное соединение</b>HTTPS / WSS, шифрует прокси</span></li>
-    <li title="HTTP / WS"><svg viewBox="0 0 46 16" aria-hidden="true"><path class="l-open" d="M2 8H44"/></svg><span><b>Без шифрования</b>HTTP / WS</span></li>
-    <li title="между серверами, своё шифрование"><svg viewBox="0 0 46 16" aria-hidden="true"><path class="l-tube-o" d="M7 8H39"/><path class="l-tube-i" d="M7 8H39"/><path class="l-tube-c" d="M7 8H39"/></svg><span><b>Туннель</b>между серверами, своё шифрование</span></li>
-    <li title="WebRTC, у каждого звонка свой цвет"><svg viewBox="0 0 46 16" aria-hidden="true"><path class="l-media" d="M2 8H44"/></svg><span><b>Звук и видео</b>WebRTC, у каждого звонка свой цвет</span></li>
-    <li title="через Apple или Google"><svg viewBox="0 0 46 16" aria-hidden="true"><path class="l-push" d="M2 8H44"/></svg><span><b>Уведомление</b>через Apple или Google</span></li>
-    <li title="причина — в свойствах"><svg viewBox="0 0 46 16" aria-hidden="true"><path class="l-bad" d="M2 8H44"/><path class="l-x" d="M19 4l8 8M27 4l-8 8"/></svg><span><b>Нет связи</b>причина — в свойствах</span></li>
-    <li title="выход или проброшенный порт"><svg viewBox="0 0 46 16" aria-hidden="true"><circle class="l-gate" cx="23" cy="8" r="7"/><path class="l-gate-in" d="M19 8h8M24 5l3 3-3 3"/></svg><span><b>Роутер офиса</b>выход или проброшенный порт</span></li>
-  </ul>
   </div>
 
   <aside class="pg-side">
@@ -70,3 +54,25 @@
   </aside>
 </div>
 <div id="menu" role="menu" hidden></div>
+<div class="modal" id="legend" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="legend-title">
+    <div class="modal-head"><h2 id="legend-title">Обозначения</h2><button type="button" class="close" aria-label="Закрыть">✕</button></div>
+    <ul class="legend">
+    <li title="HTTPS / WSS, шифрует прокси"><svg viewBox="0 0 46 16" aria-hidden="true"><path class="l-tls" d="M2 8H44"/></svg><span><b>Обычное соединение</b>HTTPS / WSS, шифрует прокси</span></li>
+    <li title="HTTP / WS"><svg viewBox="0 0 46 16" aria-hidden="true"><path class="l-open" d="M2 8H44"/></svg><span><b>Без шифрования</b>HTTP / WS</span></li>
+    <li title="между серверами, своё шифрование"><svg viewBox="0 0 46 16" aria-hidden="true"><path class="l-tube-o" d="M7 8H39"/><path class="l-tube-i" d="M7 8H39"/><path class="l-tube-c" d="M7 8H39"/></svg><span><b>Туннель</b>между серверами, своё шифрование</span></li>
+    <li title="WebRTC, у каждого звонка свой цвет"><svg viewBox="0 0 46 16" aria-hidden="true"><path class="l-media" d="M2 8H44"/></svg><span><b>Звук и видео</b>WebRTC, у каждого звонка свой цвет</span></li>
+    <li title="через Apple или Google"><svg viewBox="0 0 46 16" aria-hidden="true"><path class="l-push" d="M2 8H44"/></svg><span><b>Уведомление</b>через Apple или Google</span></li>
+    <li title="причина — в свойствах"><svg viewBox="0 0 46 16" aria-hidden="true"><path class="l-bad" d="M2 8H44"/><path class="l-x" d="M19 4l8 8M27 4l-8 8"/></svg><span><b>Нет связи</b>причина — в свойствах</span></li>
+    <li title="выход или проброшенный порт"><svg viewBox="0 0 46 16" aria-hidden="true"><circle class="l-gate" cx="23" cy="8" r="7"/><path class="l-gate-in" d="M19 8h8M24 5l3 3-3 3"/></svg><span><b>Роутер офиса</b>выход или проброшенный порт</span></li>
+    </ul>
+    <h3>Как пользоваться</h3>
+    <dl class="how">
+      <dt>Правый щелчок по устройству</dt><dd>отправить сообщение или файл, позвонить одному или группе</dd>
+      <dt>Правый щелчок по серверу</dt><dd>добавить людей, соединить серверы, настроить звонки и сеть</dd>
+      <dt>Правый щелчок по полю или офису</dt><dd>добавить сервер, сервер звонков, офис или человека</dd>
+      <dt>Перетаскивание</dt><dd>занесли устройство в офис или вынесли — связь пересчитывается</dd>
+      <dt>Колесо мыши</dt><dd>масштаб; фон двигается перетаскиванием</dd>
+    </dl>
+  </div>
+</div>

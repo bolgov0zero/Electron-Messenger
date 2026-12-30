@@ -16,8 +16,23 @@ const ICON = {
   desktop: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16v4"/>',
   web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="3"/><path d="M10.5 18.5h3"/>',
+  msg: '<path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/><path d="M8.5 10.5h8M8.5 14h5"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  video: '<rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5 21.5 7v10l-6-3.5"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.4A6.5 6.5 0 0 1 21.5 20"/>',
+  hangup: '<path d="M3 14c5-5 13-5 18 0l-2.2 2.6-3.6-1.6v-2.6a12 12 0 0 0-6.4 0V15l-3.6 1.6Z"/>',
+  power: '<path d="M12 3v9"/><path d="M6.6 7.4a8 8 0 1 0 10.8 0"/>',
+  link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3A4.5 4.5 0 0 0 11 19.4l1.2-1.2"/>',
+  shield: '<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8 7.5 9.5 4.3-1.5 7.5-4.9 7.5-9.5V6Z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
+  office: '<path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2.5 21h19M8 7h4M8 11h4M8 15h4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/>',
+  check: '<path d="m4 12.5 5 5L20 6.5"/>',
+  chev: '<path d="m9 6 6 6-6 6"/>',
+  back: '<path d="m15 6-6 6 6 6"/>',
 };
-const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
+const svgIcon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 const KIND = { desktop: 'компьютер', web: 'браузер', phone: 'телефон' };
 const isClient = n => !!n && n.type in KIND;
 
@@ -272,7 +287,7 @@ function renderNodes() {
   nodeEls.clear();
   for (const n of S.nodes) {
     const d = el('div', `pg-node ${n.type}${selected === n.id ? ' sel' : ''}${isClient(n) && !n.open ? ' sleep' : ''}`,
-      `${icon(n.type)}<b>${esc(n.name)}</b><small>${esc(nodeSub(n))}</small>`);
+      `${svgIcon(n.type)}<b>${esc(n.name)}</b><small>${esc(nodeSub(n))}</small>`);
     d.dataset.id = n.id;
     d.tabIndex = 0;
     d.setAttribute('role', 'button');
@@ -391,9 +406,9 @@ function renderLinks() {
   chips.forEach(c => chip(...c));
   drawMedia();
 }
-const HINT = 'Правый щелчок по устройству: что отправить и кому. Устройства и офисы можно перетаскивать.';
-const HINT_EMPTY = 'Лист пуст. Добавьте сервер кнопкой сверху или правым щелчком по полю.';
-function render() { renderZones(); renderNodes(); renderLinks(); renderInspector(); placeBubbles(); $('.hint').textContent = S.nodes.length ? HINT : HINT_EMPTY; }
+const HINT = 'Правый щелчок: по устройству — отправить или позвонить, по полю — добавить. Всё можно перетаскивать.';
+const HINT_EMPTY = 'Лист пуст. Правый щелчок по полю (на телефоне — долгое нажатие) добавляет серверы, офисы и людей.';
+function render() { renderZones(); renderNodes(); renderLinks(); renderInspector(); placeBubbles(); $('.hint').textContent = S.nodes.length ? HINT : HINT_EMPTY; $('.empty-card').hidden = !!(S.nodes.length || S.zones.length); }
 function changed() { render(); save(); checkCalls(); flushPending(); }
 
 /* ───────────── время ───────────── */
@@ -515,6 +530,7 @@ function trip(title, style = 'tls') {
   const box = el('article', 'trip', `<h4><i style="background:${COLOR[style]}"></i>${esc(title)}</h4><ol></ol>`);
   log.prepend(box);
   log.scrollTop = 0;
+  if ($('.pg').classList.contains('no-side')) $('#side').classList.add('has-new');
   while (log.children.length > 8) log.lastChild.remove();
   const ol = box.querySelector('ol');
   return {
@@ -958,15 +974,11 @@ function renderCallbar() {
     c.time = row.querySelector('b');
     row.querySelector('.more').onclick = e => {
       const r = e.currentTarget.getBoundingClientRect();
-      openMenu(r.left, r.top - 8, '<b>Добавить в звонок</b>кого позвать', inviteItems(c));
+      openMenu(r.left, r.top - 8, invitePage(c));
     };
     row.querySelector('.end').onclick = () => endCall(c);
     bar.appendChild(row);
   }
-}
-function inviteItems(c) {
-  const list = S.nodes.filter(n => isClient(n) && !c.parts.has(n.id)).map(n => ({ label: n.name, sub: callOf(n.id) ? 'занят в другом звонке' : `${KIND[n.type]} · ${node(n.server)?.name || 'без сервера'}`, disabled: !!callOf(n.id), action: () => addToCall(c, n.id) }));
-  return list.length ? list : [{ label: 'Все уже в звонке', disabled: true }];
 }
 function checkCalls() {
   for (const c of [...calls]) {
@@ -1048,159 +1060,241 @@ function remove(id) {
 const toggleLink = (a, b) => { if (linked(a, b)) S.links = S.links.filter(([x, y]) => !((x === a && y === b) || (x === b && y === a))); else S.links.push([a, b]); changed(); };
 
 /* ───────────── меню ───────────── */
+/* Одно окошко со страницами: внутрь — по строке со стрелкой, назад — кнопкой сверху или Esc. Страница — функция,
+   поэтому после переключателя она перерисовывается с новым состоянием. На узком экране окошко выезжает снизу. */
 const menuBox = $('#menu');
-let menuFrom = null;
-function closeMenu() { if (menuBox.hidden) return; menuBox.hidden = true; menuBox.textContent = ''; menuFrom?.focus?.({ preventScroll: true }); menuFrom = null; }
-function openMenu(x, y, head, items) {
-  closeMenu();
-  menuFrom = document.activeElement;
-  menuBox.hidden = false;
-  const build = (list, level, headHtml) => {
-    while (menuBox.children.length > level) menuBox.lastChild.remove();
-    const pop = el('div', 'pop', headHtml ? `<div class="pg-head">${headHtml}</div>` : '');
-    for (const it of list) {
-      if (it === '-') { pop.appendChild(el('hr')); continue; }
-      const b = el('button', it.danger ? 'danger' : '');
-      const val = v => (typeof v === 'function' ? v() : v);
-      b.refresh = () => {
-        const on = val(it.check);
-        b.innerHTML = `<span class="t">${esc(val(it.label))}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span><span class="mark">${it.children ? '›' : on ? '✓' : ''}</span>`;
-        if (val(it.disabled)) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
-      };
-      b.refresh();
-      b.setAttribute('role', 'menuitem');
-      const openSub = focus => {
-        if (b.classList.contains('open') && !focus) return;
-        pop.querySelectorAll('.open').forEach(o => o.classList.remove('open'));
-        b.classList.add('open');
-        const sub = build(it.children, level + 1);
-        const r = b.getBoundingClientRect(), p = pop.getBoundingClientRect();
-        const w = sub.offsetWidth, h = sub.offsetHeight;
-        sub.style.left = (p.right + w + 6 < innerWidth ? p.right + 4 : Math.max(8, p.left - w - 4)) + 'px';
-        sub.style.top = clamp(r.top - 6, 8, Math.max(8, innerHeight - h - 8)) + 'px';
-        if (focus) sub.querySelector('button')?.focus();
-      };
-      b.addEventListener('pointerenter', e => {
-        if (e.pointerType === 'touch') return;
-        if (it.children && !val(it.disabled)) openSub();
-        else { while (menuBox.children.length > level + 1) menuBox.lastChild.remove(); pop.querySelectorAll('.open').forEach(o => o.classList.remove('open')); }
-      });
-      b.addEventListener('click', e => {
-        if (val(it.disabled)) return;
-        if (it.children) return openSub(e.detail === 0);
-        if (it.keep) { it.action(); pop.querySelectorAll('button').forEach(x => x.refresh()); b.focus(); return; }
-        closeMenu();
-        it.action();
-      });
-      pop.appendChild(b);
-    }
-    menuBox.appendChild(pop);
-    return pop;
-  };
-  const pop = build(items, 0, head);
-  pop.style.left = clamp(x, 8, Math.max(8, innerWidth - pop.offsetWidth - 8)) + 'px';
-  pop.style.top = clamp(y, 8, Math.max(8, innerHeight - pop.offsetHeight - 8)) + 'px';
-  pop.querySelector('button')?.focus({ preventScroll: true });
+let menu = null;
+
+const tiles = list => ({ t: 'tiles', list });
+const sec = text => ({ t: 'sec', text });
+const row = o => ({ t: 'row', ...o });
+const SEP = { t: 'sep' };
+const main = o => ({ t: 'main', ...o });
+
+function closeMenu() {
+  if (!menu) return;
+  const from = menu.from;
+  menu = null;
+  menuBox.hidden = true;
+  menuBox.textContent = '';
+  from?.focus?.({ preventScroll: true });
 }
-addEventListener('pointerdown', e => { if (!menuBox.contains(e.target)) closeMenu(); }, true);
+function openMenu(x, y, page) {
+  closeMenu();
+  menu = { x, y, stack: [page], from: document.activeElement };
+  menuBox.hidden = false;
+  drawMenu();
+}
+function drawMenu(focusAt = 0) {
+  const page = menu.stack[menu.stack.length - 1]();
+  if (!page) return closeMenu();
+  const scroll = menuBox.querySelector('.pop-body')?.scrollTop || 0;
+  const pop = el('div', 'pop');
+  pop.setAttribute('role', 'menu');
+  const head = el('div', 'pop-top');
+  if (menu.stack.length > 1) {
+    const back = el('button', 'back', svgIcon('back'));
+    back.setAttribute('aria-label', 'Назад');
+    back.onclick = () => { menu.stack.pop(); drawMenu(); };
+    head.appendChild(back);
+  }
+  if (page.icon) head.appendChild(el('span', `ava ${page.tone || ''}`, svgIcon(page.icon)));
+  head.appendChild(el('div', 'ttl', `<b>${esc(page.title)}</b>${page.sub ? `<small>${esc(page.sub)}</small>` : ''}`));
+  pop.appendChild(head);
+  const body = el('div', 'pop-body');
+  pop.appendChild(body);
+
+  const press = it => {
+    if (it.off) return;
+    if (it.go) { menu.stack.push(it.go); return drawMenu(); }
+    if (it.keep) {
+      const at = [...menuBox.querySelectorAll('.pop-body button')].indexOf(document.activeElement);
+      it.run();
+      return menu && drawMenu(at);
+    }
+    closeMenu();
+    it.run();
+  };
+  const button = (it, cls, html) => {
+    const b = el('button', cls, html);
+    b.setAttribute('role', it.toggle !== undefined ? 'menuitemcheckbox' : 'menuitem');
+    if (it.toggle !== undefined) b.setAttribute('aria-checked', String(!!it.toggle));
+    if (it.check !== undefined) b.setAttribute('aria-pressed', String(!!it.check));
+    if (it.off) b.setAttribute('aria-disabled', 'true');
+    if (it.go) b.dataset.go = '1';
+    b.onclick = () => press(it);
+    return b;
+  };
+  for (const it of page.items) {
+    if (it.t === 'sep') body.appendChild(el('hr'));
+    else if (it.t === 'sec') body.appendChild(el('div', 'sec', esc(it.text)));
+    else if (it.t === 'main') body.appendChild(button(it, 'main-btn', esc(it.label)));
+    else if (it.t === 'tiles') {
+      const grid = el('div', 'tiles');
+      for (const t of it.list) {
+        const b = button(t, 'tile' + (t.tone ? ' ' + t.tone : ''), `${svgIcon(t.icon)}<span>${esc(t.label)}</span>`);
+        if (t.hint) b.title = t.hint;
+        grid.appendChild(b);
+      }
+      body.appendChild(grid);
+    } else {
+      const lead = it.avatar ? `<span class="ava client">${esc([...it.avatar[0]][0] || '')}<i class="ava-kind">${svgIcon(it.avatar[1])}</i></span>` : it.icon ? `<span class="ico">${svgIcon(it.icon)}</span>` : '';
+      const tail = it.toggle !== undefined ? '<i class="sw"></i>' : it.check !== undefined ? '<i class="box"></i>' : it.radio !== undefined ? `<i class="rad${it.radio ? ' on' : ''}"></i>` : it.go ? `<i class="chev">${svgIcon('chev')}</i>` : '';
+      body.appendChild(button(it, `mrow${it.danger ? ' danger' : ''}`, `${lead}<span class="t">${esc(it.label)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${it.dot ? `<i class="st ${it.dot}"></i>` : ''}${tail}`));
+    }
+  }
+  menuBox.replaceChildren(pop);
+  body.scrollTop = scroll;
+  if (matchMedia('(max-width:700px)').matches) pop.classList.add('sheet');
+  else {
+    pop.style.left = clamp(menu.x, 8, Math.max(8, innerWidth - pop.offsetWidth - 8)) + 'px';
+    pop.style.top = clamp(menu.y, 8, Math.max(8, innerHeight - pop.offsetHeight - 8)) + 'px';
+  }
+  const list = [...body.querySelectorAll('button')];
+  (list[focusAt] || list[0] || head.querySelector('button'))?.focus({ preventScroll: true });
+}
+addEventListener('pointerdown', e => { if (menu && !menuBox.contains(e.target)) closeMenu(); }, true);
 addEventListener('keydown', e => {
-  if (menuBox.hidden) return;
-  if (e.key === 'Escape') { e.preventDefault(); closeMenu(); return; }
-  const pop = document.activeElement?.closest?.('.pop');
-  if (!pop) return;
-  const btns = [...pop.querySelectorAll('button')], i = btns.indexOf(document.activeElement);
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); btns[(i + (e.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length]?.focus(); }
-  else if (e.key === 'ArrowRight') { e.preventDefault(); document.activeElement.click(); }
-  else if (e.key === 'ArrowLeft' && menuBox.children.length > 1) { e.preventDefault(); pop.remove(); menuBox.lastChild.querySelector('.open')?.focus(); }
+  if (!menu) return;
+  const back = () => { if (menu.stack.length > 1) { menu.stack.pop(); drawMenu(); } else closeMenu(); };
+  if (e.key === 'Escape') { e.preventDefault(); return back(); }
+  if (!menuBox.contains(document.activeElement)) return;
+  const list = [...menuBox.querySelectorAll('button:not(.back)')], i = list.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); list[(i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus(); }
+  else if (e.key === 'ArrowRight' && document.activeElement.dataset.go) { e.preventDefault(); document.activeElement.click(); }
+  else if (e.key === 'ArrowLeft' && menu.stack.length > 1) { e.preventDefault(); back(); }
 });
 
+/* ── страницы меню ── */
 const where = c => (zoneOf(c) ? zoneOf(c).name : 'интернет');
-function recipients(kind, A) {
-  const list = S.nodes.filter(n => isClient(n) && n.id !== A.id).map(B => {
-    const other = kind === 'secret' && B.server !== A.server;
-    return {
-      label: B.name,
-      sub: other ? 'секретные чаты — внутри одного сервера' : `${KIND[B.type]} · ${node(B.server)?.name || 'без сервера'} · ${kind === 'call' && callOf(B.id) ? 'занят' : clientBlock(B) ? 'нет связи' : B.open ? where(B) : 'закрыто'}`,
-      disabled: other,
-      action: () => (kind === 'call' ? startCall(A.id, [B.id]) : send(kind, A.id, B.id)),
-    };
-  });
-  if (!list.length) return [{ label: 'Некому: добавьте ещё одного клиента', disabled: true }];
-  if (kind === 'text' || kind === 'file') list.push('-', { label: 'Всем в общей группе', sub: `клиентов на схеме: ${list.length}`, action: () => send(kind, A.id, 'all') });
-  return list;
-}
-function groupItems(A) {
-  const others = S.nodes.filter(n => isClient(n) && n.id !== A.id), picked = new Set();
-  if (others.length < 2) return [{ label: 'Нужно хотя бы двое собеседников', disabled: true }];
-  return [
-    ...others.map(B => ({ label: B.name, sub: callOf(B.id) ? 'занят в другом звонке' : `${KIND[B.type]} · ${node(B.server)?.name || 'без сервера'}`, keep: true, check: () => picked.has(B.id), action: () => (picked.has(B.id) ? picked.delete(B.id) : picked.add(B.id)) })),
-    '-',
-    { label: 'Отметить всех свободных', keep: true, action: () => others.filter(B => !callOf(B.id)).forEach(B => picked.add(B.id)) },
-    { label: () => (picked.size < 2 ? 'Отметьте двоих или больше' : `Позвонить: ${picked.size}`), disabled: () => picked.size < 2, action: () => startCall(A.id, [...picked]) },
-  ];
-}
-function callItems(A) {
-  const c = callOf(A.id);
-  if (c) return [
-    { label: 'Добавить в звонок', children: inviteItems(c) },
-    { label: c.kind === 'direct' ? 'Завершить звонок' : 'Выйти из звонка', sub: c.kind === 'direct' ? undefined : 'остальные продолжат', action: () => leaveCall(c, A.id) },
-  ];
-  return [
-    { label: 'Видеозвонок', children: recipients('call', A) },
-    { label: 'Групповой звонок', children: groupItems(A) },
-    ...(calls.length ? [{ label: 'Присоединить к идущему', children: calls.map(q => ({ label: nameList([...q.parts.keys()]), sub: q.kind === 'direct' ? 'звонок двоих' : 'групповой', action: () => addToCall(q, A.id) })) }] : []),
-  ];
-}
-function sendItems(A) {
-  return [
-    { label: 'Сообщение', children: recipients('text', A) },
-    { label: 'Файл', children: recipients('file', A) },
-    { label: 'Секретное сообщение', sub: A.type === 'desktop' ? 'сквозное шифрование' : 'начинается в приложении на компьютере', disabled: A.type !== 'desktop', children: recipients('secret', A) },
-    ...callItems(A),
-  ];
-}
-function nodeMenu(n, x, y) {
-  select(n.id);
-  const z = zoneOf(n);
-  const exposed = z ? [{ label: 'Открыт из интернета', sub: 'проброс порта на роутере', check: n.exposed, action: () => { n.exposed = !n.exposed; changed(); } }] : [];
-  const del = { label: 'Удалить со схемы', danger: true, action: () => remove(n.id) };
-  let head, items;
-  if (isClient(n)) {
-    head = `<b>${esc(n.name)}</b>${KIND[n.type]} · ${esc(node(n.server)?.name || 'без сервера')} · ${esc(where(n))}`;
-    items = [...sendItems(n), '-',
-      { label: 'Приложение открыто', check: n.open, action: () => { n.open = !n.open; changed(); } },
-      { label: 'Учётная запись на сервере', children: nodesOf('server').map(s => ({ label: s.name, check: n.server === s.id, action: () => { n.server = s.id; changed(); } })) },
-      '-', del];
-  } else if (n.type === 'server') {
-    head = `<b>${esc(n.name)}</b>${esc(nodeSub(n))}`;
-    const others = nodesOf('server').filter(s => s.id !== n.id);
-    items = [
-      { label: 'Добавить клиента', children: Object.keys(KIND).map(k => ({ label: k === 'desktop' ? 'Компьютер' : k === 'web' ? 'Браузер' : 'Телефон', action: () => add(k, null, n.id) })) },
-      { label: 'Соединить с сервером', children: others.length ? others.map(s => ({ label: s.name, sub: linked(n.id, s.id) ? 'туннель есть: щелчок разорвёт' : 'создать туннель /fed', check: linked(n.id, s.id), action: () => toggleLink(n.id, s.id) })) : [{ label: 'Других серверов нет', disabled: true }] },
-      { label: 'Сервер звонков', children: [...nodesOf('lk').map((k, i) => ({ label: `${k.name} ${nodesOf('lk').length > 1 ? i + 1 : ''}`.trim(), sub: nodeSub(k), check: n.lk === k.id, action: () => { n.lk = k.id; changed(); } })), { label: 'Без своего', check: !node(n.lk), action: () => { n.lk = null; changed(); } }, '-', { label: 'Поставить новый', action: () => { n.lk = null; add('lk', null, n.id); } }] },
-      '-',
-      { label: 'Обратный прокси с HTTPS', check: n.proxy, action: () => { n.proxy = !n.proxy; changed(); } },
-      ...exposed,
-      { label: 'Пускаем к себе', sub: 'кто может звонить через наш сервер звонков', children: allowList(n).length ? allowList(n).map(({ o, on, via }) => ({ label: o.name, sub: via ? `через «${via}», по общему пространству` : 'соединён напрямую', check: on, action: () => setAllow(n, o, !on) })) : [{ label: 'Соединённых серверов нет', disabled: true }] },
-      { label: 'В общем пространстве', sub: 'связь с серверами через соседа', check: n.space !== false, action: () => { n.space = n.space === false; changed(); } },
-      '-', del];
-  } else {
-    head = `<b>${esc(n.name)}</b>${esc(nodeSub(n))}`;
-    const mode = (id, label, sub) => ({ label, sub, check: n.mode === id, action: () => { n.mode = id; changed(); } });
-    items = [mode('lan', 'Локальная сеть', 'ws:// без сертификата'), mode('wss', 'Свой сертификат', 'wss:// выпускается на самом сервере'), mode('proxy', 'За обратным прокси', 'wss:// ведёт ваш прокси'), '-', ...exposed, del];
+const stateOf = c => (clientBlock(c) ? 'off' : c.open ? 'on' : 'sleep');
+const clientRow = (B, o) => row({ avatar: [B.name, B.type], label: B.name, dot: stateOf(B), sub: `${KIND[B.type]} · ${node(B.server)?.name || 'без сервера'} · ${callOf(B.id) ? 'в звонке' : clientBlock(B) ? 'нет связи' : B.open ? where(B) : 'приложение закрыто'}`, ...o });
+const nobody = text => row({ label: text, off: true });
+
+const recipientsPage = (kind, id) => () => {
+  const A = node(id);
+  if (!A) return null;
+  const others = S.nodes.filter(n => isClient(n) && n.id !== id);
+  const items = [];
+  if (!others.length) items.push(nobody('Некому: добавьте ещё одного клиента'));
+  else if (kind === 'text' || kind === 'file') items.push(row({ icon: 'users', label: 'Всем в общей группе', sub: `получателей: ${others.length}`, run: () => send(kind, id, 'all') }), SEP);
+  for (const B of others) {
+    const cross = kind === 'secret' && B.server !== A.server;
+    items.push(clientRow(B, { off: cross, ...(cross ? { sub: 'секретные чаты — внутри одного сервера' } : {}), run: () => (kind === 'call' ? startCall(id, [B.id]) : send(kind, id, B.id)) }));
   }
-  openMenu(x, y, head, items);
+  const title = { text: 'Сообщение', file: 'Файл', secret: 'Секретное сообщение', call: 'Видеозвонок' }[kind];
+  return { icon: { text: 'msg', file: 'file', secret: 'lock', call: 'video' }[kind], title, sub: `от кого: ${A.name} · кому?`, items };
+};
+function groupPage(id) {
+  const picked = new Set();
+  return () => {
+    const others = S.nodes.filter(n => isClient(n) && n.id !== id);
+    const items = others.map(B => clientRow(B, { check: picked.has(B.id), keep: true, run: () => (picked.has(B.id) ? picked.delete(B.id) : picked.add(B.id)) }));
+    if (others.length < 2) return { icon: 'users', title: 'Групповой звонок', items: [nobody('Нужно хотя бы двое собеседников')] };
+    items.push(SEP, row({ icon: 'check', label: 'Отметить всех свободных', keep: true, run: () => others.filter(B => !callOf(B.id)).forEach(B => picked.add(B.id)) }),
+      main({ label: picked.size < 2 ? 'Отметьте двоих или больше' : `Позвонить: ${picked.size}`, off: picked.size < 2, run: () => startCall(id, [...picked]) }));
+    return { icon: 'users', title: 'Групповой звонок', sub: `начинает ${node(id)?.name || ''}`, items };
+  };
 }
-function zoneMenu(z, x, y, at) {
-  openMenu(x, y, `<b>${esc(z.name)}</b>локальная сеть`, [
-    { label: 'Добавить сюда', children: addItems(at, false) },
-    { label: 'Выход в интернет', check: z.net, action: () => { z.net = !z.net; changed(); } },
-    '-',
-    { label: 'Убрать офис', sub: 'устройства окажутся в интернете', danger: true, action: () => { S.zones = S.zones.filter(q => q !== z); changed(); } },
-  ]);
-}
-const addItems = (at, withZone = true) => [['server', 'Сервер'], ['lk', 'Сервер звонков'], ['desktop', 'Компьютер'], ['web', 'Браузер'], ['phone', 'Телефон'], ...(withZone ? [['zone', 'Офис']] : [])]
-  .map(([k, label]) => ({ label, action: () => add(k, at) }));
+const invitePage = c => () => {
+  const list = S.nodes.filter(n => isClient(n) && !c.parts.has(n.id));
+  return { icon: 'users', title: 'Добавить в звонок', sub: nameList([...c.parts.keys()]), items: list.length ? list.map(n => clientRow(n, { off: !!callOf(n.id), run: () => addToCall(c, n.id) })) : [nobody('Все уже в звонке')] };
+};
+const joinPage = id => () => ({ icon: 'video', title: 'Присоединить к звонку', sub: node(id)?.name, items: calls.map(q => row({ icon: 'video', label: nameList([...q.parts.keys()]), sub: q.kind === 'direct' ? 'звонок двоих' : 'групповой', run: () => addToCall(q, id) })) });
+const accountPage = id => () => {
+  const n = node(id);
+  return n && { icon: 'server', tone: 'server', title: 'Учётная запись', sub: `на каком сервере ${n.name}`, items: nodesOf('server').length ? nodesOf('server').map(s => row({ icon: 'server', label: s.name, radio: n.server === s.id, keep: true, run: () => { n.server = s.id; changed(); } })) : [nobody('Серверов на схеме нет')] };
+};
+
+const clientPage = id => () => {
+  const n = node(id);
+  if (!n) return null;
+  const c = callOf(id);
+  const items = [
+    tiles([
+      { icon: 'msg', label: 'Сообщение', go: recipientsPage('text', id) },
+      { icon: 'file', label: 'Файл', go: recipientsPage('file', id) },
+      { icon: 'lock', label: 'Секретно', go: recipientsPage('secret', id), off: n.type !== 'desktop', hint: n.type !== 'desktop' ? 'Секретный чат начинается в приложении на компьютере' : '' },
+      ...(c ? [] : [{ icon: 'video', label: 'Звонок', tone: 'media', go: recipientsPage('call', id) }, { icon: 'users', label: 'Группа', tone: 'media', go: groupPage(id) }]),
+    ]),
+  ];
+  if (c) items.push(sec('Идёт звонок'),
+    row({ icon: 'users', label: 'Добавить в звонок', go: invitePage(c) }),
+    row({ icon: 'hangup', label: c.kind === 'direct' ? 'Завершить звонок' : 'Выйти из звонка', sub: c.kind === 'direct' ? '' : 'остальные продолжат', danger: true, run: () => leaveCall(c, id) }));
+  else if (calls.length) items.push(row({ icon: 'video', label: 'Присоединить к идущему', sub: `звонков на схеме: ${calls.length}`, go: joinPage(id) }));
+  items.push(sec('Устройство'),
+    row({ icon: 'power', label: 'Приложение открыто', toggle: n.open, keep: true, run: () => { n.open = !n.open; changed(); } }),
+    row({ icon: 'server', label: 'Учётная запись', sub: node(n.server)?.name || 'сервер не выбран', go: accountPage(id) }),
+    SEP, row({ icon: 'trash', label: 'Удалить со схемы', danger: true, run: () => remove(id) }));
+  return { icon: n.type, tone: 'client', title: n.name, sub: `${KIND[n.type]} · ${where(n)}${clientBlock(n) ? ' · нет связи' : ''}`, items };
+};
+
+const linksPage = id => () => {
+  const n = node(id), others = nodesOf('server').filter(s => s.id !== id);
+  return n && { icon: 'link', title: 'Соединения', sub: `туннели сервера ${n.name}`, items: others.length ? others.map(s => row({ icon: 'server', label: s.name, sub: linked(id, s.id) ? (linkInfo(id, s.id).broken ? 'нет связи: никто не дотягивается' : 'туннель /fed') : 'не соединён', toggle: linked(id, s.id), keep: true, run: () => toggleLink(id, s.id) })) : [nobody('Других серверов нет')] };
+};
+const lkPickPage = id => () => {
+  const n = node(id);
+  if (!n) return null;
+  return { icon: 'lk', tone: 'lk', title: 'Сервер звонков', sub: `настройка у ${n.name}`, items: [
+    ...nodesOf('lk').map((k, i) => row({ icon: 'lk', label: `${k.name} ${nodesOf('lk').length > 1 ? i + 1 : ''}`.trim(), sub: nodeSub(k), radio: n.lk === k.id, keep: true, run: () => { n.lk = k.id; changed(); } })),
+    row({ icon: 'hangup', label: 'Без своего', sub: 'свои люди не смогут звонить друг другу', radio: !node(n.lk), keep: true, run: () => { n.lk = null; changed(); } }),
+    SEP, row({ icon: 'plus', label: 'Поставить новый', run: () => { n.lk = null; add('lk', null, id); } }),
+  ] };
+};
+const allowPage = id => () => {
+  const n = node(id);
+  if (!n) return null;
+  const list = allowList(n);
+  return { icon: 'shield', title: 'Пускаем к себе', sub: 'кто может звонить через наш сервер звонков', items: list.length ? list.map(({ o, on, via }) => row({ icon: 'server', label: o.name, sub: via ? `через ${via}, по общему пространству` : 'соединён напрямую', toggle: on, keep: true, run: () => setAllow(n, o, !on) })) : [nobody('Соединённых серверов нет')] };
+};
+const serverPage = id => () => {
+  const n = node(id);
+  if (!n) return null;
+  const links = nodesOf('server').filter(s => linked(id, s.id)).length, allow = allowList(n);
+  return { icon: 'server', tone: 'server', title: n.name, sub: nodeSub(n), items: [
+    sec('Добавить сюда клиента'),
+    tiles(Object.keys(KIND).map(k => ({ icon: k, label: k === 'desktop' ? 'Компьютер' : k === 'web' ? 'Браузер' : 'Телефон', run: () => add(k, null, id) }))),
+    sec('Связи'),
+    row({ icon: 'link', label: 'Соединения', sub: links ? `туннелей: ${links}` : 'не соединён ни с кем', go: linksPage(id) }),
+    row({ icon: 'lk', label: 'Сервер звонков', sub: node(n.lk) ? nodeSub(node(n.lk)) : 'без своего', go: lkPickPage(id) }),
+    row({ icon: 'shield', label: 'Пускаем к себе', sub: allow.length ? `${allow.filter(a => a.on).length} из ${allow.length}` : 'некого', go: allowPage(id) }),
+    sec('Сеть'),
+    row({ icon: 'lock', label: 'Прокси с HTTPS', toggle: n.proxy, keep: true, run: () => { n.proxy = !n.proxy; changed(); } }),
+    ...(zoneOf(n) ? [row({ icon: 'web', label: 'Открыт из интернета', sub: 'проброс порта на роутере', toggle: n.exposed, keep: true, run: () => { n.exposed = !n.exposed; changed(); } })] : []),
+    row({ icon: 'users', label: 'В общем пространстве', sub: 'связь с серверами через соседа', toggle: n.space !== false, keep: true, run: () => { n.space = n.space === false; changed(); } }),
+    SEP, row({ icon: 'trash', label: 'Удалить со схемы', danger: true, run: () => remove(id) }),
+  ] };
+};
+const lkPage = id => () => {
+  const n = node(id);
+  if (!n) return null;
+  const mode = (m, label, sub) => row({ icon: m === 'lan' ? 'office' : m === 'wss' ? 'lock' : 'link', label, sub, radio: n.mode === m, keep: true, run: () => { n.mode = m; changed(); } });
+  return { icon: 'lk', tone: 'lk', title: n.name, sub: nodeSub(n), items: [
+    sec('Режим'), mode('lan', 'Локальная сеть', 'ws:// без сертификата'), mode('wss', 'Свой сертификат', 'wss:// выпускается на самом сервере'), mode('proxy', 'За обратным прокси', 'wss:// ведёт ваш прокси'),
+    sec('Кому служит'),
+    ...nodesOf('server').map(s => row({ icon: 'server', label: s.name, toggle: s.lk === id, keep: true, run: () => { s.lk = s.lk === id ? null : id; changed(); } })),
+    ...(zoneOf(n) ? [SEP, row({ icon: 'web', label: 'Открыт из интернета', toggle: n.exposed, keep: true, run: () => { n.exposed = !n.exposed; changed(); } })] : []),
+    SEP, row({ icon: 'trash', label: 'Удалить со схемы', danger: true, run: () => remove(id) }),
+  ] };
+};
+const addTiles = (at, withZone = true) => [
+  sec('Инфраструктура'),
+  tiles([{ icon: 'server', label: 'Сервер', tone: 'server', run: () => add('server', at) }, { icon: 'lk', label: 'Сервер звонков', tone: 'media', run: () => add('lk', at) }, ...(withZone ? [{ icon: 'office', label: 'Офис', run: () => add('zone', at) }] : [])]),
+  sec('Люди'),
+  tiles([{ icon: 'desktop', label: 'Компьютер', run: () => add('desktop', at) }, { icon: 'web', label: 'Браузер', run: () => add('web', at) }, { icon: 'phone', label: 'Телефон', run: () => add('phone', at) }]),
+];
+const canvasPage = at => () => ({ icon: 'plus', title: 'Добавить на схему', sub: 'встанет здесь', items: addTiles(at) });
+const zonePage = (zid, at) => () => {
+  const z = S.zones.find(q => q.id === zid);
+  return z && { icon: 'office', title: z.name, sub: 'локальная сеть за роутером', items: [
+    ...addTiles(at, false), SEP,
+    row({ icon: 'web', label: 'Выход в интернет', toggle: z.net, keep: true, run: () => { z.net = !z.net; changed(); } }),
+    row({ icon: 'trash', label: 'Убрать офис', sub: 'устройства окажутся в интернете', danger: true, run: () => { S.zones = S.zones.filter(q => q !== z); changed(); } }),
+  ] };
+};
+const pageFor = n => (isClient(n) ? clientPage(n.id) : n.type === 'server' ? serverPage(n.id) : lkPage(n.id));
+function nodeMenu(n, x, y) { select(n.id); openMenu(x, y, pageFor(n)); }
 
 /* ───────────── свойства выбранного ───────────── */
 function select(id) {
@@ -1272,7 +1366,7 @@ function renderInspector() {
   const btns = el('div', 'btns');
   if (isClient(n)) {
     const b = el('button', 'primary', 'Отправить или позвонить');
-    b.onclick = () => { const r = b.getBoundingClientRect(); openMenu(r.left, r.bottom + 4, `<b>${esc(n.name)}</b>что отправить и кому`, sendItems(n)); };
+    b.onclick = () => { const r = b.getBoundingClientRect(); openMenu(r.left, r.bottom + 4, clientPage(n.id)); };
     btns.appendChild(b);
   }
   const d = el('button', 'danger', 'Удалить');
@@ -1285,7 +1379,7 @@ function renderInspector() {
 let drag = null, longPress = null;
 const pointers = new Map();
 stage.addEventListener('pointerdown', e => {
-  if (e.button !== 0 || e.target.closest('.zoom,.callbar,.bubble,.hint,.toast')) return;
+  if (e.button !== 0 || e.target.closest('.zoom,.callbar,.bubble,.hint,.toast,.empty-card')) return;
   // иначе перетаскивание выделяет подписи на поле и в боковой панели
   e.preventDefault();
   if (document.activeElement?.matches?.('input,select')) document.activeElement.blur();
@@ -1346,11 +1440,11 @@ stage.addEventListener('pointercancel', up);
 function contextAt(target, x, y) {
   const n = target.closest?.('.pg-node'), z = target.closest?.('.zone'), at = toWorld(x, y);
   if (n) return nodeMenu(node(n.dataset.id), x, y);
-  if (z) return zoneMenu(S.zones.find(q => q.id === z.dataset.zone), x, y, at);
-  openMenu(x, y, '<b>Интернет</b>добавить здесь', addItems(at));
+  if (z) return openMenu(x, y, zonePage(z.dataset.zone, at));
+  openMenu(x, y, canvasPage(at));
 }
 stage.addEventListener('contextmenu', e => {
-  if (e.target.closest('.zoom,.callbar')) return;
+  if (e.target.closest('.zoom,.callbar,.empty-card')) return;
   e.preventDefault();
   clearTimeout(longPress);
   drag = null; pointers.clear();
@@ -1387,7 +1481,6 @@ $('#scenarios').addEventListener('click', e => {
   if (!s) return;
   sceneName = s; markScene(); reset(SCENES[s]());
 });
-document.querySelector('.adds').addEventListener('click', e => { if (e.target.dataset.add) add(e.target.dataset.add); });
 $('#pause').onclick = e => {
   clock.paused = !clock.paused;
   e.target.textContent = clock.paused ? 'Дальше' : 'Пауза';
@@ -1400,11 +1493,43 @@ $('#speed').addEventListener('click', e => {
   e.currentTarget.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === e.target));
 });
 $('#clearlog').onclick = emptyLog;
+// боковую панель можно убрать: поле шире, а новое в маршруте видно точкой на кнопке
+const app = $('.pg'), sideBtn = $('#side');
+function setSide(open) {
+  const before = stage.clientWidth;
+  app.classList.toggle('no-side', !open);
+  sideBtn.setAttribute('aria-pressed', String(open));
+  if (open) sideBtn.classList.remove('has-new');
+  view.x += (stage.clientWidth - before) / 2;
+  applyView();
+  try { localStorage.setItem('playground-side', open ? '1' : '0'); } catch { /* не страшно */ }
+}
+sideBtn.onclick = () => setSide(app.classList.contains('no-side'));
+// окно с обозначениями
+const legend = $('#legend');
+let legendFrom = null;
+function setLegend(open) {
+  if (open) legendFrom = document.activeElement;
+  legend.hidden = !open;
+  if (open) legend.querySelector('button').focus(); else legendFrom?.focus?.();
+}
+$('#help').onclick = () => setLegend(true);
+legend.addEventListener('click', e => { if (e.target === legend || e.target.closest('.close')) setLegend(false); });
+addEventListener('keydown', e => {
+  if (legend.hidden) return;
+  if (e.key === 'Escape') setLegend(false);
+  else if (e.key === 'Tab') { e.preventDefault(); legend.querySelector('button').focus(); }
+});
+$('#empty-add').onclick = () => {
+  const r = stage.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  openMenu(x - 150, y - 40, canvasPage());
+};
 let resizeTimer;
 addEventListener('resize', () => { closeMenu(); clearTimeout(resizeTimer); resizeTimer = setTimeout(fit, 150); });
 
 markScene();
 emptyLog();
+try { if (localStorage.getItem('playground-side') === '0') { app.classList.add('no-side'); sideBtn.setAttribute('aria-pressed', 'false'); } } catch { /* хранилище закрыто */ }
 render();
 fit();
 document.fonts?.ready.then(() => render());

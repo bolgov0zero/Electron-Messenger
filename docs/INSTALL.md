@@ -157,6 +157,8 @@ xattr -d com.apple.quarantine /Applications/Electron.app
 
 В групповом звонке до 12 человек.
 
+Подробно: [что умеют звонки](https://bolgov0zero.github.io/Electron-Messenger/docs/calls/), [сервер звонков](https://bolgov0zero.github.io/Electron-Messenger/docs/calls-server/), [пространства](https://bolgov0zero.github.io/Electron-Messenger/docs/spaces-basics/).
+
 ---
 
 ## Федерация серверов и общие пространства
