@@ -1,0 +1,25 @@
+{
+  "groups": [
+    { "icon": "rocket", "title": "Начало работы", "articles": [
+      { "slug": "overview", "title": "Что такое Electron Messenger" },
+      { "slug": "install", "title": "Установка сервера" },
+      { "slug": "https", "title": "HTTPS и прокси" },
+      { "slug": "first-steps", "title": "Первые шаги в админке" }
+    ] },
+    { "icon": "monitor", "title": "Приложения", "articles": [
+      { "slug": "desktop", "title": "Приложение на компьютере" },
+      { "slug": "mobile", "title": "Телефон и браузер" },
+      { "slug": "iphone", "title": "Приложение для iPhone" }
+    ] },
+    { "icon": "globe", "title": "Общение", "articles": [
+      { "slug": "calls", "title": "Звонки" },
+      { "slug": "federation", "title": "Федерация и общие пространства" }
+    ] },
+    { "icon": "server", "title": "Сервер", "articles": [
+      { "slug": "manage", "title": "Управление и обновление" },
+      { "slug": "backups", "title": "Резервные копии" },
+      { "slug": "database", "title": "SQLite и PostgreSQL" },
+      { "slug": "settings", "title": "Переменные окружения" }
+    ] }
+  ]
+}

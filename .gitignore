@@ -10,3 +10,6 @@ electron_db/
 
 # Мусор macOS
 .DS_Store
+
+# Собранный сайт проекта
+site/dist/

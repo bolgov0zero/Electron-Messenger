@@ -10,7 +10,7 @@
 [![Последняя версия](https://img.shields.io/github/v/release/bolgov0zero/Electron-Messenger?label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=0f766e)](https://github.com/bolgov0zero/Electron-Messenger/releases/latest)
 ![Платформы](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Web%20%C2%B7%20Mobile-1e3a4c)
 
-[**Скачать приложение**](https://github.com/bolgov0zero/Electron-Messenger/releases/latest) · [Возможности](#общение) · [Запуск](#запуск) · [Документация](docs/INSTALL.md)
+[**Сайт проекта**](https://bolgov0zero.github.io/Electron-Messenger/) · [**Скачать приложение**](https://github.com/bolgov0zero/Electron-Messenger/releases/latest) · [Возможности](#общение) · [Запуск](#запуск) · [Документация](docs/INSTALL.md)
 
 <img src="docs/screenshots/hero.webp" alt="Electron Messenger на компьютере и телефоне">
 
