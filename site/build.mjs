@@ -1,8 +1,9 @@
-// Сайт проекта для GitHub Pages: главная, установка, документация и история версий.
+// Сайт проекта для GitHub Pages: главная, установка, документация, история версий и песочница связи.
 // Без сторонних пакетов. Сборка: node site/build.mjs — результат в site/dist.
 //   тексты статей       site/content/docs/*.md и index.json
 //   история версий      RELEASE_HISTORY.md из корня репозитория
 //   файлы для загрузки  последний релиз на GitHub (без сети — ссылки на страницу релизов)
+//   песочница связи     content/playground.html и assets/playground.{css,js}
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -139,9 +140,9 @@ const download = ext => {
   return a ? { url: a.url, name: a.name, size: (a.size / 1048576).toFixed(1).replace('.', ',') + ' МБ' } : { url: `${REPO_URL}/releases/latest`, name: 'Релизы на GitHub', size: '' };
 };
 
-function page({ at, title, description, section = '', body }) {
+function page({ at, title, description, section = '', styles = [], scripts = [], body }) {
   const up = '../'.repeat(at.split('/').filter(Boolean).length) || './';
-  const nav = [['install/', 'Установка', 'install'], ['docs/', 'Документация', 'docs'], ['changelog/', 'Что нового', 'changelog']];
+  const nav = [['install/', 'Установка', 'install'], ['docs/', 'Документация', 'docs'], ['playground/', 'Песочница', 'playground'], ['changelog/', 'Что нового', 'changelog']];
   const html = `<!doctype html>
 <html lang="ru" data-theme="light">
 <head>
@@ -157,7 +158,7 @@ function page({ at, title, description, section = '', body }) {
 <link rel="stylesheet" href="${up}assets/fonts/medeo-sans/medeo-sans.css">
 <link rel="stylesheet" href="${up}assets/fonts/medeo-mono/medeo-mono.css">
 <link rel="stylesheet" href="${up}assets/style.css">
-<script src="${up}assets/theme.js"></script>
+${styles.map(f => `<link rel="stylesheet" href="${up}assets/${f}">\n`).join('')}<script src="${up}assets/theme.js"></script>
 </head>
 <body>
 <header>
@@ -186,7 +187,7 @@ ${body(up)}
   </div>
 </footer>
 <script src="${up}assets/site.js"></script>
-</body>
+${scripts.map(f => `<script src="${up}assets/${f}"></script>\n`).join('')}</body>
 </html>
 `;
   const file = at.endsWith('.html') ? path.join(out, at) : path.join(out, at, 'index.html');
@@ -228,6 +229,7 @@ page({
     <div class="link back"><span>туннель</span></div>
     ${card('network', 'Серверы партнёров', 'Свои администраторы и своя база, а люди пишут друг другу, как в одном мессенджере.', 'node')}
   </div>
+  <div class="actions rv"><a class="btn" href="${up}playground/">Посмотреть, как идут сообщения и звонки ${ic('arrow-right', 'go')}</a></div>
 </div></section>
 
 <section><div class="wrap">
@@ -380,6 +382,13 @@ ${doc.toc.length > 1 ? `    <div class="toc"><b>На странице</b>${doc.t
 </div>`;
     },
   });
+});
+
+// песочница связи: схема сети, на которой видно, как идут сообщения и звонки
+page({
+  at: 'playground', section: 'playground', title: `Песочница связи · ${NAME}`, description: 'Соберите схему из серверов, офисов и устройств и посмотрите, как по ней идут сообщения и звонки: где прокси, где туннель, что проходит мимо сервера.',
+  styles: ['playground.css'], scripts: ['playground.js'],
+  body: () => fs.readFileSync(path.join(here, 'content/playground.html'), 'utf8').trimEnd(),
 });
 
 // история версий: показываем последние выпуски, остальное — в файле репозитория
