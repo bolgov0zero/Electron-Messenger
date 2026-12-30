@@ -13,7 +13,6 @@ import '../../core/secret_chats.dart';
 import '../../core/socket.dart';
 import '../../smoke.dart';
 import '../announce.dart';
-import '../call_ui.dart';
 import '../chat_view.dart';
 import '../design/icons.dart';
 import '../design/tokens.dart';
@@ -223,7 +222,6 @@ class _MobileHomeState extends State<MobileHome> with SingleTickerProviderStateM
                   ]),
                 ),
               ),
-              if (account.calls.call != null) Positioned(left: 10, right: 10, bottom: bar + 8, child: CallDock(account: account)),
               if (!keyboard)
                 Positioned(
                   left: 0,

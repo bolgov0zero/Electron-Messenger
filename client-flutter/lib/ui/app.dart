@@ -10,6 +10,8 @@ import 'package:flutter/services.dart';
 import '../core/account_session.dart';
 import '../core/accounts.dart';
 import '../core/appearance.dart';
+import '../core/calls.dart' show Calls;
+import '../calls/mobile_surface.dart';
 import 'design/controls.dart';
 import 'design/icons.dart';
 import 'design/tokens.dart';
@@ -131,6 +133,10 @@ class _ChatAppState extends State<ChatApp> {
           var media = MediaQuery.of(context);
           // Проверка на компьютере: вырез сверху и полоска снизу, как у iPhone (CHAT_SMOKE_INSETS=59,34)
           if (smokeInsets case final insets?) media = media.copyWith(padding: insets, viewPadding: insets);
+          // Телефон: свёрнутый звонок — полоса под часами, всё приложение сдвигается под неё. Обёртка стоит внутри MediaQuery
+          // ниже: снаружи он заново задал бы отступы и отменил сдвиг
+          final surface = Calls.surface;
+          final content = surface is MobileCallSurface ? CallBarHost(surface: surface, child: child!) : child!;
           // Отступы под часы, полоску и клавиатуру — в тех же ужатых точках, а картинки — в настоящих пикселях
           final inner = scale == 1
               ? media
@@ -141,10 +147,10 @@ class _ChatAppState extends State<ChatApp> {
                   viewPadding: media.viewPadding / scale,
                   viewInsets: media.viewInsets / scale);
           final scaled = scale == 1
-              ? MediaQuery(data: media, child: child!)
+              ? MediaQuery(data: media, child: content)
               : FittedBox(
                   fit: BoxFit.fill,
-                  child: SizedBox.fromSize(size: inner.size, child: MediaQuery(data: inner, child: child!)),
+                  child: SizedBox.fromSize(size: inner.size, child: MediaQuery(data: inner, child: content)),
                 );
           // Значки в строке состояния читаются на фоне своей темы
           if (isMobile) {

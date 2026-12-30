@@ -59,6 +59,8 @@ const _local = <String, String>{
   '<path d="m15.5 7.5': 'key',
   '<rect width="20" height="14"': 'desktopcomputer',
   '<rect width="18" height="11" x="3" y="11"': 'lock',
+  // Переключение камеры в окне звонка
+  '<path d="M11 19H4a2 2 0 0 1-2-2V7': 'arrow.triangle.2.circlepath.camera',
   '<rect width="7" height="7" x="3" y="3"': 'square.grid.2x2',
 };
 

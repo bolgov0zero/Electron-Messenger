@@ -145,6 +145,9 @@ class LargeTitlePage extends StatefulWidget {
 class _LargeTitlePageState extends State<LargeTitlePage> {
   static const _bar = 52.0, _large = 52.0;
 
+  /// Отступ прилипшей полосы от кнопок шапки: без него она стоит к ним вплотную.
+  static const _pinGap = 8.0;
+
   ScrollController? _own;
   ScrollController get _controller => widget.controller ?? (_own ??= ScrollController());
   final _offset = ValueNotifier(0.0);
@@ -188,10 +191,11 @@ class _LargeTitlePageState extends State<LargeTitlePage> {
     // Где сейчас начинается заголовок; выше экрана — отрицательное
     final at = c.scrollOffset > 0 ? -c.scrollOffset : c.viewportMainAxisExtent - c.remainingPaintExtent;
     final rest = stick + _large + search;
-    final y = max(at + _large + search, stick);
+    final held = widget.pinned == null ? stick : stick + _pinGap;
+    final y = max(at + _large + search, held);
     // Дойдя до шапки, переключатель забирает край себе: он начинается под ним
-    final joined = widget.pinned == null ? 0.0 : 1 - ((y - stick) / 24).clamp(0.0, 1.0);
-    final edge = lerpDouble(stick + 22, stick + bar + 18, joined)!;
+    final joined = widget.pinned == null ? 0.0 : 1 - ((y - held) / 24).clamp(0.0, 1.0);
+    final edge = lerpDouble(stick + 22, held + bar + 18, joined)!;
     final height = max(y + bar, edge) + 4;
     return _Pinned(
       extent: _large + search + bar,

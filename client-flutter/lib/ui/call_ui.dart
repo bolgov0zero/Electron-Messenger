@@ -26,6 +26,8 @@ List<Widget> callHeaderButtons(BuildContext context, AccountSession account, Cha
     final t = Tokens.of(context);
     final count = (group['participants'] as List?)?.length ?? 0;
     return [
+      // В стеклянной капсуле телефона сверху и снизу по 4, а сбоку по 2: добавляем, чтобы зазор был ровным
+      if (isMobile) const SizedBox(width: 2),
       Tooltip(
         message: 'Присоединиться к звонку',
         child: Hover(

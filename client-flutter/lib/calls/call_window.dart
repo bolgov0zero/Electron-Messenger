@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSearchTextField, CupertinoTheme, CupertinoThemeData;
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:livekit_client/livekit_client.dart' hide ConnectionState;
 import 'package:material_ui/material_ui.dart';
@@ -12,11 +13,15 @@ import '../platform/mobile.dart';
 import '../smoke.dart';
 import '../ui/design/icons.dart';
 import '../ui/design/tokens.dart';
+import '../ui/mobile/ios.dart' show Press;
 import 'bridge.dart';
 import 'call_engine.dart';
 import 'call_theme.dart';
+import 'incoming_window.dart';
 import 'share_overlay.dart';
 import '../ui/design/controls.dart';
+
+part 'phone_call.dart';
 
 // Окно разговора — call.html и call.css.
 
@@ -129,47 +134,20 @@ class CallView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // У телефона своя раскладка (phone_call.dart)
+    if (isMobile) return PhoneCallView(engine: engine, colors: colors, onMinimize: onMinimize);
     final list = engine.participants;
     final screens = _screens();
     final grid = engine.group || screens.isNotEmpty;
     final title = engine.group ? '${engine.peerName.isEmpty ? 'Группа' : engine.peerName} · ${list.length}' : (engine.peerName.isEmpty ? 'Звонок' : engine.peerName);
     final body = Column(children: [
-      // Телефон: имя крупно по центру, под ним состояние — как в звонке iOS; свернуть — стеклянным кругом слева
-      if (isMobile)
-        SizedBox(
-          height: 92,
-          child: Stack(children: [
-            Positioned.fill(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 72),
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: uiText(24, 600, colors.text, line: 30), textScaler: TextScaler.noScaling),
-                  const SizedBox(height: 2),
-                  Text(engine.status, style: tabular(uiText(15, 400, colors.text2, line: 20)), textScaler: TextScaler.noScaling),
-                ]),
-              ),
-            ),
-            if (onMinimize != null)
-              Positioned(
-                left: 14,
-                top: 8,
-                child: _Press(
-                  color: const Color(0x24FFFFFF),
-                  radius: 22,
-                  onTap: onMinimize!,
-                  child: SizedBox(width: 44, height: 44, child: Center(child: Ic(AppIcon.chevron, size: 22, color: colors.text))),
-                ),
-              ),
-          ]),
-        )
-      else
       SizedBox(
         height: 52,
         child: Stack(children: [
           Positioned.fill(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onPanStart: isMobile ? null : (_) => nativeWindow.invokeMethod('drag'),
+              onPanStart: (_) => nativeWindow.invokeMethod('drag'),
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: Platform.isMacOS ? 84 : 16),
                 child: Center(
@@ -182,7 +160,7 @@ class CallView extends StatelessWidget {
               ),
             ),
           ),
-          if (engine.quality.isNotEmpty && engine.phase == 'live' && !isMobile) Positioned(right: 16, top: 13, child: _QualityChip(engine.quality, colors)),
+          if (engine.quality.isNotEmpty && engine.phase == 'live') Positioned(right: 16, top: 13, child: _QualityChip(engine.quality, colors)),
           if (onMinimize != null)
             Positioned(left: 8, top: 6, child: IconBtn(icon: (_) => Ic(AppIcon.chevron, size: 22, color: colors.text), onTap: onMinimize!)),
         ]),
@@ -193,7 +171,7 @@ class CallView extends StatelessWidget {
           child: LayoutBuilder(builder: (context, box) {
             return Stack(children: [
               if (grid)
-                Positioned.fill(bottom: isMobile ? 100 : 84, child: _grid(context, list, screens))
+                Positioned.fill(bottom: 84, child: _grid(context, list, screens))
               else
                 Positioned.fill(child: _remote(box)),
               if (!grid && engine.cam && engine.room != null) _pip(box),
@@ -209,8 +187,7 @@ class CallView extends StatelessWidget {
         Positioned.fill(child: body),
         if (engine.note.isNotEmpty)
           Positioned(
-            // На телефоне шапка выше: под именем и состоянием
-            top: isMobile ? 100 : 60,
+                        top: 60,
             left: 0,
             right: 0,
             child: Center(
@@ -218,7 +195,7 @@ class CallView extends StatelessWidget {
                 constraints: BoxConstraints(maxWidth: window.maxWidth * .8),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-                  decoration: BoxDecoration(color: colors.vpanel, borderRadius: BorderRadius.circular(isMobile ? 24 : 10)),
+                  decoration: BoxDecoration(color: colors.vpanel, borderRadius: BorderRadius.circular(10)),
                   child: Text(engine.note, style: uiText(13, 600, Colors.white), textAlign: TextAlign.center),
                 ),
               ),
@@ -258,8 +235,6 @@ class CallView extends StatelessWidget {
 
   Widget _pip(BoxConstraints box) {
     final track = CallEngine.videoOf(engine.room!.localParticipant!, TrackSource.camera);
-    // Телефон: камера вертикальная, окошко передвигают и оно не заходит на кнопки
-    if (isMobile) return SelfView(key: const ValueKey('self-view'), area: Size(box.maxWidth, box.maxHeight - 104), track: track, colors: colors);
     final width = min(220.0, box.maxWidth * .28);
     return Positioned(
       right: 16,
@@ -444,42 +419,7 @@ class CallView extends StatelessWidget {
 
   // ── Панель управления ──
 
-  /// Телефон: круглые кнопки с подписями.
-  Widget _phoneControls() {
-    Widget circle(AppIcon icon, String label, VoidCallback onTap, {bool on = false, Color? color, double turn = 0}) => Column(mainAxisSize: MainAxisSize.min, children: [
-          Semantics(
-            button: true,
-            label: label,
-            child: _Press(
-              color: color ?? (on ? Colors.white : const Color(0x2EFFFFFF)),
-              radius: 32,
-              brighten: true,
-              onTap: onTap,
-              child: SizedBox(
-                  width: 64, height: 64, child: Center(child: Transform.rotate(angle: turn, child: Ic(icon, size: 27, color: on ? const Color(0xFF1C1C1E) : Colors.white)))),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(label, style: uiText(12, 500, colors.text, line: 15), textScaler: TextScaler.noScaling),
-        ]);
-    final add = flag(engine.init?['canAdd']) && engine.phase == 'live';
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        for (final (i, child) in [
-          circle(engine.mic ? AppIcon.mic : micOffIcon, 'Микрофон', () => engine.setMicrophone(!engine.mic), on: !engine.mic),
-          circle(engine.cam ? AppIcon.video : camOffIcon, 'Камера', () => engine.setCamera(!engine.cam), on: engine.cam),
-          _SpeakerButton(colors: colors, video: engine.cam, builder: (on, toggle) => circle(speakerIcon, 'Динамик', toggle, on: on)),
-          if (add) circle(addPersonIcon, 'Добавить', engine.askPeople),
-          circle(AppIcon.phone, 'Завершить', engine.askEnd, color: const Color(0xFFFF3B30), turn: 135 * pi / 180),
-        ].indexed)
-          Padding(padding: EdgeInsets.only(left: i == 0 ? 0 : 18), child: child),
-      ]),
-    );
-  }
-
   Widget _controls() {
-    if (isMobile) return _phoneControls();
     Widget button({required AppIcon icon, required VoidCallback onTap, required String tip, Color? background, Color? foreground}) => Tooltip(
           message: tip,
           waitDuration: const Duration(milliseconds: 600),
@@ -990,11 +930,17 @@ class _PeoplePickerState extends State<_PeoplePicker> {
 /// Своя камера на телефоне: окошко той же формы, что и кадр, переносится пальцем и остаётся в ближайшем углу.
 /// [area] — место над кнопками звонка: ниже окошко не опускается.
 class SelfView extends StatefulWidget {
-  const SelfView({super.key, required this.area, required this.colors, this.track, this.picture});
+  const SelfView({super.key, required this.area, required this.colors, this.track, this.picture, this.mirror = true, this.onFlip});
 
   final Size area;
   final CallColors colors;
   final VideoTrack? track;
+
+  /// Переключить камеру — кнопкой на самом окошке.
+  final VoidCallback? onFlip;
+
+  /// Зеркально — только передняя камера.
+  final bool mirror;
 
   /// Что показывать вместо камеры (для тестов).
   final Widget? picture;
@@ -1038,7 +984,7 @@ class _SelfViewState extends State<SelfView> {
           renderer.textureId == null || widget.track == null
               ? null
               : VideoTrackRenderer(widget.track!,
-                  key: ValueKey(widget.track!.sid), cachedRenderer: renderer, autoDisposeRenderer: false, fit: VideoViewFit.cover, mirrorMode: VideoViewMirrorMode.mirror, autoCenter: false)),
+                  key: ValueKey(widget.track!.sid), cachedRenderer: renderer, autoDisposeRenderer: false, fit: VideoViewFit.cover, mirrorMode: widget.mirror ? VideoViewMirrorMode.mirror : VideoViewMirrorMode.off, autoCenter: false)),
     );
   }
 
@@ -1073,7 +1019,10 @@ class _SelfViewState extends State<SelfView> {
             child: Stack(fit: StackFit.expand, children: [
               // Проигрыватель своей камеры сам ловит щипок и касание и забрал бы перетаскивание себе
               if (video != null) IgnorePointer(child: video),
-              Positioned(left: 8, bottom: 8, child: _NameChip(colors: widget.colors, name: 'Вы', kind: _Chip.pip)),
+              if (widget.onFlip case final flip?)
+                Positioned(right: 6, bottom: 6, child: _FlipButton(onTap: flip))
+              else
+                Positioned(left: 8, bottom: 8, child: _NameChip(colors: widget.colors, name: 'Вы', kind: _Chip.pip)),
             ]),
           ),
         ),
@@ -1097,10 +1046,13 @@ VideoViewFit cameraFit(double aspect, Size box) => aspect < 1 && box.width > box
 
 /// Камера участника звонка. Проигрыватель свой: по нему видно, какой формы приходит кадр.
 class _CameraView extends StatefulWidget {
-  const _CameraView(this.track, {super.key, this.mirror = false});
+  const _CameraView(this.track, {super.key, this.mirror = false, this.cover = false});
 
   final VideoTrack track;
   final bool mirror;
+
+  /// Плитка на телефоне: кадр заполняет её целиком, без полей по бокам.
+  final bool cover;
 
   @override
   State<_CameraView> createState() => _CameraViewState();
@@ -1128,7 +1080,7 @@ class _CameraViewState extends State<_CameraView> {
                     widget.track,
                     cachedRenderer: _renderer,
                     autoDisposeRenderer: false,
-                    fit: cameraFit(value.aspectRatio, box.biggest),
+                    fit: widget.cover ? VideoViewFit.cover : cameraFit(value.aspectRatio, box.biggest),
                     mirrorMode: widget.mirror ? VideoViewMirrorMode.mirror : VideoViewMirrorMode.off,
                     autoCenter: false,
                   ),

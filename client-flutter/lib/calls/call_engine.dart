@@ -451,6 +451,31 @@ class CallEngine extends ChangeNotifier {
     }
   }
 
+  LocalVideoTrack? get _ownCamera {
+    final local = room?.localParticipant;
+    final track = local == null ? null : videoOf(local, TrackSource.camera);
+    return track is LocalVideoTrack ? track : null;
+  }
+
+  /// Телефон: включена задняя камера — своё изображение с неё не зеркалится.
+  bool get rearCamera {
+    final options = _ownCamera?.currentOptions;
+    return options is CameraCaptureOptions && options.cameraPosition == CameraPosition.back;
+  }
+
+  /// Телефон: переключить переднюю камеру на заднюю и обратно.
+  Future<void> flipCamera() async {
+    final track = _ownCamera;
+    if (track == null || !cam) return;
+    try {
+      await track.setCameraPosition(rearCamera ? CameraPosition.front : CameraPosition.back);
+    } catch (e) {
+      _log('Камера не переключена на другую: $e', error: true);
+      _fail('Не удалось переключить камеру', 'warn');
+    }
+    _update();
+  }
+
   Future<void> setCamera(bool on) async {
     final local = room?.localParticipant;
     if (local == null) return;
