@@ -399,9 +399,12 @@ const groupPub = g => ({ call_id: g.id, chat_id: g.chatId, video: g.video, start
 // Разговаривают двое, нажали «Добавить», выбрали человека: ему приходит обычный звонок с гудками, а звонок двоих становится групповым
 // (комната LiveKit та же, у участников просто меняется экран на сетку). Дальше так же можно звать ещё людей. Звонок не привязан к
 // чату группы: чат остаётся тем, откуда он начался.
-// Звать можно людей своего сервера и сервера, с которым есть федерация. Тогда схема «звезда», как у групп: комната живёт на LiveKit
-// одного сервера (хозяина: у кого шёл звонок или у кого он публичный и разрешён второму), люди второго сервера входят по токенам хозяина
-// и выглядят в комнате его «теневыми» пользователями. У второго сервера (зеркала) запись remoteConfs: свои люди, ждущие ответа, токены.
+// Звать можно людей своего сервера и любого сервера, соединённого с хозяином комнаты напрямую и допущенного к его LiveKit (того же,
+// кому хозяин может позвонить один на один).
+// Схема «звезда», как у групп: комната живёт на LiveKit одного сервера (хозяина: у кого шёл звонок или у кого он публичный и разрешён
+// второму), люди остальных серверов входят по токенам хозяина и выглядят в комнате его «теневыми» пользователями. У каждого такого
+// сервера (зеркала) запись remoteConfs: свои люди, ждущие ответа, токены. Человек зеркала может позвать и с третьего сервера: тогда в
+// запросе вместо login идёт far = { inst, login }. Без login сервер, который этого ещё не умеет, отказывает, а не зовёт тёзку.
 // Между серверами: op call_conf_add (зеркало просит хозяина позвать человека), op call_conf_invite (хозяин зовёт человека зеркала),
 // события conf_up / conf_ev (хозяин → зеркало), conf_acc / conf_dec / conf_leave (зеркало → хозяин), conf_cancel (хозяин → зеркало).
 const confs = new Map();         // id → { id, room, chatId, video, participants: Set, pending: Map(userId → { timer, at, from, name }), createdAt, startedAt, firstCaller, names: Map, remote: Map(userId → peer) }
@@ -497,7 +500,10 @@ async function confInvite(cf, from, t, cfg) {
     try {
       await fedMod().rpc(remote.id, 'call_conf_invite', {
         cid: cf.id, to: t.fed_login, video: cf.video, count: cf.participants.size,
-        from: fromShadow ? { login: from.fed_login, name: from.display_name, here: true } : { login: from.username, name: from.display_name, here: false },
+        // here — зовёт человек самого приглашаемого сервера; far — человек третьего сервера, о нём тот знает только с наших слов
+        from: !fromShadow ? { login: from.username, name: from.display_name, here: false }
+          : from.fed_instance === remote.instance_id ? { login: from.fed_login, name: from.display_name, here: true }
+            : { login: '', name: from.display_name, here: true, far: { inst: from.fed_instance, login: from.fed_login } },
         url: cfg.url, fp: cfg.certFp || '', token: signToken(cfg, { identity: 'u' + t.id, name: t.display_name, room: cf.room }),
       }, { timeout: 10000 });
     } catch (e) {
@@ -534,11 +540,13 @@ async function callAdd(user, id, targetId) {
     if (c && ((c.callerId !== user.id && c.calleeId !== user.id) || c.state !== 'active')) throw new CallError('not_active', 'Добавить человека можно, когда собеседник уже ответил', 409);
     if (rc && !rc.locals.has(user.id)) throw new CallError('gone', 'Звонок уже завершён', 404);
     const peer = rc ? rc.peer : c.fed.peer;
-    if (t.is_bot === 2 && t.fed_instance !== peer.instance_id) throw new CallError('bad_user', 'Звать можно людей этого сервера и сервера собеседника', 400);
     if (tooOften(user.id)) throw new CallError('rate', CONF_ERR.rate, 429);
     if (peer.status !== 'active' || !fedMod().isOnline(peer.id)) throw new CallError('fed_offline', FED_ERR.offline_link[0], 503);
     try {
-      await fedMod().rpc(peer.id, 'call_conf_add', { cid: id, from: user.username, target: { login: t.is_bot === 2 ? t.fed_login : t.username, name: t.display_name, here: t.is_bot !== 2 } }, { timeout: 15000 });
+      const target = t.is_bot !== 2 ? { login: t.username, name: t.display_name, here: true }
+        : t.fed_instance === peer.instance_id ? { login: t.fed_login, name: t.display_name, here: false }
+          : { login: '', name: t.display_name, here: false, far: { inst: t.fed_instance, login: t.fed_login } };
+      await fedMod().rpc(peer.id, 'call_conf_add', { cid: id, from: user.username, target }, { timeout: 15000 });
     } catch (e) {
       const k = e.message === 'timeout' ? 'timeout' : e.message === 'offline' ? 'offline' : (FED_ERR[e.message] || CONF_ERR[e.message] ? e.message : 'unknown');
       throw new CallError(k, (FED_ERR[k] && FED_ERR[k][0]) || CONF_ERR[k], (FED_ERR[k] && FED_ERR[k][1]) || 400);
@@ -554,7 +562,6 @@ async function callAdd(user, id, targetId) {
     cf = await confUpgrade(c);
   }
   if (!cf.participants.has(user.id)) throw new CallError('gone', 'Звонок уже завершён', 404);
-  if (t.is_bot === 2 && cf.remote.size && ![...cf.remote.values()].some(p => p.instance_id === t.fed_instance)) throw new CallError('bad_user', 'Звать можно людей этого сервера и сервера собеседника', 400);
   if (tooOften(user.id)) throw new CallError('rate', CONF_ERR.rate, 429);
   const me = await dal.get('SELECT ' + USER_COLS + ' FROM users WHERE id = ?', user.id);
   note(cf, 'invite', user, t.id);
@@ -632,9 +639,16 @@ async function fedConfInvite(peer, f) {
   if (!url || !token) throw new Error('unknown');
   const X = await fedMod().findLocalUser(String(f.to || ''));
   if (!X) throw new Error('not_found');
-  const fr = f.from || {}, here = !!fr.here;
+  const fr = f.from || {}, far = fr.far && typeof fr.far === 'object' ? fr.far : null, here = !far && !!fr.here;
   let fromId, fromName = String(fr.name || '').slice(0, 80);
-  if (here) {
+  if (far) {
+    // Зовёт человек третьего сервера, и поручиться за него может только хозяин: имя берём у хозяина, а под чужой учётной записью
+    // (с её именем и аватаркой) не показываем. Свою запись о нём смотрим лишь затем, чтобы соблюсти блокировку
+    const sh = await fedMod().remoteUser({ instance_id: String(far.inst || '').slice(0, 40) }, String(far.login || '').slice(0, 64));
+    if (sh && (await spaces().isBlocked(X.id, sh.id) || await spaces().isBlocked(sh.id, X.id))) throw new Error('blocked');
+    fromId = 0;
+  }
+  else if (here) {
     // Сервер-хозяин говорит, что зовёт наш человек: верим, только если он сейчас в этом звонке
     const l = await fedMod().findLocalUser(String(fr.login || ''));
     if (!l || !remoteConfs.get(cid)?.locals.has(l.id)) throw new Error('not_found');
@@ -651,7 +665,7 @@ async function fedConfInvite(peer, f) {
   if (!here && !lp.fed) throw new Error('prefs_fed');
   if (busy.has(X.id)) throw new Error('busy');
   if (!ws().isConnected(X.id) && !(await hasPush(X.id))) throw new Error('offline');
-  const chatId = (await fedMod().directChat(X.id, fromId)) || (here ? 0 : (await fedMod().ensureDirect(peer, X, { id: fromId, display_name: fromName }).catch(() => 0))) || 0;
+  const chatId = far ? 0 : (await fedMod().directChat(X.id, fromId)) || (here ? 0 : (await fedMod().ensureDirect(peer, X, { id: fromId, display_name: fromName }).catch(() => 0))) || 0;
   let rc = remoteConfs.get(cid);
   if (rc && rc.peerId !== peer.id) throw new Error('not_found');
   if (!rc) { rc = { id: cid, peerId: peer.id, peer, chatId, video, locals: new Set(), pending: new Map(), names: new Map(), createdAt: Math.floor(Date.now() / 1000), startedAt: 0, recordBy: 0 }; remoteConfs.set(cid, rc); }
@@ -668,6 +682,13 @@ async function fedConfInvite(peer, f) {
   pushCall(X.id, { title: 'Входящий ' + (video ? 'видеозвонок' : 'аудиозвонок'), body: fromName + ' зовёт в разговор', chatId, call: cid });
   return { ok: true };
 }
+// Человек третьего сервера, которого зовёт гость: годится, если мы сами с тем сервером связаны
+async function farPerson(far) {
+  const inst = String(far?.inst || '').slice(0, 40), login = String(far?.login || '').slice(0, 64);
+  const p = inst && login ? await fedMod().peerByInstance(inst) : null;
+  if (!p || p.status !== 'active' || !fedMod().isOnline(p.id)) throw new Error('offline_link');
+  return (await fedMod().remoteUser(p, login)) || (await fedMod().lookupRemote(`@${inst}:${login}`)).shadow || null;
+}
 // Зеркало просит нас, хозяина комнаты, позвать человека (op call_conf_add)
 async function fedConfAdd(peer, f) {
   const cfg = await getConfig();
@@ -675,14 +696,19 @@ async function fedConfAdd(peer, f) {
   const cid = String(f.cid || '').slice(0, 64), init = await fedMod().remoteUser(peer, String(f.from || ''));
   if (!init) throw new Error('not_found');
   let cf = confs.get(cid);
+  const c = cf ? null : calls.get(cid);
   if (!cf) {
-    const c = calls.get(cid);
     if (!c || !c.fed || c.fed.peer.id !== peer.id || c.fed.role !== c.fed.host || c.state !== 'active' || (c.callerId !== init.id && c.calleeId !== init.id)) throw new Error('not_found');
-    cf = await confUpgrade(c);
   } else if (!cf.participants.has(init.id) || cf.remote.get(init.id)?.id !== peer.id) throw new Error('not_found');
+  // Сначала выясняем, кого зовут: неудача не должна превращать звонок двоих в общий
   const tg = f.target || {};
-  const t = tg.here ? await fedMod().ensureShadow(peer, String(tg.login || '').slice(0, 64), String(tg.name || '').slice(0, 80)) : await fedMod().findLocalUser(String(tg.login || ''));
+  const t = tg.far ? await farPerson(tg.far)
+    : tg.here ? await fedMod().ensureShadow(peer, String(tg.login || '').slice(0, 64), String(tg.name || '').slice(0, 80)) : await fedMod().findLocalUser(String(tg.login || ''));
   if (!t) throw new Error('not_found');
+  if (!cf) {   // пока искали, звонок мог закончиться или уже стать общим
+    cf = confs.get(cid);
+    if (!cf) { if (calls.get(cid) !== c) throw new Error('not_found'); cf = await confUpgrade(c); }
+  }
   const row = await dal.get('SELECT ' + USER_COLS + ' FROM users WHERE id = ?', t.id), me = await dal.get('SELECT ' + USER_COLS + ' FROM users WHERE id = ?', init.id);
   try { await confInvite(cf, me, row, cfg); cf.fresh = false; }
   catch (e) { await confRevert(cf); throw new Error(e instanceof CallError ? ({ prefs_peer: 'prefs', fed_offline: 'offline_link' }[e.code] || e.code) : e.message); }
