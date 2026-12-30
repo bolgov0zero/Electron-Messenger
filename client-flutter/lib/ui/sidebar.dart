@@ -781,7 +781,7 @@ class _TabBar extends StatelessWidget {
                 height: 52,
                 child: Column(children: [
                   const SizedBox(height: 6),
-                  if (value == SideTab.settings) _badged(Ic(icon, size: 24, color: color)) else Ic(icon, size: 24, color: color),
+                  if (value == SideTab.settings) _badged(Ic(icon.solid, size: 24, color: color)) else Ic(icon.solid, size: 24, color: color),
                   const SizedBox(height: 2),
                   Text(label, style: uiText(11, 500, color, line: 12), textScaler: TextScaler.noScaling),
                 ]),

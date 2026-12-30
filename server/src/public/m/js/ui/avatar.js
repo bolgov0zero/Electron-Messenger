@@ -25,7 +25,7 @@ B.avatar = {
     var sz = size ? ';width:' + size + 'px;height:' + size + 'px;font-size:' + Math.round(size * 0.34) + 'px' : '';
     return '<span class="av' + (o.sq ? ' sq' : '') + (o.cls ? ' ' + o.cls : '') + '"' + attr + ' style="background:' + bg + sz + '"><span class="ini">' + B.esc(o.text || '') + '</span>' +
       (o.dot && st !== 'offline' ? '<i class="dot' + (st === 'away' ? ' away' : '') + (st === 'online' && B.S.presenceMobile && B.S.presenceMobile[o.dot] ? ' mob' : '') + '"></i>' : '') +
-      (o.folder ? '<i class="type fb" style="--fc:' + B.esc(o.folder.color) + '">' + I(o.folder.icon || 'folder') + '</i>' : o.type ? '<i class="type">' + I('users') + '</i>' : '') + (o.fed ? '<i class="type">' + I('globe') + '</i>' : '') + '</span>';
+      (o.folder ? '<i class="type fb" style="--fc:' + B.esc(o.folder.color) + '">' + FI(o.folder.icon) + '</i>' : o.type ? '<i class="type">' + I('users') + '</i>' : '') + (o.fed ? '<i class="type">' + I('globe') + '</i>' : '') + '</span>';
   },
   // Аватар чата: личный — по собеседнику, группа — значок группы, комната — квадрат с «#»
   chat: function (c, size, nobadge) {

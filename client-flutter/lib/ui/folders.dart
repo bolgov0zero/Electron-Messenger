@@ -340,7 +340,7 @@ class FolderBadge extends StatelessWidget {
       width: 20,
       height: 20,
       decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(6), boxShadow: [BoxShadow(color: t.sideBg, spreadRadius: 2)]),
-      child: Center(child: Ic(AppIcon(folderIcon(folder).body, stroke: 2.4), size: 11, color: Color(folderColor(folder)))),
+      child: Center(child: Ic(AppIcon(folderIcon(folder).body, stroke: 2.4, filled: true), size: 11, color: Color(folderColor(folder)))),
     );
   }
 }

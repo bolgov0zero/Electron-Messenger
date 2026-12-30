@@ -80,7 +80,7 @@ WIN_HOST=пользователь@адрес LINUX_HOST=пользователь
 
 Переписка для сверки создаётся на тестовом сервере одна и та же: `node tool/seed_design.mjs`, затем `node tool/seed_features.mjs` и `node tool/seed_lists.mjs`. Смайлы панели берутся из клиента на Electron: `node tool/make_emoji_data.mjs`.
 
-Цвета, тени и текст — в `lib/ui/design/tokens.dart`, значки — в `icons.dart`; показываются залитыми: на компьютере набором CupertinoIcons (`filled.dart`, там же дорисованы те, которых в наборе нет), на iPhone — системными. Шрифты получаются из файлов нынешнего клиента скриптом `tool/make_fonts.swift`; растровый набор эмодзи для Windows (`windows/emoji`, в git не попадает) — им же перед сборкой Windows-версии, для iPhone (`ios/emoji`) — режимом `ios` перед сборкой ipa; без набора в приложении будут системные эмодзи.
+Цвета, тени и текст — в `lib/ui/design/tokens.dart`, значки — в `icons.dart`, контурные; залиты только нижняя панель вкладок и значки папок (`AppIcon.filled`, знаки CupertinoIcons в `filled.dart`), на iPhone всё рисуется системными. Шрифты получаются из файлов нынешнего клиента скриптом `tool/make_fonts.swift`; растровый набор эмодзи для Windows (`windows/emoji`, в git не попадает) — им же перед сборкой Windows-версии, для iPhone (`ios/emoji`) — режимом `ios` перед сборкой ipa; без набора в приложении будут системные эмодзи.
 
 ## Проверки
 

@@ -1,5 +1,5 @@
-// Значки клиента. Описаны контурами Lucide из разметки прежнего клиента; показываются залитыми: на компьютере —
-// набором CupertinoIcons ([glyphOf]), на iPhone — системными. Контур виден там, где залитого знака нет.
+// Значки из разметки прежнего клиента (Lucide), контуры без изменений. Залитыми на компьютере показываются только
+// нижняя панель вкладок и значки папок ([AppIcon.filled]); на iPhone всё рисуется системными значками.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -12,19 +12,24 @@ import 'filled.dart';
 import 'pixel_snap.dart';
 
 class AppIcon {
-  const AppIcon(this.body, {this.stroke = 2, this.box = '0 0 24 24'});
+  const AppIcon(this.body, {this.stroke = 2, this.box = '0 0 24 24', this.filled = false});
 
   final String body;
   final double stroke;
   final String box;
 
+  /// Залитый: вкладки нижней панели и значки папок (filled.dart).
+  final bool filled;
+
+  AppIcon get solid => AppIcon(body, stroke: stroke, box: box, filled: true);
+
   // Сравнение по рисунку: по нему ищется готовая картинка. Значок, созданный заново при перерисовке (папка на
   // аватарке), иначе рисовался бы с нуля — пропадал на кадр и копился в кэше.
   @override
-  bool operator ==(Object other) => other is AppIcon && other.body == body && other.stroke == stroke && other.box == box;
+  bool operator ==(Object other) => other is AppIcon && other.body == body && other.stroke == stroke && other.box == box && other.filled == filled;
 
   @override
-  int get hashCode => Object.hash(body, stroke, box);
+  int get hashCode => Object.hash(body, stroke, box, filled);
 
   static const chevron = AppIcon('<path d="m6 9 6 6 6-6"/>');
   static const chevronLeft = AppIcon('<path d="m15 18-6-6 6-6"/>');
