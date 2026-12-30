@@ -1,13 +1,14 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   /m — дизайн B «Мягкий»: единственное место оформления. Подключается ПОСЛЕ app.css, extra.css, composer.css и /shared/voice.css.
-   Здесь: токены тем, плоские поверхности, примитивы (кнопки, поля, сегмент, тумблер, чипы, бейджи, аватарки), каркас (шапки, нижняя панель, страницы, шторки),
-   переписка, поле ввода, меню, окна и звонки. Источник — docs/flat-mockup/mobile.html (src-mobile/flat-b-m.css) и PLAN.md, раздел 2. Шрифт — Inter (токен --ff не менять).
-   Геометрия /m (PLAN.md, 4.1) не меняется: переменные --sat0/--sat/--sab/--co/--ch/--kbh и якоря .nav, .scroll, .tabbar, .comp, .jump, .sheet, .pinbar, верхний краевой эффект .edge.t лежат в app.css.
+   /m — оформление как в приложении на iPhone (макет docs/m-ios-mockup, вариант стекла «Б · прозрачное»). Здесь: токены тем, поверхности,
+   примитивы (кнопки, поля, сегмент, тумблер, чипы, бейджи, аватарки), каркас (шапки, панель вкладок, шторки, боковая панель), списки,
+   переписка, поле ввода, меню, окна и звонки. Подключается ПОСЛЕ app.css, extra.css, composer.css и /shared/voice.css.
+   Стекло — только у того, что лежит поверх содержимого: кнопки шапки, панель вкладок, фильтр, поле ввода, меню; карточки и листы сплошные.
+   Геометрия: переменные --sat0/--sat/--sab/--co/--ch/--kbh и якоря .nav, .scroll, .tabbar, .comp, .jump, .sheet, .pinbar, .edge.t лежат в app.css.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 /* ───── 1.0 токены ───── */
 :root{
-  --ff:"Medeo Sans",Inter,-apple-system,system-ui,sans-serif;--ff-mono:"Medeo Mono",ui-monospace,Menlo,monospace;
+  --ff:-apple-system,BlinkMacSystemFont,system-ui,"Medeo Sans",Inter,sans-serif;--ff-mono:"Medeo Mono",ui-monospace,Menlo,monospace;
   --accent:#1fa88c;--accent-rgb:29,168,140;--danger:#d23a3a;
   --presence-online:#34c759;--presence-away:#ff9f0a;--read:#3ea6ff;
   --tag-1:41,50,96;--tag-2:34,119,34;--tag-3:131,78,37;--tag-4:33,115,111;--tag-5:131,37,78;
@@ -40,6 +41,11 @@
   --gl-blur:0px;--gl-in:var(--bubble-bg);--gl-out-a:var(--accent-fill);--gl-out-b:var(--accent-fill);
   --gl-base:var(--app-bg);--scrim:rgba(40,28,16,.32);
   --gl-spring:cubic-bezier(.22,1,.36,1);
+  --ios-card:#fdfcfa;--set-bg:#f3f0eb;--ios-field:rgba(29,27,25,.06);--ios-press:rgba(29,27,25,.07);--ios-line:rgba(29,27,25,.11);
+  --edge-side:253,252,250;--edge-chat:247,245,241;--edge-set:243,240,235;--edge:var(--edge-side);
+  --glass-bg:rgba(255,255,255,.5);--glass-dense:rgba(255,255,255,.76);
+  --glass-sh:inset 1px 1px 1px rgba(255,255,255,.95),inset -1px -1px 1px rgba(255,255,255,.7),inset 0 0 14px rgba(255,255,255,.55),0 0 0 .5px rgba(0,0,0,.1),0 6px 26px rgba(0,0,0,.1);
+  --glass-blur:saturate(1.8) blur(5px);--dense-blur:saturate(1.8) blur(18px);
   --ok:#2f9e5b;--no:#d94a4a;--vpanel:#25221f;--vbtn:#38342f;--vbtn2:#45403a;
 }
 html.dark{
@@ -63,61 +69,68 @@ html.dark{
   --gl-shadow:rgba(0,0,0,.5);--gl-hov:color-mix(in srgb,var(--text) 7%,transparent);
   --scrim:rgba(0,0,0,.5);
   --ok:#3aae68;--no:#e05a5a;--vpanel:#2a2724;--vbtn:#3b3733;--vbtn2:#48433d;
+  --ios-card:#18202a;--set-bg:#10161d;--ios-field:rgba(238,242,246,.1);--ios-press:rgba(238,242,246,.09);--ios-line:rgba(238,242,246,.1);
+  --edge-side:24,32,42;--edge-chat:15,27,39;--edge-set:16,22,29;--edge:var(--edge-side);
+  --glass-bg:rgba(45,55,68,.45);--glass-dense:rgba(45,55,68,.72);
+  --glass-sh:inset 1px 1px 1px rgba(255,255,255,.22),inset -1px -1px 1px rgba(255,255,255,.1),inset 0 0 14px rgba(255,255,255,.06),0 0 0 .5px rgba(0,0,0,.4),0 6px 26px rgba(0,0,0,.35);
 }
 html,body{background:var(--app-bg)}   /* цвет html виден голой полосой, если iOS даст окну короче экрана (PLAN 4.1): тот же, что у theme-color, манифеста и splash */
 html.dark .sep,.sep{background:var(--gl-lo)}
 
-/* ───── поверхности: плоские непрозрачные карточки ───── */
-.glass,.glass-pop{background:var(--side-bg);border:0;box-shadow:var(--flat-shadow)}
-.glass-pop{box-shadow:var(--pop-shadow)}
+/* ───── поверхности ───── */
+.glass{background:var(--glass-bg);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);border:0;box-shadow:var(--glass-sh)}
+.glass-pop{background:var(--glass-dense);-webkit-backdrop-filter:var(--dense-blur);backdrop-filter:var(--dense-blur);border:0;box-shadow:var(--glass-sh),var(--pop-shadow)}
 .phone,.page,.page.base{background:var(--side-bg)}
-.page.chat{background:var(--chat-bg)}
+.page.chat{background:var(--chat-bg);--edge:var(--edge-chat)}
+.tabview[data-tab="settings"],.page:not(.base):not(.chat):not([data-room]){background:var(--set-bg);--edge:var(--edge-set)}
 .page:not(.base){box-shadow:-12px 0 30px rgba(40,28,16,.14)}
 html.dark .page:not(.base){box-shadow:-12px 0 30px rgba(0,0,0,.4)}
 .page.under{visibility:hidden;transition:transform .45s var(--gl-ease),visibility 0s .45s}
 .page.under.drag{visibility:visible;transition:none}
+/* видимость включённой вкладки задана явно и перебивает скрытую страницу: по краю верхней проступала бы тонкая полоса списка */
+.page.under:not(.drag) .tabview.on{visibility:hidden;transition:transform .45s var(--gl-ease),visibility 0s .45s}
 
 /* ───── 1.1 примитивы ───── */
 /* кнопки */
-.ibtn,.cap>button{border-radius:12px;transition:background .15s,color .15s}
-.cap{border-radius:12px}
-.ibtn:active,.cap>button:active,.btn:active,.abtn:active,.chip:active,.tb:active,.tile:active,.nb:active{transform:none;background:var(--gl-card2)}
-.btn{height:44px;padding:0 18px;border-radius:12px;background:var(--surf2);border:0;box-shadow:none;font-size:15px;transition:background .15s,color .15s}
-.btn.sm{height:36px;padding:0 14px;font-size:14px;border-radius:12px}
+.ibtn,.cap>button{border-radius:50%;transition:background .15s,color .15s}
+.cap{border-radius:22px}
+.ibtn:active,.cap>button:active,.btn:active,.abtn:active,.chip:active,.tile:active{transform:none;background:var(--gl-card2)}
+.btn{height:44px;padding:0 18px;border-radius:22px;background:var(--surf2);border:0;box-shadow:none;font-size:15px;transition:background .15s,color .15s}
+.btn.sm{height:36px;padding:0 14px;font-size:14px;border-radius:18px}
 .btn:hover:not(:disabled){background:var(--gl-card2)}
 .btn.pri,.btn.pri:hover:not(:disabled){background:var(--accent-fill);color:#fff;border:0;box-shadow:none;filter:none}
 .btn.soft{background:var(--accent-soft);border:0;box-shadow:none;color:var(--accent-ink)}
 .btn.danger{background:var(--danger-bg);border:0;color:var(--danger)}
 .btn.danger.fill{background:var(--danger);color:#fff;border:0;box-shadow:none}
-.abtn{height:52px;border-radius:12px;background:var(--surf2);border:0;box-shadow:none;font-size:16px;transition:background .15s}
+.abtn{height:52px;border-radius:26px;background:var(--surf2);border:0;box-shadow:none;font-size:16px;transition:background .15s}
 .abtn.pri{background:var(--accent-fill);color:#fff;border:0}
 .abtn.d{color:var(--danger)}
 /* поля */
-.fld,.fld.m,.srch,.ep-s,.ann-ta{border:0;box-shadow:none;border-radius:12px;background:var(--surf2)}
-.fld.m{height:48px}
-.srch{height:44px;margin:0 0 12px}
+.fld,.fld.m,.ep-s,.ann-ta{border:0;box-shadow:none;border-radius:22px;background:var(--ios-field)}
+.fld.m{height:48px;border-radius:24px}
+.srch{height:44px;margin:0 0 8px;border:0;box-shadow:none;border-radius:22px;background:var(--ios-field);font-size:17px}
 .fld:focus-within,.srch:focus-within,.ep-s:focus-within{border:0;box-shadow:0 0 0 2px var(--accent)}
 .fld.bad{box-shadow:0 0 0 2px var(--danger)}
-/* тумблер: дорожка 40×24 радиус 8, ползунок 18×18 радиус 6, без тени */
-.tg{width:40px;height:24px;border-radius:8px;background:color-mix(in srgb,var(--text) 16%,var(--side-bg));box-shadow:none;transition:background .15s}
-.tg::after{top:3px;left:3px;width:18px;height:18px;border-radius:6px;background:#fff;box-shadow:none;transition:transform .15s var(--gl-ease)}
-.tg[aria-checked="true"]{background:var(--accent-fill)}
-.tg[aria-checked="true"]::after{transform:translateX(16px)}
+/* тумблер iOS 26: широкая капсула с капсулой-бегунком */
+.tg{width:62px;height:28px;border-radius:14px;background:color-mix(in srgb,var(--text) 14%,var(--ios-card));box-shadow:none;transition:background .25s}
+.tg::after{top:2px;left:2px;width:37px;height:24px;border-radius:12px;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.22);transition:transform .3s cubic-bezier(.34,1.3,.5,1)}
+.tg[aria-checked="true"]{background:#34c759}
+.tg[aria-checked="true"]::after{transform:translateX(21px)}
 /* сегмент: контейнер 14, плашка 10, плашка едет за 250 мс */
-.seg{border-radius:14px;background:var(--surf2);box-shadow:none;border:0}
-.seg button{border-radius:10px}
-.seg .thumb{border-radius:10px;background:var(--side-bg);box-shadow:0 1px 2px rgba(60,40,20,.14);transition:left .25s var(--gl-ease),width .25s var(--gl-ease)}
+.seg{border-radius:999px;background:var(--ios-field);box-shadow:none;border:0}
+.seg button{border-radius:999px}
+.seg .thumb{border-radius:999px;background:var(--side-bg);box-shadow:0 1px 2px rgba(60,40,20,.14);transition:left .25s var(--gl-ease),width .25s var(--gl-ease)}
 html.dark .seg .thumb{background:var(--gl-card2);box-shadow:none}
-.ep-sw{position:relative;border-radius:14px;background:var(--surf2);box-shadow:none}
-.ep-sw button{position:relative;z-index:1;border-radius:11px;background:none;box-shadow:none}
+.ep-sw{position:relative;border-radius:999px;background:var(--surf2);box-shadow:none}
+.ep-sw button{position:relative;z-index:1;border-radius:999px;background:none;box-shadow:none}
 .ep-sw button[aria-pressed="true"]{background:none;box-shadow:none;color:var(--text)}
-.ep-sw .thumb{position:absolute;top:3px;bottom:3px;left:3px;width:0;border-radius:11px;background:var(--side-bg);box-shadow:0 1px 2px rgba(60,40,20,.14);transition:left .25s var(--gl-ease),width .25s var(--gl-ease)}
+.ep-sw .thumb{position:absolute;top:3px;bottom:3px;left:3px;width:0;border-radius:999px;background:var(--side-bg);box-shadow:0 1px 2px rgba(60,40,20,.14);transition:left .25s var(--gl-ease),width .25s var(--gl-ease)}
 html.dark .ep-sw .thumb{background:var(--gl-card2);box-shadow:none}
 /* слайдер: дорожка 6 радиус 3, ползунок 18×18 радиус 6 */
 .rng::-webkit-slider-runnable-track{height:6px;border-radius:3px}
 .rng::-webkit-slider-thumb{width:18px;height:18px;margin-top:-6px;border-radius:6px;background:#fff;box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 16%,transparent)}
 /* чипы (в том числе папки): радиус 10, плоские; выбранный — мягкий акцентный фон */
-.chip,.fgrp .chip,.ep-chip,.gp-chip{height:36px;border:0;box-shadow:none;border-radius:10px;background:var(--surf2);}
+.chip,.fgrp .chip,.ep-chip,.gp-chip{height:36px;border:0;box-shadow:none;border-radius:18px;background:var(--surf2);}
 .chip.on,.fgrp .chip.on{background:var(--accent-soft);color:var(--accent-ink);border:0;box-shadow:none}
 .chips.fo>.fgrp,.chips.fo>.fgrp.glass{background:none;border:0;box-shadow:none;border-radius:0;padding:0;gap:8px;}
 .fgrp .thumb{display:none}
@@ -125,7 +138,7 @@ html.dark .ep-sw .thumb{background:var(--gl-card2);box-shadow:none}
 .gp-chip{height:28px}
 .pill-tag{border:0;border-radius:10px;background:color-mix(in srgb,currentColor 12%,transparent)}
 .chip .cb,.bd{background:var(--accent-fill)}
-.ck{border-radius:8px}
+.ck{border-radius:50%}
 /* бейджи: счётчик — круглый, число по центру */
 .bd,.tb .bd{background:var(--accent-fill);color:#fff}
 .bd.mute{background:var(--muted)}
@@ -134,92 +147,131 @@ html.dark .ep-sw .thumb{background:var(--gl-card2);box-shadow:none}
 .av.sq{border-radius:15px}
 .av .dot{box-shadow:0 0 0 2.5px var(--side-bg)}
 .av .dot.mob{box-shadow:0 0 0 2.5px var(--side-bg),inset 0 0 0 1.5px var(--side-bg)}
-.av .type{background:var(--side-bg);border-radius:6px;box-shadow:0 1px 3px var(--gl-shadow)}
+.av .type{background:var(--side-bg);border-radius:8px;box-shadow:0 1px 3px var(--gl-shadow)}
 .ci,.atile span.ic{box-shadow:none}
-.ci{width:32px;height:32px;border-radius:10px;font-size:18px}
+.ci{width:30px;height:30px;border-radius:8px;font-size:18px}
 .atile span.ic{border-radius:16px}
 .dot2{border-radius:10px;box-shadow:none}.dot2.on{box-shadow:0 0 0 2px var(--side-bg),0 0 0 4px var(--dot)}
 .fcols button{border-radius:10px;box-shadow:none}.fcols button.on{box-shadow:0 0 0 2px var(--side-bg),0 0 0 4px var(--fc)}
 .fic,.ficons button{border-radius:12px}
-.empty .ei{border-radius:16px;background:var(--surf2);box-shadow:none}
-/* карточки и группы строк 16; разделители */
-.grp,.grp.glass,.tile,.tile.glass,.glass.cell,.pl,.pcard,.pvw,.mgrid,.fcard{border-radius:16px}
-.grp,.grp.glass,.tile,.tile.glass,.glass.cell,.pl,.fcard{background:var(--tint);box-shadow:none;border:0}
-.grp>*+*{border-top:1px solid var(--gl-lo)}
-html.dark .grp>*+*{border-top-color:var(--gl-lo)}
+.empty .ei{border-radius:50%;background:var(--ios-field);box-shadow:none}
+/* сгруппированные карточки, как в настройках iOS; разделитель с отступом */
+.grp,.grp.glass,.tile,.tile.glass,.glass.cell,.pl,.pcard,.pvw,.mgrid,.fcard{border-radius:26px}
+.grp,.grp.glass,.tile,.tile.glass,.glass.cell,.pl,.fcard,.nbanner.glass,.updc.glass,.how.glass{background:var(--ios-card);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none;border:0}
+.sheet .grp,.sheet .grp.glass,.sheet .tile.glass,.sheet .pl{background:var(--tint)}
+.grp{position:relative}
+.grp>*+*,html.dark .grp>*+*{border-top:0}
+.grp>.cell,.grp>.mini{position:relative}
+.grp>.cell+.cell::before,.grp>.mini+.mini::before,.grp>.prow+.cell::before{content:"";position:absolute;left:16px;right:16px;top:0;height:.5px;background:var(--ios-line)}
 .pcard,.pvw{background:var(--tint);border:0;box-shadow:none}
 .pcard.on{box-shadow:0 0 0 2px var(--accent)}
 .pvw .a{background:var(--bubble-bg);border:0}.pvw .b{background:var(--accent-fill)}
 .pl{height:48px}
-.row.pinned{background:color-mix(in srgb,var(--text) 6%,var(--side-bg))}
-.cell:active,.row:active{background:var(--gl-card2)}
-.cell{padding:10px 16px;min-height:52px}
+.cell:active,.row:active{background:var(--ios-press)}
+.cell{padding:10px 16px;min-height:50px;font-size:17px}
+.cell .cl{font-weight:400}
 /* скрим без размытия; меню и просмотр */
 .scrim{background:var(--scrim)}
 .cml .cmb{background:var(--scrim);}
 .lb{background:rgba(20,14,8,.86)}
 /* тосты */
-.toast{height:44px;border-radius:12px}
-.toast.bn{border-radius:16px}
+.toast{height:44px;border-radius:22px}
+.toast.bn{border-radius:28px}
 /* крестик закрытия окна и листа: 36×36, радиус 12, значок 18 */
-.sx{position:absolute;top:12px;right:12px;z-index:3;width:36px;height:36px;min-width:36px;padding:0;border-radius:12px;background:var(--surf2);color:var(--text2);display:grid;place-items:center;font-size:18px;line-height:1;flex:none}
+.sx{position:absolute;top:14px;right:14px;z-index:3;width:36px;height:36px;min-width:36px;padding:0;border-radius:50%;background:var(--surf2);color:var(--text2);display:grid;place-items:center;font-size:18px;line-height:1;flex:none}
 .sx svg{width:18px;height:18px}
 .sheet h3{padding:0 44px}
 
 /* ───── 1.2 каркас ───── */
-/* верхний краевой эффект .edge.t (геометрия app.css: высота --sat0 + 8px, blur 10px, маска) остаётся: он читаемо подкрашивает время и значки
-   статус-бара iOS, поэтому лежит над докованной шапкой. В тёмных темах градиент — цвет шапки (сливается с ней); в светлой остаётся прежняя
-   тёмная подложка (белый текст статус-бара). Нижний край .edge.b скрыт в app.css и остаётся скрытым. */
+/* верхний краевой эффект .edge.t (геометрия app.css) подкрашивает время и значки статус-бара iOS: в установленном приложении они белые */
 .edge{z-index:11}
 html.dark .edge.t{background:linear-gradient(color-mix(in srgb,var(--side-bg) 92%,transparent),transparent)}
-/* шапка страницы: докованная — сплошной фон тянется от верха экрана (под статус-бар) до низа строки; строка с кнопками там же (padding-top и кнопки 44 px — как в app.css) */
-.page:not(.base) .nav,.nav.sc{background:var(--side-bg);box-shadow:var(--bar-sh)}
-.nav.lg:not(.sc){background:none;box-shadow:none}
-.page.chat .nav{background:var(--side-bg);box-shadow:var(--bar-sh)}
-.nb,.nb.glass,.nav .nr>button,.nav .nr>button.glass,.nr.cap,.nr.cap.glass{background:none;box-shadow:none;border:0}
-.nb{border-radius:12px;transition:background .15s,color .15s}
-.nr>button{border-radius:12px}
-.nr>button.navav{border-radius:50%}
-.nb.t{font-size:15px;font-weight:700;color:var(--accent-ink)}
-.nr.cap{padding:0;gap:2px}
-.nt>span,.nt>span.glass{background:none;box-shadow:none;border:0;padding:0;border-radius:0;font-size:17px;font-weight:700;transition:opacity .25s}
-.nav.lg .nt>span{transform:none}
-.nav.lg .nb.glass{background:var(--surf2)}
-.nb .cnt{padding-right:2px}
-.nav.cn .nb{position:relative}
-.who,.who.glass{background:none;box-shadow:none;border:0;border-radius:12px;max-width:none}
-.who small.on{color:var(--accent-ink)}
-.lt{font-weight:700;letter-spacing:-.02em;font-size:30px}
-.pinbar,.pinbar.glass{border-radius:12px;background:var(--side-bg);box-shadow:var(--flat-shadow)}
-.jump,.jump.glass{border-radius:12px}
-.cnbar{border-radius:10px;background:var(--side-bg);box-shadow:var(--flat-shadow)}
+@media not all and (display-mode:standalone){html:not(.dark) .edge.t{display:none}}   /* во вкладке браузера строка состояния своя */
 
-/* нижняя панель вкладок: докованная на всю ширину, значок + подпись, выбранная — только цветом значка и подписи; бейдж-счётчик остаётся.
-   Положение значков и подписей — прежнее (относительно --sab): кнопки 48 px, нижний край кнопок на --sab − 5 px от низа экрана (было bottom: --sab − 10 + рамка и отступ 5);
-   сплошной фон тянется от нижнего края экрана до верха панели, отступ ленты (.scroll, --sab + 84) не менялся */
-.tabbar,.tabbar.glass{left:0;right:0;bottom:0;transform:none;width:auto;border-radius:0;gap:0;padding:5px 8px calc(var(--sab) - 5px);background:var(--side-bg);box-shadow:var(--bar-sh-up)}
-.tb{flex:1;width:auto;min-width:0;height:48px;border-radius:12px;font-size:22px;gap:2px;color:var(--text2);background:none!important;transition:color .15s}
+/* шапка без полосы: под ней содержимое размывается и растворяется; кнопки — стеклянные круги и капсулы */
+.nav{padding-left:16px;padding-right:16px;gap:8px}
+.nav::before,.fseg::before{content:"";position:absolute;left:0;right:0;z-index:-1;pointer-events:none;opacity:0;transition:opacity .2s;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  background:linear-gradient(rgba(var(--edge),.96) 50%,rgba(var(--edge),.62) 78%,rgba(var(--edge),0));-webkit-mask-image:linear-gradient(#000 72%,transparent);mask-image:linear-gradient(#000 72%,transparent)}
+.nav::before{top:0;height:calc(100% + 16px)}
+.nav.sc::before,.page.chat .nav::before{opacity:1}
+.tabview[data-tab="chats"]:has(.fseg.stuck) .nav::before{opacity:0}
+.nb{width:44px;height:44px;min-width:44px;padding:0;border-radius:22px;transition:transform .25s cubic-bezier(.3,1.6,.5,1)}
+.nb:active,.nav .nr>button.glass:active,.nav.cn .who:active{transform:scale(1.08)}
+.nb.t{width:auto;padding:0 16px;font-size:15px;font-weight:600;color:var(--accent-ink)}
+.nr>button,.nr.cap>button{border-radius:22px}
+.nr.cap{padding:0 1px;gap:0;border-radius:22px}
+.nt>span,.nt>span.glass{background:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none;border:0;padding:0;border-radius:0;font-size:17px;font-weight:600;transition:opacity .25s}
+.nav.lg .nt>span{transform:none}
+.nb .cnt{padding-right:2px}
+.lt{font-size:34px;line-height:41px;font-weight:700;letter-spacing:.01em;margin:0;padding:0 0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:opacity .15s}
+.nav.lg~.scroll{padding-top:calc(var(--sat) + 46px)}
+.nav.lg.sc~.scroll .lt{opacity:0}
+
+/* фильтр под поиском «Все · Новые · Личные · Группы»: прилипает под шапкой и тогда сам рисует край */
+.fseg{position:sticky;top:0;z-index:6;margin:0 -16px;padding:0 16px 8px}
+.fseg[hidden]{display:none}
+.fseg::before{top:calc(-1 * var(--sat) - 46px);bottom:-14px}
+.fseg.stuck::before{opacity:1}
+.fs4{position:relative;display:flex;height:36px;padding:2px;border-radius:18px}
+.fs4 i{position:absolute;left:2px;top:2px;bottom:2px;width:calc((100% - 4px) / 4);border-radius:16px;background:var(--ios-press);transform:translateX(calc(var(--at,0) * 100%));transition:transform .4s cubic-bezier(.3,1.35,.5,1)}
+.fs4 button{position:relative;flex:1;font-size:14px;font-weight:500}
+.fs4 button.on{font-weight:600}
+
+/* панель вкладок: парящая капсула с «линзой», значок и подпись */
+.tabbar,.tabbar.glass{left:50%;right:auto;bottom:max(8px,calc(var(--sab) - 13px));width:280px;height:62px;transform:translateX(-50%);padding:4px;gap:0;border-radius:31px;touch-action:none}
+.tblens{position:absolute;left:4px;top:4px;height:54px;width:calc((100% - 8px) / 3);border-radius:27px;background:var(--ios-press);transform:translateX(calc(var(--at,0) * 100%));transition:transform .45s cubic-bezier(.3,1.35,.5,1),scale .25s}
+.tblens.drag{transition:scale .25s}
+.tblens.lift{scale:1.14;background:rgba(255,255,255,.3);box-shadow:inset 1px 1px 2px rgba(255,255,255,.9),inset -1px -1px 2px rgba(255,255,255,.6),0 4px 14px rgba(0,0,0,.14)}
+html.dark .tblens.lift{background:rgba(255,255,255,.1);box-shadow:inset 1px 1px 2px rgba(255,255,255,.25),0 4px 14px rgba(0,0,0,.3)}
+.tb{flex:1;width:auto;min-width:0;height:54px;border-radius:27px;gap:2px;color:var(--text);background:none;transition:color .15s;z-index:1}
+.tb:active{transform:none}
+.tb svg.i{width:27px;height:27px}
+.tb svg.fill{fill:currentColor;stroke:none}
 .tb span{display:block;font-size:10.5px;font-weight:600;line-height:1.2}
 .tb.on{color:var(--accent-ink)}
-.tb .bd{top:2px;right:calc(50% - 32px);left:auto}
+.tb .bd{top:2px;left:calc(50% + 6px);right:auto;min-width:21px;height:18px;border-radius:9px;font-size:12px;background:#ff3b30}
 
-/* шторки: плоский лист 22, ручка, без размытия; логика --kbh и bottom: 8px + --kbh в app.css остаётся */
-.sheet,.sheet.glass-pop{border-radius:22px;background:var(--side-bg);box-shadow:var(--pop-shadow);border:0}
+/* шторки: сплошной лист с крупным скруглением; логика --kbh и bottom: 8px + --kbh в app.css */
+.sheet,.sheet.glass-pop{border-radius:34px;background:var(--side-bg);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:var(--pop-shadow);border:0}
 .sheet .gr{opacity:.2}
 .sheet{transition:transform .35s var(--gl-ease),bottom .3s var(--gl-ease)}
 .sheet .sb{padding:0 4px;margin:0 -4px}
 
-/* ───── поле ввода: докованная панель от низа экрана до верха поля + 9 px (само поле и --co/--ch не менялись) ───── */
-.comp::before{content:"";position:absolute;z-index:-1;left:-10px;right:-10px;top:-9px;bottom:calc(-1 * var(--co,20px) - 3px);background:var(--side-bg);box-shadow:var(--bar-sh-up);pointer-events:none}
-.phone.kb .comp::before,.phone.kbr .comp::before,.phone.ep .comp::before,.phone.kbo.ep .comp::before{bottom:-8px}
-.comp.cs>.cfield{background:var(--surf2);border-radius:12px;overflow:hidden}
-.comp .cbtn,.sendb{border-radius:12px;background:var(--surf2);box-shadow:none}
-.cfield,.cfield.glass{border-radius:12px;background:var(--surf2);box-shadow:none}
-.sendb.ready{background:var(--accent-fill);color:#fff;border:0;box-shadow:none}
+/* боковая панель: профиль, пространства, папки (js/ui/spaces.js) */
+.tabview[data-tab="chats"],.tabview[data-tab="contacts"]{touch-action:pan-y}
+.dr-shade{position:absolute;inset:0;z-index:29;background:rgba(0,0,0,.25);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .42s;touch-action:none}
+.dr-shade.on{pointer-events:auto}
+.drawer{position:absolute;left:8px;top:8px;bottom:8px;width:min(310px,calc(100% - 56px));z-index:30;border-radius:44px;overflow:hidden;visibility:hidden;transition:transform .42s cubic-bezier(.32,.72,0,1);touch-action:pan-y}
+.drawer.glass-pop{background:color-mix(in srgb,var(--side-bg) 90%,transparent)}
+.drawer.drag,.dr-shade.drag{transition:none}
+.dr-in{height:100%;overflow-y:auto;overscroll-behavior:contain;padding:calc(var(--sat0) + 2px) 10px var(--sab);scrollbar-width:none;touch-action:pan-y}
+.dr-in::-webkit-scrollbar{display:none}
+.dr-me{display:flex;align-items:center;gap:12px;width:100%;padding:6px 8px;border-radius:28px;text-align:left}
+.dr-me .av{width:44px;height:44px;font-size:16px}
+.dr-who{flex:1;min-width:0}.dr-who b,.dr-who small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dr-who b{font-size:17px;font-weight:600}.dr-who small{font-size:13px;color:var(--muted)}
+.dr-me>.i{color:var(--muted);font-size:16px}
+.dr-h{font-size:20px;font-weight:700;padding:20px 14px 8px}
+.dr-row{display:flex;align-items:center;gap:10px;width:100%;height:46px;padding:0 12px;border-radius:23px;font-size:17px;text-align:left}
+.dr-row.on{background:var(--ios-press);font-weight:600}
+.dr-ic{width:32px;flex:none;display:grid;place-items:center;font-size:22px}
+.dr-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dr-n{color:var(--muted);font-variant-numeric:tabular-nums}
+.dr-sq{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;color:#fff;font-size:11px;font-weight:700}
+.dr-face{font-size:14px;font-weight:700}
+
+/* ───── поле ввода: круглая «+», капсула поля и круглая отправка из стекла, переписка видна под ними ───── */
+.phone{--co:calc(var(--sab) - 6px)}
+.comp{bottom:calc(var(--sab) - 6px)}
+.comp .cbtn,.sendb{border-radius:50%}
+.cfield,.cfield.glass,.comp.cs>.cfield{border-radius:23px;background:var(--glass-bg);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);box-shadow:var(--glass-sh);overflow:hidden}
+.sendb.ready{background:var(--accent-fill);-webkit-backdrop-filter:none;backdrop-filter:none;color:#fff;border:0;box-shadow:none}
+/* панели над полем (ответ, вложения, превью ссылки, форматирование) */
+.comp.cs>.xtra:has(.cbar,.axs,.lpv:not([hidden]),.fmtbar:not([hidden]),.fpv:not([hidden]),.rnote:not([hidden])){margin-bottom:6px;border-radius:22px;background:var(--glass-dense);-webkit-backdrop-filter:var(--dense-blur);backdrop-filter:var(--dense-blur);box-shadow:var(--glass-sh)}
 .kbd,.epanel{background:var(--side-bg);border-top:0;box-shadow:0 -8px 24px -12px rgba(60,40,20,.2)}
 .kr button{background:var(--surf2);box-shadow:none;border-radius:8px}
 .kr.last .go{background:var(--accent-fill)}
-.ep-tab{border-radius:12px}.ep-tab[aria-selected="true"]{background:var(--sel);box-shadow:none}
+.ep-tab{border-radius:50%}.ep-tab[aria-selected="true"]{background:var(--sel);box-shadow:none}
 .ep-row button,.fmtbar button{border-radius:12px}
 .gt{box-shadow:none;border-radius:16px}
 
@@ -232,37 +284,65 @@ html.dark .edge.t{background:linear-gradient(color-mix(in srgb,var(--side-bg) 92
 .annp-c{border-radius:22px;background:var(--side-bg);border:0;box-shadow:var(--pop-shadow);}
 .annp-ok{background:var(--accent-fill);border:0;border-radius:12px}
 .annp-r{border:0;border-radius:10px}
-.login{background:var(--app-bg)}
 .fcard{background:var(--tint);border:0}
-.tiles .tile{border-radius:16px}
+.tiles .tile{border-radius:22px}
 .hero .av{box-shadow:none}
 
-/* ═══════════════ 1.3 список чатов ═══════════════ */
-/* как «Контакты» и настройки: большой заголовок в ленте уходит в центр шапки; панель папок липнет под шапкой и становится сплошной. top:52px = низ шапки (sat+46) минус верхний отступ ленты (sat−6): sticky считает от внутреннего края ленты */
+/* ═══════════════ 1.3 списки: чаты, темы, контакты ═══════════════ */
+/* строки лежат прямо на фоне, во всю ширину; черта — от текста */
+.grp:not(.cmc):has(>.row){margin:0 -16px;border-radius:0;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+.grp>.row{min-height:76px;padding:8px 16px;gap:12px;background:none;touch-action:pan-y}
+.grp>*~.row::before{content:"";position:absolute;left:84px;right:0;top:0;height:.5px;background:var(--ios-line)}
+.row .av{width:56px;height:56px;font-size:20px}
+.r1{gap:5px}
+.r1 b{font-size:17px;font-weight:600}
+.r1 .tm{font-size:15px;margin-left:1px}
+.r1 .st{color:var(--muted);font-size:14px;display:flex;flex:none}
+.r1 .st.live{color:#34c759}
+.r1 .tm-chev{color:var(--muted)}
+.r2 .pv{font-size:15px;line-height:20px;color:var(--muted)}
+.tabview[data-tab="chats"] .r2 .pv,.page[data-room] .grp .r2 .pv{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.grp>.row.pinned{background:none}
+.grp>.row:active{background:var(--ios-press)}
+.tabview[data-tab="contacts"] .grp>.row{min-height:62px}
+.tabview[data-tab="contacts"] .row .av{width:44px;height:44px;font-size:16px}
+.tabview[data-tab="contacts"] .grp>*~.row::before{left:72px}
+.tabview .gh{padding:14px 0 6px}
+/* действия по смахиванию (js/ui/swipe.js) */
+.grp>.row.swd{z-index:1;background:var(--side-bg);transition:none}
+.grp>.row.swd.swa-t{transition:transform .35s cubic-bezier(.32,.72,0,1)}
+.swrow{position:absolute;left:0;right:0;display:flex;justify-content:space-between;pointer-events:none}
+.swl,.swr{display:flex;align-items:center;gap:8px;padding:0 4px;pointer-events:auto}
+.swb{width:66px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;color:var(--muted);white-space:nowrap}
+.swb i{width:66px;height:40px;border-radius:20px;display:grid;place-items:center;color:#fff;font-size:21px}
+.nbanner,.updc,.how{box-shadow:none;border-radius:26px}
+/* профиль группы: фильтр участников чипами */
 .fbar{position:sticky;top:52px;z-index:6;margin:0 -16px 6px;display:flow-root}
 .fbar .chips{margin:0;padding:6px 16px 10px}
-.fbar.stuck{background:var(--side-bg);box-shadow:var(--bar-sh)}
-.tabview[data-tab="chats"]:has(.fbar) .nav.sc{box-shadow:none}
-.chips.fo>.fgrp,.chips.fo>.fgrp.glass{margin:0}
+.chips.fo>.fgrp,.chips.fo>.fgrp.glass{margin:0;-webkit-backdrop-filter:none;backdrop-filter:none}
 .fgrp .fin{margin:0;gap:8px;border-radius:0}
-.nbanner,.updc,.how{background:var(--tint);box-shadow:none;border-radius:16px}
-.row .av .type{border-radius:6px}
+.row .av .type{border-radius:8px}
 
 /* ═══════════════ 1.4 переписка ═══════════════ */
-/* шапка чата: назад со счётчиком-значком, аватар, имя и подстрока, справа кнопки звонка (если они есть). Разметка прежняя; порядок задан CSS: аватарка-кнопка (она открывает профиль) стоит слева от имени */
-.page.chat .nav{padding-left:4px;padding-right:8px;gap:4px}
-.nav.cn .nr{display:contents}
-.nav.cn .nb{order:0;width:44px;padding:0}
-.nav.cn .navav{order:1}
-.nav.cn .who{order:2;flex:1;height:46px;justify-content:flex-start;text-align:left;padding:0 6px;border-radius:12px}
-.nav.cn .who>span{text-align:left}
-.nav.cn .nr>button{order:3;pointer-events:auto;width:44px;height:46px;border-radius:12px}
-.nav.cn .nr>button.navav{order:1;width:40px;border-radius:12px}
-.nav.cn .navav .av{width:38px;height:38px}
-.nav.cn .nb .cnt{position:absolute;top:1px;right:-2px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent-fill);color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center}
-.who b{font-size:15px}
+/* шапка чата: «‹ 59», капсула с названием по центру и капсула с кнопками звонка; профиль открывается названием.
+   Аватарка остаётся, только когда звонить отсюда нельзя */
+.page.chat .nav{padding-left:10px;padding-right:10px;gap:8px}
+.nav.cn .nb{order:0;width:auto;min-width:44px;height:44px;padding:0 14px 0 9px;gap:2px}
+.nav.cn .nb:has(.cnt:empty){width:44px;padding:0}
+.nav.cn .nb .cnt{font-size:17px;font-weight:400;padding:0;line-height:1}
+.nav.cn .who{order:1;flex:1;min-width:0;height:44px;border-radius:22px;justify-content:center;text-align:center;padding:0 14px;line-height:1.2;transition:transform .25s cubic-bezier(.3,1.6,.5,1)}
+.nav.cn .who>span{text-align:center}
+.who b{font-size:16px;font-weight:600}
+.who small{font-size:12.5px}
+.who small.on{color:var(--text2)}
+.who small.on::before{content:"";display:inline-block;width:7px;height:7px;border-radius:4px;background:#34c759;margin-right:5px}
+.nav.cn .nr{order:2;display:flex;flex:none;gap:0;height:44px;border-radius:22px;padding:0 1px;pointer-events:auto}
+.nav.cn .nr>button{width:42px;height:44px;border-radius:22px}
+.nav.cn .nr>button.glass{background:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+.nav.cn .nr:has([data-c="call"],[data-c="vcall"],.cl-mjoin) .navav{display:none}
+.nav.cn .navav .av{width:36px;height:36px}
 /* плашка закреплённого: ниже шапки на зазор 8 px (PLAN 4.1: было --sat + 44, стало --sat + 56; отступ ленты .chat.pinned .scroll было --sat + 112, стало --sat + 124) */
-.pinbar,.pinbar.glass{top:calc(var(--sat) + 56px);left:10px;right:10px}
+.pinbar,.pinbar.glass{top:calc(var(--sat) + 56px);left:10px;right:10px;border-radius:22px}
 .chat.pinned .scroll{padding-top:calc(var(--sat) + 124px)}
 /* пузыри: сплошные, радиус 18; соседи по серии 5, у последнего хвост — логика и форма хвоста из extra.css не меняются */
 .bub{--tl:18px;--tr:18px;--br:18px;--bl:18px;transition:none}
@@ -320,36 +400,52 @@ html.dark .edge.t{background:linear-gradient(color-mix(in srgb,var(--side-bg) 92
 .gp-retry{border-radius:10px}
 
 /* ═══════════════ 1.6 меню ═══════════════ */
-.cmr{background:var(--side-bg);box-shadow:var(--pop-shadow);border-radius:16px;padding:6px;gap:2px}
-.cmr button{border-radius:12px;width:44px;height:44px;transition:background .15s}
-.cmr button:active{transform:none;background:var(--surf2)}
-.cmm,.upm{background:var(--side-bg);box-shadow:var(--pop-shadow);border-radius:16px;padding:6px}
-.cmm button,.upm button{border-radius:12px}
-.cmm .sp{background:var(--gl-lo)}
+/* как в iOS: значок слева, реакции капсулой, всё позади размыто */
+.cml .cmb{background:var(--scrim);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
+.cmr{border-radius:28px;padding:4px 6px;gap:0}
+.cmr button{border-radius:50%;width:43px;height:44px;transition:background .15s}
+.cmr button:active{transform:none;background:var(--ios-press)}
+.cmm,.upm{border-radius:26px;padding:6px 0;overflow:hidden}
+.cmm button,.upm button{gap:14px;height:44px;border-radius:0;padding:0 20px;font-size:17px;font-weight:400}
+.cmm button{flex-direction:row-reverse;justify-content:flex-end}
+.cmm button .i,.upm button .i{color:var(--text);font-size:20px}
+.cmm button.d .i{color:var(--danger)}
+.cmm button:active,.upm button:active{background:var(--ios-press)}
+.cmm .sp{height:.5px;margin:5px 16px;background:var(--ios-line)}
 .cmc .mrow .bub{box-shadow:var(--bub-sh)}
+.cmc.grp{border-radius:26px!important;background:var(--side-bg)}
+.cmc>.row{min-height:76px;padding:8px 16px}
 
 /* ═══════════════ 1.7–1.9 профили, настройки, окна и состояния ═══════════════ */
 /* подпись группы строк: класс .gh (был .gl — совпадал с корнем окна гостевой ссылки в shared/guestlinks.js) */
-.gh{padding:2px 4px 8px}
-.gf{padding:0 4px 14px}
+.gh{font-size:13px;font-weight:600;letter-spacing:0;text-transform:none;padding:2px 16px 8px}
+.gf{font-size:13px;padding:0 16px 16px}
+.prow{min-height:84px}.prow .av{width:60px;height:60px}.prow b{font-size:20px;font-weight:500}
 .hero .av,.pgav .av{box-shadow:none}
 .pgcam{border-color:var(--side-bg);border-radius:10px}
 .mgrid i,.mgrid .mt{border-radius:0}
-.mini .ck,.ck{border-radius:8px}
+.mini .ck,.ck{border-radius:50%}
 .ficons button{background:var(--surf2)}
 .ficons button.on{box-shadow:0 0 0 2px var(--fc)}
 .cell input.tm{background:var(--surf2);border-radius:10px}
 .nbanner>.ibtn{margin-left:auto}
 
-/* вход: карточка по центру на фоне --app-bg */
-.login{background:var(--app-bg)}
-.login-in{background:var(--side-bg);border-radius:22px;box-shadow:var(--flat-shadow);padding:28px 22px 20px;max-width:none;width:100%}
-.login .lg{width:72px;height:72px;border-radius:18px;background:var(--accent-soft);color:var(--accent-ink);box-shadow:none;margin-bottom:14px;font-size:36px}
-.login h1{font-size:28px;font-weight:700;letter-spacing:-.02em}
-.login .fld{height:48px;margin:5px 0}
-.login .err{text-align:left;margin:6px 0 4px;font-weight:500}
-.login .abtn{height:48px;border-radius:12px;background:var(--accent-fill);color:#fff;margin-top:6px}
+/* вход: как в приложении — значок, название и сгруппированные поля прямо на фоне */
+.login{background:var(--surf2);padding-left:20px;padding-right:20px}
+.login-in{max-width:none;width:100%;align-items:stretch}
+.lg-ic{align-self:center;width:84px;height:84px;border-radius:21px;background:var(--accent-fill);color:#fff;display:grid;place-items:center;margin-bottom:18px}
+.login h1{font-size:28px;line-height:34px;font-weight:700;letter-spacing:0;text-align:center;margin:0 0 6px}
+.login .sub{font-size:15px;line-height:20px;color:var(--muted);text-align:center;margin:0 0 28px}
+.lg-card{background:var(--side-bg);border-radius:26px;overflow:hidden}
+.lg-row{display:flex;align-items:center;min-height:48px;padding-left:16px;font-size:17px;position:relative}
+.lg-row+.lg-row::before{content:"";position:absolute;left:16px;right:0;top:0;height:.5px;background:var(--ios-line)}
+.lg-row span{width:92px;flex:none}
+.lg-row input{flex:1;min-width:0;height:48px;padding-right:16px;font-size:17px;color:var(--text)}
+.lg-row input::placeholder{color:var(--muted)}
+.login .err{text-align:center;margin:12px 0 0;font-size:12.5px;font-weight:400}
+.login .abtn{height:50px;border-radius:25px;margin-top:12px;font-size:17px;background:var(--accent-fill);color:#fff;border:0}
 .login .abtn:disabled{opacity:.75}
+.lg-ver{font-size:12px;color:var(--muted);text-align:center;margin-top:18px}
 
 /* плашка «нет связи» в переписке: на 8 px ниже шапки (шапка заканчивается на --sat + 48); закреплённое при этом уходит ниже неё */
 .cnbar{top:calc(var(--sat) + 56px);left:10px;right:10px;transform:none;height:34px;padding:0 14px;justify-content:center;border-radius:10px;box-shadow:var(--flat-shadow)}
@@ -383,7 +479,6 @@ html .gl-bg{--gl-bg2:var(--surf2);--gl-bd:var(--gl-lo);--gl-hv:var(--gl-hov);--g
 .gl-bg .gl-chip,html .gl-bg .gl-chip{border:0;border-radius:10px;background:color-mix(in srgb,currentColor 12%,transparent)}
 .gl-bg .gl-ib,.gl-bg .gl button.gl-ib{border:0;background:var(--surf2);border-radius:12px}
 .gl-pop{border:0;border-radius:14px;box-shadow:var(--pop-shadow);background:var(--side-bg)}
-.login{padding-left:20px;padding-right:20px}
 
 /* ═══════════════ 1.10 звонки ═══════════════
    Разметку и CSS рисует /shared/calls.js (стили вставляются в <head> после этого файла), поэтому здесь селекторы с префиксом html — они сильнее по специфичности.
@@ -454,25 +549,7 @@ html .cl-gt{border-radius:6px}
 @keyframes gl-sheet-in{from{transform:translateY(110%)}to{transform:none}}
 @keyframes gl-sheet-out{to{transform:translateY(110%)}}
 
-/* Панели у нижнего края заходят за край оболочки на 3px (оболочка обрезает): при дробном масштабе --sc и округлении пикселей иначе внизу просвечивает 1px ленты */
-.tabbar::after{content:"";position:absolute;left:0;right:0;top:100%;height:3px;background:var(--side-bg);pointer-events:none}
-
-/* ───── панель пространств: список чатов сдвигается вправо и открывает её слева (js/ui/spaces.js) ───── */
-.tabview[data-tab="chats"]{touch-action:pan-y}
-.tabview[data-tab="chats"].spslide{background:var(--side-bg);z-index:2}
-.tabview.sp-open>*{pointer-events:none}
-.spdr{position:absolute;left:0;top:0;bottom:0;width:70%;visibility:hidden;overflow-y:auto;background:var(--app-bg);padding:calc(var(--sat,env(safe-area-inset-top,0px)) + 64px) 10px 110px}
-.spdr .gf{padding:10px 6px;font-size:12px;line-height:1.4;color:var(--muted)}
-.spi{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;text-align:left;color:var(--text);position:relative}
-.spi+.spi{border-top:1px solid var(--gl-lo)}
-.spi.on{background:color-mix(in srgb,var(--fc) 14%,transparent)}
-.spi-ic{flex:none;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:13px;color:var(--fc);background:color-mix(in srgb,var(--fc) 18%,transparent)}
-.spi-ic b{font-weight:700;letter-spacing:.02em}
-.spi-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
-.spi-t b{font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.spi-t small{font-size:12px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
-/* Medeo Sans: цифры одной ширины — время, счётчики, таймер звонка */
+/* цифры одной ширины — время, счётчики, таймер звонка */
 .r1 .tm,.bd,.cl-tm{font-variant-numeric:tabular-nums}
 
 /* ───── Зоны нажатия ─────

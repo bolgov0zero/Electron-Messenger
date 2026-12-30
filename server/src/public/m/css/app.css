@@ -1,5 +1,5 @@
 
-/* /m: мобильный клиент. Структура и размеры — здесь, оформление (токены тем, поверхности, кнопки, формы) — в flat.css (вариант B «Мягкий»).
+/* /m: мобильный клиент. Структура и размеры — здесь, оформление (токены тем, поверхности, кнопки, формы) — в flat.css (как в приложении на iPhone).
    Система форм: кнопки, поля, пункты 12 · карточки 16 · листы и панели 22 · чипы 8–10 · пузыри 18. Отступы 4/8, значки 16/18/20/22 (обводка 2), слои z: 10 контент · 20 полосы · 30 всплывающее · 40 окна · 50 тосты. */
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
@@ -288,7 +288,7 @@ html.dark .grp>*+*{border-top-color:rgba(255,255,255,.07)}
 .mcopy{text-align:center;font-size:12.5px;color:var(--muted);padding:6px 0 20px}
 .fedit{display:flex;gap:10px;align-items:center;margin:10px 0}.fcols{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.fcols button{width:34px;height:34px;border-radius:50%;background:var(--fc);box-shadow:;transition:transform .35s var(--gl-ease)}.fcols button.on{box-shadow:0 0 0 3px var(--gl2),0 0 0 5px var(--fc)}
 .fic{width:48px;height:48px;border-radius:16px;display:grid;place-items:center;font-size:24px;color:var(--fc);background:color-mix(in srgb,var(--fc) 18%,transparent);flex:none}
-@media (max-width:520px){.bar{display:none}.phone{border-radius:0;box-shadow:none}.fit{position:fixed;top:0;left:0;width:100vw;height:100dvh}body{background:var(--gl-base)}.isl,.sbar,.home{display:none}.phone{--sat0:calc(max(14px,env(safe-area-inset-top)) / var(--sc,1));--sat:calc(var(--sat0) + 24px);--sab:calc(max(20px,env(safe-area-inset-bottom)) / var(--sc,1));touch-action:manipulation}}
+@media (max-width:520px){.bar{display:none}.phone{border-radius:0;box-shadow:none}.fit{position:fixed;top:0;left:0;width:100vw;height:100dvh}body{background:var(--gl-base)}.isl,.sbar,.home{display:none}.phone{--sat0:calc(max(14px,env(safe-area-inset-top)) / var(--sc,1));--sat:calc(var(--sat0) + 10px);--sab:calc(max(20px,env(safe-area-inset-bottom)) / var(--sc,1));touch-action:manipulation}}
 @media (prefers-reduced-motion:reduce){.page,.tabview,.sheet,.cmm,.cmr,.toast{transition-duration:.01s}}
 
 /* Служебные области iOS (резервирует система): статус-бар/остров сверху и индикатор «домой» снизу.

@@ -1,4 +1,4 @@
-// /m — папки чатов по макету: чипы над списком, лист «В папку», лист правки папки, «Настройки → Папки».
+// /m — папки чатов: лист «В папку», лист правки папки, «Настройки → Папки». Сами папки выбираются в боковой панели (spaces.js).
 // Данные и сеть — B.folders (core/folders.js).
 B.ui = B.ui || {};
 B.ui.folders = (function () {
@@ -6,16 +6,6 @@ B.ui.folders = (function () {
   var COLORS = ['#4b8df0', '#19b394', '#d0566a', '#e8571f', '#7bc04a', '#b06af0', '#f0a030', '#8a97a8'];
   var KEYS = Object.keys(B.FI);
   function plural(n) { return n % 10 === 1 && n % 100 !== 11 ? 'чат' : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) ? 'чата' : 'чатов'; }
-
-  // Чипы над списком: «Все чаты» и папки (капсула с прокруткой вбок, липнет под бейджем раздела)
-  function barHtml() {
-    if (!F.list.length) return '';
-    var chip = function (id, ic, name, n) {
-      return '<button class="chip' + (F.filter === id ? ' on' : '') + '" data-fo="' + id + '">' + FI(ic) + B.esc(name) + (n ? '<b class="cb">' + (n > 99 ? '99+' : n) + '</b>' : '') + '</button>';
-    };
-    var all = F.list.reduce(function (s, f) { return s + F.unread(f); }, 0);
-    return '<div class="fbar"><div class="chips fo"><div class="fgrp glass"><div class="fin"><i class="thumb"></i>' + chip('all', 'chat', 'Все чаты', all) + F.list.map(function (f) { return chip(f.id, f.icon || 'folder', f.name, F.unread(f)); }).join('') + '</div></div></div></div>';
-  }
 
   // Бегунок под активным чипом (как у нижней панели): панель при смене папки строится заново, поэтому новый бегунок
   // стартует с места прежнего и плавно едет к активному чипу. prev — {l, w} прежнего бегунка
@@ -100,7 +90,7 @@ B.ui.folders = (function () {
     return '<div class="grp glass">' + (F.list.length ? F.list.map(function (f) {
       return '<button class="cell" data-f="' + f.id + '"><span class="fic" style="--fc:' + f.color + ';width:36px;height:36px;border-radius:12px;font-size:19px">' + FI(f.icon) + '</span><span class="cl">' + B.esc(f.name) + '</span><span class="cv">' + f.chat_ids.length + '</span><span class="ch">' + I('chevRight') + '</span></button>';
     }).join('') : '<div class="empty" style="padding:24px 20px"><b>Папок пока нет</b><span>Папки помогают разобрать чаты по темам.</span></div>') + '</div>' +
-      '<button class="abtn pri" data-new' + (F.list.length >= F.MAX ? ' disabled' : '') + '>' + I('plus') + 'Новая папка</button><div class="gf" style="margin-top:12px">Папки показываются чипами над списком чатов. Чат попадает в папку долгим нажатием на него в списке: «В папку».</div>';
+      '<button class="abtn pri" data-new' + (F.list.length >= F.MAX ? ' disabled' : '') + '>' + I('plus') + 'Новая папка</button><div class="gf" style="margin-top:12px">Папки выбираются в боковой панели: кнопка слева вверху списка чатов. Чат попадает в папку долгим нажатием на него в списке: «В папку».</div>';
   }
   function openPage() {
     var el = B.ui.setPage('Папки', rowsHtml()); el.dataset.fldpg = 1;
@@ -113,5 +103,5 @@ B.ui.folders = (function () {
     var p = B.nav.stack.map(function (s) { return s.el; }).find(function (e) { return e.dataset.fldpg; });
     if (p) { var sc_ = $('.scroll', p), y = sc_.scrollTop; sc_.innerHTML = rowsHtml(); sc_.scrollTop = y; }
   });
-  return { barHtml: barHtml, settle: settle, watchEdges: watchEdges, thumbOf: thumbOf, chatSheet: chatSheet, editor: editor, openPage: openPage };
+  return { settle: settle, watchEdges: watchEdges, thumbOf: thumbOf, chatSheet: chatSheet, editor: editor, openPage: openPage };
 })();

@@ -76,7 +76,7 @@ B.esc = function (s) {
 // Иконки макета (Lucide): имена как в макете (chevLeft, dots, checks...). I() ищет сначала здесь, затем в общем наборе B.IC
 B.MI = {
 search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',plus:'<path d="M5 12h14"/><path d="M12 5v14"/>',
-chevDown:'<path d="m6 9 6 6 6-6"/>',chevUp:'<path d="m18 15-6-6-6 6"/>',chevRight:'<path d="m9 18 6-6-6-6"/>',chevLeft:'<path d="m15 18-6-6 6-6"/>',
+chevDown:'<path d="m6 9 6 6 6-6"/>',dotsH:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/>',chevUp:'<path d="m18 15-6-6-6 6"/>',chevRight:'<path d="m9 18 6-6-6-6"/>',chevLeft:'<path d="m15 18-6-6 6-6"/>',
 x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',dots:'<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>',
 clip:'<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
 pen:'<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',

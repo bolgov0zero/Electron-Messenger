@@ -18,9 +18,9 @@ B.ui.settings = (function () {
     var u = S.user || {}, mods = window.Modules ? Modules.list().filter(function (m) { return m.on; }).length : 0;
     var upd = B.app.newVersion ? '<div class="updc glass">' + I('upd') + '<div class="t"><b>Вышла новая версия</b><span>Применится после перезагрузки</span></div><button class="btn pri sm" data-s="reload">Обновить</button></div>' : '';
     body.innerHTML = upd + '<div class="grp glass"><button class="prow" data-s="me">' + (u.id ? B.avatar.user(u.id, u.display_name || '', 0, true) : '') + '<div style="flex:1;min-width:0"><b>' + B.esc(u.display_name || '') + '</b><span>@' + B.esc(u.username || '') + '</span></div><span class="ch" style="color:var(--muted)">' + I('chevRight') + '</span></button></div>' +
-      '<div class="grp glass">' + cell('appearance', 'palette', '#af52de', 'Внешний вид', { system: 'Система', light: 'Светлая', navy: 'Синяя' }[B.theme.pref()]) + cell('notif', 'bell', '#ff3b30', 'Уведомления', notifText()) + (window.Calls && Calls.available() ? cell('calls', 'phone', '#30b0c7', 'Звонки', callsMeta()) : '') + cell('modules', 'puzzle', '#34c759', 'Модули', mods || '') + cell('folders', 'folder', '#ff9500', 'Папки', B.folders.list.length || '') + '</div>' +
-      '<div class="grp glass"><div class="cell"><span class="cl">Отображать пространства</span>' + tg('spaces', B.spaces.on(), 'Отображать пространства') + '</div></div><div class="gf">Включите, чтобы выбирать пространство: на вкладке «Чаты» проведите по списку вправо, и слева откроется панель пространств. Останутся люди и чаты из выбранного.</div>' +
-      '<div class="grp glass">' + cell('blocks', 'ban', '#8e8e93', 'Блокировки', S.blocked.length || '') + cell('diag', 'gear', '#5e6ad2', 'Диагностика') + '</div>' +
+      '<div class="grp glass">' + cell('appearance', 'palette', '#5e5ce6', 'Внешний вид', { system: 'Система', light: 'Светлая', navy: 'Синяя' }[B.theme.pref()]) + cell('notif', 'bell', '#ff3b30', 'Уведомления', notifText()) + (window.Calls && Calls.available() ? cell('calls', 'phone', '#30b94d', 'Звонки', callsMeta()) : '') + cell('modules', 'puzzle', '#bf5af2', 'Модули', mods || '') + cell('folders', 'folder', '#0a84ff', 'Папки', B.folders.list.length || '') + '</div>' +
+      '<div class="grp glass"><div class="cell"><span class="cl">Отображать пространства</span>' + tg('spaces', B.spaces.on(), 'Отображать пространства') + '</div></div><div class="gf">Включите, чтобы выбирать пространство: в боковой панели — кнопка слева вверху списка чатов или смахивание от левого края. Останутся люди и чаты из выбранного.</div>' +
+      '<div class="grp glass">' + cell('blocks', 'ban', '#ff453a', 'Блокировки', S.blocked.length || '') + cell('diag', 'gear', '#8e8e93', 'Диагностика') + '</div>' +
       '<div class="grp glass">' + cell('logout', 'logout', '#ff3b30', 'Выйти', '', 1) + '</div><div class="gf" style="text-align:center;margin-top:-8px">Версия ' + B.esc((window.APP_VERSION || '').replace('?v=', '') || '—') + '</div><div class="mcopy">w/ <span style="color:var(--danger)">♥</span> by bolgov0zero</div>';
     if (u.id) B.avatar.apply(body);
   }
@@ -206,5 +206,5 @@ B.ui.settings = (function () {
     if (p) { $('.scroll', p).innerHTML = blocksHtml(); B.avatar.apply(p); } render();
   });
   ['app:ready', 'avatar:updated', 'folders:changed', 'app:update', 'spaces:changed'].forEach(function (ev) { B.bus.on(ev, render); });
-  return { mount: mount, render: render };
+  return { mount: mount, render: render, openMe: openMe };
 })();

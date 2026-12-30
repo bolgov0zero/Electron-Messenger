@@ -295,7 +295,7 @@ B.ui.chat = (function () {
     el.innerHTML = B.nav.edge +
       '<div class="nav cn"><button class="nb glass gi" data-back aria-label="Назад">' + I('chevLeft') + '<span class="cnt">' + (n ? (n > 99 ? '99+' : n) : '') + '</span></button>' +
         '<button class="who glass gi" data-c="info">' + whoHtml(chat) + '</button>' +
-        '<div class="nr">' + (B.ui.calls ? B.ui.calls.btns(chat) : '') + '<button class="glass gi" data-c="addc" aria-label="Добавить в контакты" hidden>' + I('userPlus') + '</button><button class="navav glass gi" data-c="info" aria-label="Профиль">' + headAvatar(chat) + '</button></div></div>' +
+        '<div class="nr glass">' + (B.ui.calls ? B.ui.calls.btns(chat) : '') + '<button class="glass gi" data-c="addc" aria-label="Добавить в контакты" hidden>' + I('userPlus') + '</button><button class="navav glass gi" data-c="info" aria-label="Профиль">' + headAvatar(chat) + '</button></div></div>' +
       '<div class="cnbar glass" hidden></div>' +
       '<div class="scroll"><div class="msgs">' + (B.msgs.tail(cid) && !B.S.secretChatIds.has(cid) ? '' : skeleton()) + '</div></div>' +
       '<button class="pinbar glass gi" data-c="pin" hidden></button>' +
