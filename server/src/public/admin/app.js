@@ -5319,18 +5319,13 @@ function spGithub() {
     g.err ? `<em class="w">${esc(g.err)}</em>` : '<span style="margin-top:1px">Достаточно прав public_repo. Токен хранится только на сервере и в браузер не возвращается</span>', 'wide', 'github токен лимит');
 }
 /* ── Звонки ── */
-// Раздел устроен списком: сверху включение, дальше группы строк «значение справа, стрелка». Подробности открываются в окнах
-// (lkqOpen: сервер, сертификат, федерация; lkkOpen: пары ключей для посторонних серверов), короткие пояснения прячутся в значок «?».
-// Макет: docs/glass-mockup/admin-calls-settings.html, вариант C.
 const SP_HINTS = {
-  on: ['Включить звонки', 'Пока звонки выключены, у пользователей нет кнопок звонка, а идущие звонки завершаются.'],
   url: ['Адрес сервера LiveKit', 'В локальной сети: ws://172.20.0.5:7880. С сертификатом: wss://calls.example.com. Поле можно оставить пустым: тогда звонки идут только людям с серверов, которые разрешили вам свой сервер звонков.'],
   key: ['API key и секрет', 'Пара из конфига LiveKit (livekit-server generate-keys). По подписи ключа LiveKit понимает, что токены выдаёт именно ваш сервер. Секрет в браузер не возвращается: оставьте поле пустым, чтобы не менять.'],
-  pub: ['Доступен из интернета', 'Включайте, только если адрес сервера звонков виден снаружи. Тогда люди с других серверов тоже смогут подключаться к нему. Звонок между серверами возможен, если сервер звонков публичный хотя бы у одной стороны.'],
+  pub: ['Виден из интернета', 'Включайте, только если адрес сервера звонков виден снаружи. Тогда люди с других серверов тоже смогут подключаться к нему. Звонок между серверами возможен, если сервер звонков публичный хотя бы у одной стороны.'],
   cert: ['Сертификат сервера', 'Настоящий сертификат (Let’s Encrypt и подобные) ничего не требует. Самоподписанный принимается по отпечатку только в клиенте Electron, браузерам и мобильному клиенту он не подойдёт.'],
   ports: ['Порты для файрвола', 'Какие порты должны быть открыты у сервера звонков в каждом режиме установки: локальная сеть, публичный сервер с доменом, за обратным прокси.'],
-  fed: ['Серверы федерации', 'Отметьте серверы, чьи люди могут подключаться к вашему серверу звонков. Нужен публичный адрес. Ниже видно, чьи серверы звонков разрешили вам пользоваться ими.'],
-  theirs: ['Серверы звонков соседей', 'Если сосед разрешил вам свой сервер звонков, вы звоните его людям через него, даже если своего у вас нет. Разрешение выдаёт администратор того сервера, подтверждать ничего не нужно.'],
+  theirs: ['Пускает нас', 'Если сосед разрешил вам свой сервер звонков, вы звоните его людям через него, даже если своего у вас нет. Разрешение выдаёт администратор того сервера, подтверждать ничего не нужно.'],
   ext: ['Посторонние серверы', 'Серверы вне федерации. Каждому выдаётся своя пара ключей, любую можно отозвать, остальные продолжат работать. Создание и отзыв перезапускают LiveKit на несколько секунд.'],
   audio: ['Аудиозвонки', 'Аудиозвонок — звонок без видео: камеры в нём нет в принципе. Пока выключены, у людей нет кнопки аудиозвонка и переключателя в настройках, а сервер не принимает звонки без видео, в том числе от других серверов. Видеозвонок можно начать и принять без камеры, он остаётся видеозвонком. Идущие звонки при выключении не обрываются. Аудиозвонки в мобильном клиенте могут работать некорректно: он работает как веб-приложение, а не нативное.'],
   quality: ['Качество видео', 'Чем выше ступень, тем резче картинка и тем больше трафика у каждого участника. Экономная — 360p, 15 кадров в секунду; Обычная — 540p, 24 кадра; Высокая — 720p, 30 кадров (как было до этой настройки); Максимальная — 1080p, 30 кадров. Для групп, комнат и звонков по ссылке ступень лучше брать ниже: видео каждого получают все. На телефоне в группе качество не выше «Обычной» независимо от настройки. Применяется к новым звонкам, идущие не меняются.'],
@@ -5378,37 +5373,72 @@ const SPI = {
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   term: '<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
 };
+// Раздел идёт в порядке настройки: работают ли звонки и кто кому разрешил → сервер звонков → другие серверы → что доступно людям
+// → качество. Подробности открываются в окнах (lkqOpen: сервер, сертификат; lkkOpen: пары ключей для посторонних серверов)
+// Карточка с номером шага; без единой строки (всё отсеял поиск) не показывается
+const spCard = (n, title, sub, ...rows) => { const h = rows.join(''); return h ? `<div class="sc-card"><div class="sc-h"><span class="sc-n">${n}</span><b>${title}</b></div>${sub ? `<p class="sc-sub">${sub}</p>` : ''}${h}</div>` : ''; };
+const spSwRow = (title, sub, on, fn, args, hint, kw, dis) => spHit(title, sub, kw) ? `<div class="sp-r sp-sw"><div class="sp-l"><b>${title}${hint ? spHintBtn(hint) : ''}</b><span>${sub}</span></div><div class="sp-c"><button type="button" class="lkq-sw" role="switch" aria-checked="${!!on}" aria-label="${esc(title)}" ${dis ? 'disabled' : ''} data-on-click="${actName('click', fn)}" data-a-click="${esc(JSON.stringify(args))}"></button></div></div>` : '';
+// Серверы федерации одной строкой на каждый: пускаем ли мы их на свой сервер звонков и пускают ли они нас
+function spCallsPeers() {
+  const c = SP.calls, out = new Map();
+  for (const p of c.fed?.peers || []) out.set(p.instance_id, { ...p, we: !!p.allowed, they: undefined });
+  for (const p of c.access || []) out.set(p.instance_id, { ...(out.get(p.instance_id) || p), they: p.allowed });
+  return [...out.values()];
+}
+function spCallsStatus(peers) {
+  const c = SP.calls, cfg = c.cfg, busy = !!c.busy;
+  if (!spHit('Звонки', 'включить выключить проверить подключение статус работают livekit')) return '';
+  const on = !!cfg?.enabled, guest = on && !!cfg?.guest, fresh = !!cfg && !on && !cfg.ready;
+  const title = !cfg ? '…' : guest ? 'Включены без своего сервера звонков' : on ? 'Звонки работают' : fresh ? 'Звонки не настроены' : 'Звонки выключены';
+  const host = (cfg?.url || '').replace(/^wss?:\/\//i, '');
+  const sub = c.err ? `<span class="w">${esc(c.err)}</span>` : c.ok ? `<span class="ok">${esc(c.ok)}</span>`
+    : guest ? 'Свои люди друг другу не звонят: только на серверы, разрешившие вам свой'
+      : fresh ? 'Нужен сервер звонков: через него идут звук и видео' : esc(host || 'Сервер звонков не задан');
+  const n = peers.length, weCount = cfg?.public ? peers.filter(p => p.we).length : 0, theyCount = peers.filter(p => p.they === true).length;
+  const tile = (head, text, cls = '') => `<div><b class="${cls}">${head}</b><span>${text}</span></div>`;
+  const tiles = fresh ? '' : `<div class="sc-sum">${tile(on && !guest ? 'Свои люди звонят' : 'Свои люди не звонят', 'внутри вашего сервера', on && !guest ? 'ok' : 'w')}${n ? tile(`Пускаете к себе: ${weCount} из ${n}`, 'серверов федерации') + tile(`Вас пускают: ${theyCount} из ${n}`, 'на их серверы звонков') : tile('Других серверов нет', 'федерация не подключена')}</div>`;
+  const setup = !fresh ? '' : `<div class="sc-choices"><button type="button" class="sc-choice" data-on-click="lkiOpen"><b>Поставить сервер звонков</b><span>На отдельный Linux-сервер по SSH. Адрес и ключи подставятся сами</span></button><button type="button" class="sc-choice" data-on-click="lkqOpen" data-a-click='["conn"]'><b>У меня уже есть</b><span>Вставить адрес, ключ и секрет</span></button></div>`;
+  return `<div class="sc-card"><div class="sc-status"><i class="sc-dot ${on && !guest ? '' : 'w'}"></i><div class="sc-st"><b>${title}</b><span>${sub}</span></div>${cfg?.ready ? `<button type="button" class="btn btn-ghost btn-sm" ${busy ? 'disabled' : ''} data-on-click="spCallsTest">${c.busy === 'test' ? '<span class="st-spin"></span>' : ''}Проверить</button>` : ''}<button type="button" class="lkq-sw" role="switch" aria-checked="${on}" aria-label="Звонки" title="Пока звонки выключены, кнопок звонка у людей нет, а идущие звонки завершаются" ${busy || !cfg ? 'disabled' : ''} data-on-click="spCallsOn" data-a-click='[${!on}]'></button></div>${setup}${tiles}</div>`;
+}
+function spCallsTable(peers) {
+  if (!spHit('Серверы федерации', 'пускаем пускает разрешить звонки соседи через общее пространство')) return '';
+  if (!peers.length) return SP.calls.fed ? '<p class="sc-note">Серверов федерации нет. Они подключаются в разделе «Федерации».</p>' : '';
+  const pub = !!SP.calls.cfg?.public;
+  const rows = peers.map(p => {
+    const how = p.far ? (p.via ? `связь через «${p.via}», общее пространство` : 'связь через общее пространство') : 'соединён напрямую';
+    const they = p.they === true ? '<span class="sp-stat ok">да</span>' : `<span class="sc-tag">${p.they === false ? 'нет' : p.online ? 'нет ответа' : '—'}</span>`;
+    return `<tr><td><b>${esc(p.name || p.instance_id)}</b><small>${esc(how)}${p.online ? '' : ' · нет связи'}</small></td>
+      <td class="c"><button type="button" class="lkq-sw" role="switch" aria-checked="${pub && p.we}" aria-label="Пускать к себе: ${esc(p.name || p.instance_id)}" ${pub ? '' : 'disabled'} data-on-click="spCallsAllow" data-a-click="${esc(JSON.stringify([p.instance_id, !p.we]))}"></button></td>
+      <td class="c">${they}</td></tr>`;
+  }).join('');
+  return `<div class="sc-wide"><table class="sc-table"><tr><th>Сервер</th><th class="c">Пускаем к себе</th><th class="c">Пускает нас${spHintBtn('theirs')}</th></tr>${rows}</table></div>
+    <p class="sc-note">«Пускаем к себе» — их люди входят в разговоры на вашем сервере звонков. «Пускает нас» решает администратор того сервера.${pub ? '' : ' Чтобы пускать к себе, включите «Мой сервер звонков виден из интернета».'}</p>`;
+}
 function spCalls() {
-  const c = SP.calls, cfg = c.cfg, on = !!cfg?.enabled, busy = !!c.busy, url = cfg?.url || '';
-  const stat = !cfg ? '' : on ? '<span class="sp-stat ok">' + (cfg.guest ? 'включены без своего сервера' : 'включены') + '</span>' : `<span class="sp-stat warn">${cfg.ready ? 'выключены' : 'не настроены'}</span>`;
-  const peers = c.fed?.peers || [], acc = c.access || [], pairsN = LKK.d ? LKK.d.keys.filter(k => !k.off).length : null;
+  const c = SP.calls, cfg = c.cfg, busy = !!c.busy, url = cfg?.url || '';
+  const peers = spCallsPeers(), pairsN = LKK.d ? LKK.d.keys.filter(k => !k.off).length : null;
   const certV = cfg?.cert_fp ? 'принят по отпечатку' : c.cert ? (c.cert.trusted ? 'настоящий' : 'не проверен') : 'проверить';
-  const head = spRow('Звонки', 'Аудио и видео в личных чатах, группах и комнатах через сервер LiveKit ' + spHintBtn('on'),
-    `${stat}<button type="button" class="btn btn-ghost btn-sm" ${busy ? 'disabled' : ''} data-on-click="spCallsTest">${c.busy === 'test' ? '<span class="st-spin"></span>' : ''}Проверить</button><div class="sp-seg"><button type="button" aria-pressed="${!on}" ${busy ? 'disabled' : ''} data-on-click="spCallsOn" data-a-click='[false]'>Выключены</button><button type="button" aria-pressed="${on}" ${busy ? 'disabled' : ''} data-on-click="spCallsOn" data-a-click='[true]'>Включены</button></div>`,
-    c.err ? `<em class="w">${esc(c.err)}</em>` : c.ok ? `<em style="color:var(--c-green)">${esc(c.ok)}</em>` : '', 'wide', 'звонки аудио видео livekit включить проверить подключение');
-  const pub = spHit('Доступен из интернета', 'люди с других серверов', 'интернет публичный') ? `<div class="sp-r sp-sw"><div class="sp-l"><b>Доступен из интернета${spHintBtn('pub')}</b><span>Чтобы люди с других серверов тоже могли подключаться</span></div><div class="sp-c"><button type="button" class="lkq-sw" role="switch" aria-checked="${!!cfg?.public}" aria-label="Доступен из интернета" ${busy ? 'disabled' : ''} data-on-click="spCallsPublic" data-a-click='[${!cfg?.public}]'></button></div></div>` : '';
-  const vOn = c.voice !== false;
-  const voiceRow = spHit('Голосовые сообщения', 'запись микрофон голос голосовые', 'голосовые') ? `<div class="sp-r sp-sw"><div class="sp-l"><b>Голосовые сообщения${spHintBtn('voice')}</b><span>Запись и отправка голосом в чатах</span></div><div class="sp-c"><button type="button" class="lkq-sw" role="switch" aria-checked="${vOn}" aria-label="Голосовые сообщения" data-on-click="spCallsVoice" data-a-click='[${!vOn}]'></button></div></div>` : '';
-  const aOn = c.audio === true;
-  const audioRow = spHit('Аудиозвонки', 'звонок без видео аудио голос', 'аудио') ? `<div class="sp-r sp-sw"><div class="sp-l"><b>Аудиозвонки${spHintBtn('audio')}</b><span>Звонки без видео. Видеозвонки доступны всегда</span></div><div class="sp-c"><button type="button" class="lkq-sw" role="switch" aria-checked="${aOn}" aria-label="Аудиозвонки" data-on-click="spCallsAudio" data-a-click='[${!aOn}]'></button></div></div>` : '';
   const QL = [['eco', 'Экономная'], ['normal', 'Обычная'], ['high', 'Высокая'], ['max', 'Максимальная']], qv = c.quality || {};
   const qSeg = kind => `<div class="sp-seg">${QL.map(([v, l]) => `<button type="button" aria-pressed="${qv[kind] === v}" ${c.quality ? '' : 'disabled'} data-on-click="spCallsQuality" data-a-click='["${kind}","${v}"]'>${l}</button>`).join('')}</div>`;
-  const qualityRows = spHit('Качество видео', 'разрешение битрейт кадры ступень', 'качество')
+  const vOn = c.voice !== false, aOn = c.audio === true;
+  const quality = spHit('Качество видео', 'разрешение битрейт кадры ступень', 'качество')
     ? spRow('Личные звонки' + spHintBtn('quality'), 'Разговор один на один', qSeg('direct')) + spRow('Группы и комнаты', 'Группы, комнаты и звонки по ссылке', qSeg('group')) : '';
-  return spGrp('Голосовые сообщения', voiceRow)
-    + head
-    + spGrp('Аудиозвонки', audioRow)
-    + spGrp('Качество видео', qualityRows)
-    + spGrp('Основное',
-      spLk('Сервер LiveKit', url ? esc(url.replace(/^wss?:\/\//i, '')) : 'не задан', 'lkqOpen', 'conn', 'url', 'адрес сервер livekit url', spLkI(SPI.server)),
-      spLk('API key и секрет', cfg?.secret_set ? 'задан' : 'не задан', 'lkqOpen', 'conn:key', 'key', 'ключ секрет api key secret', spLkI(SPI.key)))
-    + spGrp('Доступность', pub,
+  return spCallsStatus(peers)
+    + spCard(1, 'Сервер звонков', 'Через него идут звук и видео',
+      spLk('Адрес', url ? esc(url.replace(/^wss?:\/\//i, '')) : 'не задан', 'lkqOpen', 'conn', 'url', 'адрес сервер livekit url', spLkI(SPI.server)),
+      spLk('Ключ и секрет', cfg?.secret_set ? 'заданы' : 'не заданы', 'lkqOpen', 'conn:key', 'key', 'ключ секрет api key secret', spLkI(SPI.key)),
       /^wss:/i.test(url) ? spLk('Сертификат', certV, 'lkqOpen', 'cert', 'cert', 'сертификат самоподписанный отпечаток wss tls', spLkI(SPI.shield)) : '',
-      spLk('Порты для файрвола', '', 'lkpOpen', '', 'ports', 'порты файрвол firewall открыть 7880 7881 7882 3478 5349 443 turn', spLkI(SPI.plug)))
-    + spGrp('Другие серверы',
-      peers.length || acc.length ? spLk('Серверы федерации', peers.length ? `${peers.filter(p => p.allowed).length} из ${peers.length}` : `${acc.filter(p => p.allowed).length} из ${acc.length}`, 'lkqOpen', 'fed', 'fed', 'федерация серверы разрешить звонки соседи', spLkI(SPI.globe)) : '',
-      cfg?.ready && pairsN !== null ? spLk('Посторонние серверы', pairsN + ' ' + uxPlural(pairsN, 'пара', 'пары', 'пар'), 'lkkExtOpen', '', 'ext', 'посторонние серверы пара ключей отозвать доступ копировать данные подключения', spLkI(SPI.users)) : '')
-    + spGrp('Обслуживание', spLk('Установить на другой сервер', '', 'lkiOpen', '', 'inst', 'установить ssh сервер livekit caddy сертификат домен', spLkI(SPI.term)));
+      spLk('Порты для файрвола', '', 'lkpOpen', '', 'ports', 'порты файрвол firewall открыть 7880 7881 7882 3478 5349 443 turn', spLkI(SPI.plug)),
+      spLk('Установить на другой сервер', '', 'lkiOpen', '', 'inst', 'установить ssh сервер livekit caddy сертификат домен', spLkI(SPI.term)))
+    + spCard(2, 'Звонки с другими серверами', 'Кто чьим сервером звонков может пользоваться',
+      spSwRow('Мой сервер звонков виден из интернета', 'Без этого люди других серверов к нему не подключатся', cfg?.public, 'spCallsPublic', [!cfg?.public], 'pub', 'доступен из интернета публичный', busy),
+      spCallsTable(peers),
+      cfg?.ready && pairsN !== null ? spLk('Серверы вне федерации', pairsN + ' ' + uxPlural(pairsN, 'пара', 'пары', 'пар'), 'lkkExtOpen', '', 'ext', 'посторонние серверы пара ключей отозвать доступ копировать данные подключения', spLkI(SPI.users)) : '')
+    + spCard(3, 'Что доступно людям', '',
+      spRow('Видеозвонки', 'Есть всегда, когда звонки включены', cfg?.enabled ? '<span class="sp-stat ok">включены</span>' : '<span class="sc-tag">выключены</span>', '', '', 'видео'),
+      spSwRow('Аудиозвонки', 'Звонок без камеры', aOn, 'spCallsAudio', [!aOn], 'audio', 'звонок без видео аудио голос'),
+      spSwRow('Голосовые сообщения', 'Запись и отправка голосом в чатах', vOn, 'spCallsVoice', [!vOn], 'voice', 'запись микрофон голос голосовые'))
+    + spCard(4, 'Качество видео', 'Выше качество — больше трафика', quality);
 }
 /* ── Сеть и прокси ── */
 // Прокси, через которые приходят запросы, но которым сервер не верит: сначала тот, через который зашли сейчас
@@ -5484,11 +5514,7 @@ function lkqRender() {
     else if (cert) { body = `<p style="${p}">Сертификат не от известного центра (${esc(cert.issuer || cert.subject)}). Отпечаток: ${fp(cert.fingerprint)}. Если вы сами выпустили или поставили этот сервер, примите его: клиент Electron будет доверять именно ему.</p>`; ctl += `<button type="button" class="btn btn-primary" data-on-click="spCallsCertPin" data-a-click='${esc(JSON.stringify([cert.fingerprint]))}'>Принять по отпечатку</button>`; }
     else body = `<p style="${p}">Нажмите «Проверить сертификат»: админка посмотрит, какой сертификат у адреса ${esc(c.form.url || c.cfg?.url || '')}.</p>`;
     box.innerHTML = `${lkqHead('Сертификат сервера', 'cert')}<div class="modal-body">${body}${c.err ? `<div class="err">${esc(c.err)}</div>` : ''}</div><div class="modal-foot"><button class="btn btn-ghost" data-on-click="lkqClose">Закрыть</button>${ctl}</div>`;
-  } else if (LKQ.k === 'fed') {
-    const f = c.fed, pub = !!c.cfg?.public, acc = c.access || [];
-    const mine = f?.peers?.length ? f.peers.map(pr => `<label class="lkq-pr${pub ? '' : ' dim'}"><span>${esc(pr.name)}${pr.online ? '' : '<em>нет связи</em>'}</span><input type="checkbox" class="lkq-ck" ${pr.allowed ? 'checked' : ''} ${pub ? '' : 'disabled'} data-on-change="spCallsAllow" data-a-change='${esc(JSON.stringify([pr.instance_id, '__checked']))}'></label>`).join('') : `<p style="${p}">Подключённых серверов федерации нет.</p>`;
-    const theirs = acc.length ? acc.map(pr => `<div class="lkq-pr"><span>${esc(pr.name || pr.instance_id)}</span><span class="sp-stat ${pr.allowed ? 'ok' : ''}">${pr.allowed ? 'доступен' : pr.allowed === null ? (pr.online ? 'нет ответа' : 'нет связи') : 'не разрешён'}</span></div>`).join('') : `<p style="${p}">Пока никто не разрешил вам свой сервер звонков.</p>`;
-    box.innerHTML = `${lkqHead('Серверы федерации', 'fed')}<div class="modal-body"><div class="lkq-t">Могут звонить через ваш сервер</div>${mine}${pub || !f?.peers?.length ? '' : `<p style="${p};margin-top:8px">Сервер звонков не публичный: включите «Доступен из интернета», чтобы выдавать доступ.</p>`}<div class="lkq-t" style="margin-top:18px">Вам разрешили свои серверы${spHintBtn('theirs')}</div>${theirs}</div><div class="modal-foot"><button class="btn btn-primary" data-on-click="lkqClose">Готово</button></div>`;
+
   }
 }
 async function lkqTest() {
@@ -5560,7 +5586,8 @@ function spCallsSide() {
   return `<h5>Как это работает</h5><p class="sp-sd">Звук и видео идут через сервер LiveKit, чат-сервер лишь сводит двоих и выдаёт каждому токен на одну комнату.</p>
     <p class="sp-sd">Сервер LiveKit можно поставить рядом или на отдельной машине. Ключ и секрет берутся из его конфига (<b>livekit-server generate-keys</b>).</p>
     <p class="sp-sd">Без сертификата (ws://) звонки работают только в клиенте Electron. Для веб клиента и мобильного нужен wss:// с настоящим сертификатом.</p>
-    <p class="sp-sd">Между серверами комната создаётся там, где сервер звонков доступен из интернета и разрешён второй стороне. Серверу за NAT публичный адрес не нужен: его люди подключаются к чужому наружу. Если публичного нет ни у кого, звонок невозможен.</p>`;
+    <p class="sp-sd">Между серверами разговор идёт на сервере звонков того, кто звонит, если тот виден из интернета и он пускает собеседника. Иначе — на сервере собеседника. Серверу за NAT открытый адрес не нужен: его люди подключаются к чужому наружу.</p>
+    <p class="sp-sd">Серверы, связанные через соседа по общему пространству, тоже есть в таблице. Без отметки звонки с ними не проходят.</p>`;
 }
 /* ── Данные подключения для другого сервера ── */
 /* ── Порты сервера звонков ── */

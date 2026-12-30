@@ -156,11 +156,11 @@ admin.get('/access', wrap(async (req, res) => res.json({ peers: await calls.peer
 
 // Звонки с других серверов: какие соседи могут пользоваться нашим LiveKit (только если он доступен из интернета)
 admin.get('/fed', wrap(async (req, res) => {
-  const [c, allowed, peers] = await Promise.all([calls.getConfig(), calls.fedAllowed(), fed.peersInfo()]);
-  res.json({ public: c.public, peers: peers.map(p => ({ instance_id: p.instance_id, name: p.name, status: p.status, online: p.online, allowed: allowed.includes(p.instance_id) })) });
+  const [c, allowed, peers] = await Promise.all([calls.getConfig(), calls.fedAllowed(), fed.callPeers()]);
+  res.json({ public: c.public, peers: peers.map(p => ({ instance_id: p.instance_id, name: p.name, status: p.status, online: p.online, far: !!p.far, via: p.via || '', allowed: allowed.includes(p.instance_id) })) });
 }));
 admin.put('/fed', wrap(async (req, res) => {
-  const ids = new Set((await fed.peersInfo()).map(p => p.instance_id));
+  const ids = new Set((await fed.callPeers()).map(p => p.instance_id));
   const list = (Array.isArray(req.body?.allow) ? req.body.allow : []).map(String).filter(i => ids.has(i));
   await calls.setFedAllowed(list);
   logAudit(req, 'security', 'Звонки: серверы, которым разрешён наш LiveKit', list.length ? String(list.length) : 'никому');

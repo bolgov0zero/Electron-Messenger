@@ -1439,6 +1439,16 @@ async function peersInfo() {
     ver: p.ver || '',
   }))));
 }
+// Кому можно разрешить свой сервер звонков и у кого спросить про его: прямые соединения и серверы общих пространств,
+// связанные через соседа (сквозной канал). У вторых via — имя соседа, через которого идёт связь
+async function callPeers() {
+  const far = [];
+  for (const p of (await dal.all("SELECT * FROM fed_peers WHERE virt = 1 AND status = 'active' ORDER BY name, id"))) {
+    const hop = await nextHopPeer(p.instance_id);
+    far.push({ id: p.id, instance_id: p.instance_id, name: p.name, status: p.status, online: isOnline(p.id), far: true, via: hop?.name || '' });
+  }
+  return [...(await peersInfo()), ...far];
+}
 async function pausePeer(id) {
   const p = await peerRow(id); if (!p) return false;
   await dal.run("UPDATE fed_peers SET status = 'paused' WHERE id = ?", id);
@@ -1480,7 +1490,7 @@ async function mount(server) {
 
 module.exports = {
   mount, start, statsView, identity, setIdentity, fingerprint, validPub, parseAddr, getS, setS,
-  createInvite, previewKey, connectBegin, acceptConnect, connectWithKey, peersInfo, hsAgo, HB_S: HB_MS / 1000, pausePeer, resumePeer, deletePeer,
+  createInvite, previewKey, connectBegin, acceptConnect, connectWithKey, peersInfo, callPeers, hsAgo, HB_S: HB_MS / 1000, pausePeer, resumePeer, deletePeer,
   setShadowTag, lookupRemote, peerOfUser, peerByInstance, realPeerByInstance, ownVersion, peerRow, clearVirtualRow, endVirtual, virtualTick, isOnline,
   onLocalMessage, onGroupMessage, onPin, onEdit, onDelete, onReact, onStatus, onTyping, onPresence, onProfile, onContactAdded, onContactRemoved, afterContactChange,
   // для fedgroups.js
