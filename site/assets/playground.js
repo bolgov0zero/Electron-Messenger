@@ -1238,7 +1238,7 @@ const lkPickPage = id => () => {
   if (!n) return null;
   return { icon: 'lk', tone: 'lk', title: 'Сервер звонков', sub: `настройка у ${n.name}`, items: [
     ...nodesOf('lk').map((k, i) => row({ icon: 'lk', label: `${k.name} ${nodesOf('lk').length > 1 ? i + 1 : ''}`.trim(), sub: nodeSub(k), radio: n.lk === k.id, keep: true, run: () => { n.lk = k.id; changed(); } })),
-    row({ icon: 'hangup', label: 'Без своего', sub: 'свои люди не смогут звонить друг другу', radio: !node(n.lk), keep: true, run: () => { n.lk = null; changed(); } }),
+    row({ icon: 'hangup', label: 'Без своего', sub: 'свои не смогут звонить друг другу напрямую', radio: !node(n.lk), keep: true, run: () => { n.lk = null; changed(); } }),
     SEP, row({ icon: 'plus', label: 'Поставить новый', run: () => { n.lk = null; add('lk', null, id); } }),
   ] };
 };
