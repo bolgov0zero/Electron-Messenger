@@ -1,5 +1,7 @@
 // «Внешний вид»: слева карточки настроек, справа всегда на виду образец — переписка или список чатов
 // с выбранным переходом к темам. В узком окне образец встаёт под настройками.
+import '../mobile/appearance_ios.dart';
+import '../../platform/mobile.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/appearance.dart';
@@ -34,6 +36,8 @@ class _AppearancePaneState extends State<AppearancePane> {
 
   @override
   Widget build(BuildContext context) {
+    // Телефон: свой вид и свой образец
+    if (isMobile) return const AppearanceIos();
     final t = Tokens.of(context);
     return LayoutBuilder(builder: (context, box) {
       final controls = _controls(t);
@@ -138,8 +142,8 @@ class _AppearancePaneState extends State<AppearancePane> {
                 ('large', size(17, 'Крупный'), null),
               ]),
         ),
-        _line(t, 'Масштаб окна',
-            Segmented<int>(value: a.scale, itemWidth: 90, onChanged: (v) => a.change(scale: v), items: [for (final v in const [80, 90, 100]) (v, segmentLabel('$v%'), null)])),
+          _line(t, 'Масштаб окна',
+              Segmented<int>(value: a.scale, itemWidth: 90, onChanged: (v) => a.change(scale: v), items: [for (final v in const [80, 90, 100]) (v, segmentLabel('$v%'), null)])),
       ]),
       const SizedBox(height: 14),
       _card(t, 'Узор переписки', [

@@ -1,4 +1,6 @@
 // Главное окно: боковая панель 376 и панель переписки, как в нынешнем клиенте. Размеры и отступы сняты с него.
+import 'design/controls.dart';
+import '../platform/mobile.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -181,7 +183,7 @@ class _HomePageState extends State<HomePage> {
       },
       child: Stack(children: [
       Positioned.fill(child: _columns(t)),
-      _ConnectionToast(visible: account.link != LinkState.online),
+      ConnectionToast(visible: account.link != LinkState.online),
       Positioned.fill(child: AnnouncementLayer(account: account)),
       if (_dragging) const Positioned.fill(child: DropHint()),
     ]),
@@ -336,16 +338,16 @@ class _EmptyState extends StatelessWidget {
   }
 }
 
-class _ConnectionToast extends StatefulWidget {
-  const _ConnectionToast({required this.visible});
+class ConnectionToast extends StatefulWidget {
+  const ConnectionToast({super.key, required this.visible});
 
   final bool visible;
 
   @override
-  State<_ConnectionToast> createState() => _ConnectionToastState();
+  State<ConnectionToast> createState() => _ConnectionToastState();
 }
 
-class _ConnectionToastState extends State<_ConnectionToast> {
+class _ConnectionToastState extends State<ConnectionToast> {
   // Первые мгновения после запуска связи ещё нет — это не повод для плашки
   var _armed = false;
 
@@ -364,13 +366,14 @@ class _ConnectionToastState extends State<_ConnectionToast> {
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 350),
       curve: const Cubic(.22, 1, .36, 1),
-      top: shown ? 16 : -60,
+      // Ниже часов и выреза на телефоне
+      top: shown ? 16 + MediaQuery.paddingOf(context).top : -60,
       left: 0,
       right: 0,
       child: IgnorePointer(
         child: Center(
           child: DecoratedBox(
-            decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(12), boxShadow: shown ? t.popShadow : null),
+            decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(isMobile ? 99 : 12), boxShadow: shown ? t.popShadow : null),
             child: Stack(children: [
               Positioned(
                 left: 0,
@@ -382,7 +385,7 @@ class _ConnectionToastState extends State<_ConnectionToast> {
                 padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   if (shown)
-                    SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: t.accentFill, backgroundColor: t.line))
+                    Spinner(color: t.accentFill, track: t.line)
                   else
                     const SizedBox(width: 16, height: 16),
                   const SizedBox(width: 10),

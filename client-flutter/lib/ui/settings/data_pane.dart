@@ -1,4 +1,5 @@
 // Раздел «Данные»: что клиент сохранил на этом компьютере, сколько это занимает и как это очистить.
+import '../../platform/mobile.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/media_cache.dart';
@@ -116,8 +117,8 @@ class DataPane extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              text(name, uiText(13.5, 600, t.text, line: 18)),
-              text(kindText(kind, stats[kind]!), uiText(12, 400, t.text2, line: 16)),
+              text(name, isMobile ? uiText(17, 400, t.text, line: 22) : uiText(13.5, 600, t.text, line: 18)),
+              text(kindText(kind, stats[kind]!), isMobile ? uiText(13, 400, t.muted, line: 17) : uiText(12, 400, t.text2, line: 16)),
             ]),
           ),
           SettingsButton('Очистить', key: ValueKey('clear-${kind.name}'), small: true, onTap: stats[kind]!.bytes == 0 ? null : () => _clear(kind)),

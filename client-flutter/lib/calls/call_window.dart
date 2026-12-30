@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/flag.dart';
 import '../core/format.dart';
+import '../platform/mobile.dart';
 import '../smoke.dart';
 import '../ui/design/icons.dart';
 import '../ui/design/tokens.dart';
@@ -118,7 +119,10 @@ class CallWindowApp extends StatelessWidget {
 }
 
 class CallView extends StatelessWidget {
-  const CallView({super.key, required this.engine, required this.colors});
+  const CallView({super.key, required this.engine, required this.colors, this.onMinimize});
+
+  /// Телефон: свернуть разговор и вернуться к переписке.
+  final VoidCallback? onMinimize;
 
   final CallEngine engine;
   final CallColors colors;
@@ -130,13 +134,42 @@ class CallView extends StatelessWidget {
     final grid = engine.group || screens.isNotEmpty;
     final title = engine.group ? '${engine.peerName.isEmpty ? 'Группа' : engine.peerName} · ${list.length}' : (engine.peerName.isEmpty ? 'Звонок' : engine.peerName);
     final body = Column(children: [
+      // Телефон: имя крупно по центру, под ним состояние — как в звонке iOS; свернуть — стеклянным кругом слева
+      if (isMobile)
+        SizedBox(
+          height: 92,
+          child: Stack(children: [
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 72),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: uiText(24, 600, colors.text, line: 30), textScaler: TextScaler.noScaling),
+                  const SizedBox(height: 2),
+                  Text(engine.status, style: tabular(uiText(15, 400, colors.text2, line: 20)), textScaler: TextScaler.noScaling),
+                ]),
+              ),
+            ),
+            if (onMinimize != null)
+              Positioned(
+                left: 14,
+                top: 8,
+                child: _Press(
+                  color: const Color(0x24FFFFFF),
+                  radius: 22,
+                  onTap: onMinimize!,
+                  child: SizedBox(width: 44, height: 44, child: Center(child: Ic(AppIcon.chevron, size: 22, color: colors.text))),
+                ),
+              ),
+          ]),
+        )
+      else
       SizedBox(
         height: 52,
         child: Stack(children: [
           Positioned.fill(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onPanStart: (_) => nativeWindow.invokeMethod('drag'),
+              onPanStart: isMobile ? null : (_) => nativeWindow.invokeMethod('drag'),
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: Platform.isMacOS ? 84 : 16),
                 child: Center(
@@ -149,7 +182,9 @@ class CallView extends StatelessWidget {
               ),
             ),
           ),
-          if (engine.quality.isNotEmpty && engine.phase == 'live') Positioned(right: 16, top: 13, child: _QualityChip(engine.quality, colors)),
+          if (engine.quality.isNotEmpty && engine.phase == 'live' && !isMobile) Positioned(right: 16, top: 13, child: _QualityChip(engine.quality, colors)),
+          if (onMinimize != null)
+            Positioned(left: 8, top: 6, child: IconBtn(icon: (_) => Ic(AppIcon.chevron, size: 22, color: colors.text), onTap: onMinimize!)),
         ]),
       ),
       Expanded(
@@ -158,7 +193,7 @@ class CallView extends StatelessWidget {
           child: LayoutBuilder(builder: (context, box) {
             return Stack(children: [
               if (grid)
-                Positioned.fill(bottom: 84, child: _grid(context, list, screens))
+                Positioned.fill(bottom: isMobile ? 100 : 84, child: _grid(context, list, screens))
               else
                 Positioned.fill(child: _remote(box)),
               if (!grid && engine.cam && engine.room != null) _pip(box),
@@ -174,7 +209,8 @@ class CallView extends StatelessWidget {
         Positioned.fill(child: body),
         if (engine.note.isNotEmpty)
           Positioned(
-            top: 60,
+            // На телефоне шапка выше: под именем и состоянием
+            top: isMobile ? 100 : 60,
             left: 0,
             right: 0,
             child: Center(
@@ -182,7 +218,7 @@ class CallView extends StatelessWidget {
                 constraints: BoxConstraints(maxWidth: window.maxWidth * .8),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-                  decoration: BoxDecoration(color: colors.vpanel, borderRadius: BorderRadius.circular(10)),
+                  decoration: BoxDecoration(color: colors.vpanel, borderRadius: BorderRadius.circular(isMobile ? 24 : 10)),
                   child: Text(engine.note, style: uiText(13, 600, Colors.white), textAlign: TextAlign.center),
                 ),
               ),
@@ -406,7 +442,42 @@ class CallView extends StatelessWidget {
 
   // ── Панель управления ──
 
+  /// Телефон: круглые кнопки с подписями.
+  Widget _phoneControls() {
+    Widget circle(AppIcon icon, String label, VoidCallback onTap, {bool on = false, Color? color, double turn = 0}) => Column(mainAxisSize: MainAxisSize.min, children: [
+          Semantics(
+            button: true,
+            label: label,
+            child: _Press(
+              color: color ?? (on ? Colors.white : const Color(0x2EFFFFFF)),
+              radius: 32,
+              brighten: true,
+              onTap: onTap,
+              child: SizedBox(
+                  width: 64, height: 64, child: Center(child: Transform.rotate(angle: turn, child: Ic(icon, size: 27, color: on ? const Color(0xFF1C1C1E) : Colors.white)))),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(label, style: uiText(12, 500, colors.text, line: 15), textScaler: TextScaler.noScaling),
+        ]);
+    final add = flag(engine.init?['canAdd']) && engine.phase == 'live';
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final (i, child) in [
+          circle(engine.mic ? AppIcon.mic : micOffIcon, 'Микрофон', () => engine.setMicrophone(!engine.mic), on: !engine.mic),
+          circle(engine.cam ? AppIcon.video : camOffIcon, 'Камера', () => engine.setCamera(!engine.cam), on: engine.cam),
+          _SpeakerButton(colors: colors, video: engine.cam, builder: (on, toggle) => circle(speakerIcon, 'Динамик', toggle, on: on)),
+          if (add) circle(addPersonIcon, 'Добавить', engine.askPeople),
+          circle(AppIcon.phone, 'Завершить', engine.askEnd, color: const Color(0xFFFF3B30), turn: 135 * pi / 180),
+        ].indexed)
+          Padding(padding: EdgeInsets.only(left: i == 0 ? 0 : 18), child: child),
+      ]),
+    );
+  }
+
   Widget _controls() {
+    if (isMobile) return _phoneControls();
     Widget button({required AppIcon icon, required VoidCallback onTap, required String tip, Color? background, Color? foreground}) => Tooltip(
           message: tip,
           waitDuration: const Duration(milliseconds: 600),
@@ -435,8 +506,19 @@ class CallView extends StatelessWidget {
             background: engine.cam ? null : Colors.white,
             foreground: engine.cam ? null : const Color(0xFF1D1B19),
             onTap: () => engine.setCamera(!engine.cam)),
-        const SizedBox(width: 8),
-        button(icon: screenIcon, tip: 'Показать экран', background: engine.screen ? colors.accentFill : null, onTap: engine.toggleScreen),
+        // Показ экрана на iOS требует отдельного расширения — его пока нет
+        if (!isMobile) ...[
+          const SizedBox(width: 8),
+          button(icon: screenIcon, tip: 'Показать экран', background: engine.screen ? colors.accentFill : null, onTap: engine.toggleScreen),
+        ] else ...[
+          const SizedBox(width: 8),
+          _SpeakerButton(colors: colors, video: engine.cam, builder: (on, toggle) => button(
+              icon: speakerIcon,
+              tip: 'Громкая связь',
+              background: on ? Colors.white : null,
+              foreground: on ? const Color(0xFF1D1B19) : null,
+              onTap: toggle)),
+        ],
         if (flag(engine.init?['canAdd']) && engine.phase == 'live') ...[
           const SizedBox(width: 8),
           button(icon: addPersonIcon, tip: 'Добавить в звонок', onTap: engine.askPeople),
@@ -451,15 +533,39 @@ class CallView extends StatelessWidget {
             height: 54,
             padding: const EdgeInsets.symmetric(horizontal: 22),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Transform.rotate(angle: 135 * pi / 180, child: const Ic(AppIcon.phone, size: 14, color: Colors.white)),
-              const SizedBox(width: 9),
-              Text('Завершить', style: uiText(14, 700, Colors.white)),
+              Transform.rotate(angle: 135 * pi / 180, child: Ic(AppIcon.phone, size: isMobile ? 22 : 14, color: Colors.white)),
+              if (!isMobile) ...[
+                const SizedBox(width: 9),
+                Text('Завершить', style: uiText(14, 700, Colors.white)),
+              ],
             ]),
           ),
         ),
       ]),
     );
   }
+}
+
+/// Громкая связь: у видеозвонка включена сразу.
+class _SpeakerButton extends StatefulWidget {
+  const _SpeakerButton({required this.colors, required this.video, required this.builder});
+
+  final CallColors colors;
+  final bool video;
+  final Widget Function(bool on, VoidCallback toggle) builder;
+
+  @override
+  State<_SpeakerButton> createState() => _SpeakerButtonState();
+}
+
+class _SpeakerButtonState extends State<_SpeakerButton> {
+  late var _on = widget.video;
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_on, () {
+        setState(() => _on = !_on);
+        unawaited(AudioManager.instance.setSpeakerOutputPreferred(_on));
+      });
 }
 
 /// Кнопка с наведением и лёгким нажатием, как в CSS окон звонка.

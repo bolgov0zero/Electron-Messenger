@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'ui/mobile/native.dart';
+import 'ui/mobile/symbols.dart';
+import 'ui/start_error.dart';
+import 'platform/mobile.dart';
+import 'calls/mobile_surface.dart';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -43,8 +48,18 @@ final _held = <RandomAccessFile>[];
 
 Future<void> main(List<String> args) async {
   AppBinding.ensure();
+  if (!isMobile) return _start(args);
+  // Без терминала и журналов системы человек увидел бы только пустой экран: ошибку запуска показываем на нём
+  try {
+    await _start(args);
+  } catch (e, stack) {
+    runApp(StartError('$e\n\n$stack'));
+  }
+}
+
+Future<void> _start(List<String> args) async {
   // Окна звонка запускают тот же main: у них свои связь и память, ни замка, ни учётных записей им не нужно
-  final window = await subWindowKind();
+  final window = isMobile ? null : await subWindowKind();
   if (window == callWindowKind || window == incomingWindowKind) {
     // Свои ошибки окно отдаёт главному: журнал пишет он
     catchErrors((where, error, stack) => unawaited(
@@ -59,6 +74,8 @@ Future<void> main(List<String> args) async {
       await startIncomingWindow();
       return;
   }
+  // Песочница iOS: вне папки приложения писать некуда, поэтому без ответа системы запускаться незачем
+  if (Platform.isIOS) iosHome = (await shellCall<String>('home'))!;
   final dir = appDataDir();
   await dir.create(recursive: true);
   // Одна копия на папку данных: две по очереди меняли бы ключ устройства, и сервер отозвал бы его как украденный.
@@ -66,7 +83,8 @@ Future<void> main(List<String> args) async {
   final lock = File('${dir.path}${Platform.pathSeparator}lock').openSync(mode: FileMode.append);
   // Перезапуск после обновления и по команде: прежняя копия ещё закрывается, ждём, пока отпустит замок
   final relaunched = args.contains('--after-update') || args.contains('--restart');
-  for (var attempt = 0;; attempt++) {
+  // На телефоне второй копии не бывает
+  for (var attempt = 0; !isMobile; attempt++) {
     try {
       lock.lockSync();
       break;
@@ -89,6 +107,7 @@ Future<void> main(List<String> args) async {
   final vault = SharedVault(smokeEnabled && Platform.environment['CHAT_SMOKE_PLAIN_KEY'] == '1'
       ? PlainFileVault(File('${dir.path}${Platform.pathSeparator}vault.key'))
       : platformKeyVault(dir, log: diag.call));
+  if (Platform.isIOS) SystemInfo.iosTimeZone = await shellCall<String>('timeZone') ?? '';
   final system = SystemInfo.current();
   // Переход с Electron: только в установочной сборке, которая заменяет прежний клиент, и только пока своих данных нет
   const replaces = bool.fromEnvironment('REPLACES_ELECTRON');
@@ -145,15 +164,18 @@ Future<void> main(List<String> args) async {
   }
   final shell = AppShell(dir, log: diag.call, quiet: smokeEnabled && Platform.environment['CHAT_SMOKE_NOTIFY'] != '1');
   final env = Platform.environment;
-  final updater = Updater.current = Updater(
-    betaByDefault: clientBeta,
-    dir: dir,
-    version: clientVersion,
-    log: diag.call,
-    quit: shell.quit,
-    releasesUrl: smokeEnabled ? env['CHAT_SMOKE_RELEASES'] : null,
-    dryRun: smokeEnabled && env['CHAT_SMOKE_INSTALL'] == 'dry',
-  );
+  // Телефон сам себя не обновляет: приложение ставится заново тем же способом
+  final updater = Updater.current = isMobile
+      ? null
+      : Updater(
+          betaByDefault: clientBeta,
+          dir: dir,
+          version: clientVersion,
+          log: diag.call,
+          quit: shell.quit,
+          releasesUrl: smokeEnabled ? env['CHAT_SMOKE_RELEASES'] : null,
+          dryRun: smokeEnabled && env['CHAT_SMOKE_INSTALL'] == 'dry',
+        );
   late final Accounts accounts;
   accounts = Accounts(
     dir: dir,
@@ -171,16 +193,18 @@ Future<void> main(List<String> args) async {
       session = AccountSession(store: FileSecretStore(folder, vault, log: diag.call), cache: ChatCache(folder), system: system, log: log);
       session.ha = ha;
       shell.attach(session);
-      session.updateChannel = () => updater.channel.name;
-      session.onForceUpdate = (url, version) {
-        final saved = session.session;
-        unawaited(updater.force(url,
-            version: version,
-            server: saved == null ? null : UpdateServer(saved.server, saved.token),
-            report: session.reportUpdate,
-            notice: session.notice));
-      };
-      session.onForceRestart = () => unawaited(updater.relaunch('--restart'));
+      if (updater != null) {
+        session.updateChannel = () => updater.channel.name;
+        session.onForceUpdate = (url, version) {
+          final saved = session.session;
+          unawaited(updater.force(url,
+              version: version,
+              server: saved == null ? null : UpdateServer(saved.server, saved.token),
+              report: session.reportUpdate,
+              notice: session.notice));
+        };
+        session.onForceRestart = () => unawaited(updater.relaunch('--restart'));
+      }
       session.onJournal = () {
         final own = session.session;
         if (own == null) return '';
@@ -195,11 +219,11 @@ Future<void> main(List<String> args) async {
     single: ha != null,
   );
   // Обновления берутся с сервера первой добавленной учётной записи (core/update.dart)
-  updater.servers = () => [
+  updater?.servers = () => [
         for (final entry in accounts.listed)
           if (entry.session.session case final s?) UpdateServer(s.server, s.token),
       ];
-  updater.onPreferences = () {
+  updater?.onPreferences = () {
     for (final entry in accounts.listed) {
       entry.session.sendClientInfo();
     }
@@ -210,7 +234,9 @@ Future<void> main(List<String> args) async {
   downloads = Downloads(File('${dir.path}${sep}downloads.json'));
   media = MediaCache(appCacheDir());
   voicePlayer = VoicePlayer(File('${dir.path}${sep}voice.json'));
-  Calls.surface = CallHost(log: diag.call);
+  trackTouches();
+  await loadSymbols(allSymbols);
+  Calls.surface = isMobile ? MobileCallSurface(log: diag.call) : CallHost(log: diag.call);
   Calls.tones = PlayerTones(dir);
   Calls.local = FileCallLocal(File('${dir.path}${sep}calls.json'));
   Calls.theme = () {
@@ -241,15 +267,17 @@ Future<void> main(List<String> args) async {
   await shell.start(accounts);
   // Повторный запуск показывает окно; со ссылкой electron-messenger:// — ещё и открывает звонок
   String? linkIn(List<String> args) => args.where((a) => a.startsWith('electron-messenger://')).firstOrNull;
-  await serveInstance(dir, (args) {
-    final link = linkIn(args);
-    unawaited(link != null ? shell.openLink(link) : shellCall('show'));
-  });
+  if (!isMobile) {
+    await serveInstance(dir, (args) {
+      final link = linkIn(args);
+      unawaited(link != null ? shell.openLink(link) : shellCall('show'));
+    });
+  }
   final link = linkIn(args);
   if (link != null) unawaited(shell.openLink(link));
   // Сборка для разработки не забирает ссылки у установленного клиента
   if (!clientVersion.contains('-dev') || (smokeEnabled && env['CHAT_SMOKE_PROTOCOL'] == '1')) unawaited(shell.registerLinks());
   // Проверка без человека к GitHub не обращается
-  if (!smokeEnabled || updater.releasesUrl != null) updater.schedule();
+  if (updater != null && (!smokeEnabled || updater.releasesUrl != null)) updater.schedule();
   if (smokeEnabled) runSmoke(accounts, shot, relaunched: relaunched);
 }

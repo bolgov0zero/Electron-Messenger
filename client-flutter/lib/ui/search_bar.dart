@@ -1,4 +1,6 @@
 // Строка «Поиск в чате» (#chat-search): запрос, «2 из 5», к старому и к новому совпадению.
+import 'mobile/glass.dart';
+import '../platform/mobile.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -42,10 +44,14 @@ class ChatSearchBar extends StatelessWidget {
             ),
           ),
         );
-    return Container(
-      padding: const EdgeInsets.only(left: 14, right: 6),
-      decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(12), boxShadow: t.panelShadow),
-      child: Row(children: [
+    Widget shell(Widget child) => isMobile
+        ? Glass(child: Padding(padding: const EdgeInsets.only(left: 16, right: 4), child: child))
+        : Container(
+            padding: const EdgeInsets.only(left: 14, right: 6),
+            decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(12), boxShadow: t.panelShadow),
+            child: child);
+    return shell(
+      Row(children: [
         Ic(AppIcon.search, size: 18, color: t.muted),
         const SizedBox(width: 4),
         Expanded(
@@ -89,7 +95,7 @@ class ChatSearchBar extends StatelessWidget {
             width: 36,
             height: 36,
             alignment: Alignment.center,
-            decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(isMobile ? 18 : 12)),
             child: Ic(AppIcon.close, size: 18, color: hovered ? t.text : t.text2),
           ),
         ),

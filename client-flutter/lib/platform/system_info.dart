@@ -36,6 +36,7 @@ class SystemInfo {
 
   /// Часовой пояс для тихих часов на сервере (IANA, «Europe/Samara»); не определился — пустая строка.
   String get timeZone {
+    if (Platform.isIOS) return iosTimeZone;
     if (Platform.isWindows) return _windowsTimeZone();
     try {
       final path = Link('/etc/localtime').resolveSymbolicLinksSync();
@@ -46,9 +47,13 @@ class SystemInfo {
     }
   }
 
+  /// На iOS файл пояса из песочницы не прочитать: его сообщает система при запуске.
+  static var iosTimeZone = '';
+
   factory SystemInfo.current() => SystemInfo(
-        name: Platform.localHostname,
-        os: Platform.isWindows ? 'win32' : Platform.isMacOS ? 'darwin' : 'linux',
+        // У приложения на iOS имя узла — «localhost»
+        name: Platform.isIOS ? 'iPhone' : Platform.localHostname,
+        os: Platform.isIOS ? 'ios' : Platform.isWindows ? 'win32' : Platform.isMacOS ? 'darwin' : 'linux',
         osUser: Platform.environment['USERNAME'] ?? Platform.environment['USER'] ?? '',
         osRelease: RegExp(r'\d+(\.\d+)+').firstMatch(Platform.operatingSystemVersion)?.group(0) ?? '',
       );
@@ -74,6 +79,10 @@ String _windowsTimeZone() {
   }
 }
 
+/// Папка приложения на iOS. Переменные окружения (HOME в том числе) Dart там не отдаёт — путь сообщает система,
+/// и задать его нужно до первого обращения к папкам.
+var iosHome = '';
+
 /// Папка кэша медиа. Отдельно от данных: на Windows она не должна уезжать с перемещаемым профилем домена,
 /// а на macOS и Linux система вправе чистить её сама.
 Directory appCacheDir() {
@@ -81,6 +90,7 @@ Directory appCacheDir() {
   final sep = Platform.pathSeparator;
   final override = env['CHAT_DATA_DIR'];
   if (override != null && override.isNotEmpty) return Directory('$override${sep}media');
+  if (Platform.isIOS) return Directory('$iosHome/Library/Caches/media');
   if (Platform.isWindows) return Directory('${env['LOCALAPPDATA']}\\Electron Messenger\\media');
   if (Platform.isMacOS) return Directory('${env['HOME']}/Library/Caches/com.corpchat.electronMessenger/media');
   final cache = env['XDG_CACHE_HOME'];
@@ -92,6 +102,8 @@ Directory appDataDir() {
   final env = Platform.environment;
   final override = env['CHAT_DATA_DIR'];
   if (override != null && override.isNotEmpty) return Directory(override);
+  // Песочница приложения: вне Documents, Library и tmp писать нельзя
+  if (Platform.isIOS) return Directory('$iosHome/Library/Application Support/Electron Messenger');
   if (Platform.isWindows) return Directory('${env['APPDATA']}\\Electron Messenger');
   if (Platform.isMacOS) return Directory('${env['HOME']}/Library/Application Support/com.corpchat.electronMessenger');
   final config = env['XDG_CONFIG_HOME'];

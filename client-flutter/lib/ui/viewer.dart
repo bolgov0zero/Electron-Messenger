@@ -1,4 +1,6 @@
 // Просмотр фото и видео на всё окно (lightbox.html): кто и когда, подпись, миниатюры, масштаб, скачать.
+import 'mobile/photo_viewer.dart';
+import '../platform/mobile.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -69,6 +71,10 @@ class ViewerOrigin {
 
 /// Что пользователь выбрал в просмотре; null — просто закрыл.
 Future<({ViewerAction action, ViewerItem item})?> showViewer(BuildContext context, List<ViewerItem> items, int index) {
+  if (isMobile) {
+    ViewerOrigin.next = null;
+    return showPhotoViewer(context, items, index);
+  }
   // Ролик не летит из кадра-превью: у него своя рамка
   final origin = items[index].video ? null : ViewerOrigin.next;
   ViewerOrigin.next = null;

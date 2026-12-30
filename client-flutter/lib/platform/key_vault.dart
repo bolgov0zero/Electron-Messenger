@@ -17,7 +17,8 @@ Uint8List _newKey() {
 
 KeyVault platformKeyVault(Directory dir, {void Function(String)? log}) {
   if (Platform.isWindows) return DpapiVault(File('${dir.path}\\vault.key'));
-  if (Platform.isMacOS) return KeychainVault();
+  // На iOS тот же канал связки ключей отвечает из ios/Runner/Shell.swift
+  if (Platform.isMacOS || Platform.isIOS) return KeychainVault();
   return SecretServiceVault(fallback: File('${dir.path}/vault.key'), log: log);
 }
 

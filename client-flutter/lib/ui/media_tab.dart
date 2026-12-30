@@ -1,5 +1,7 @@
 // Вкладки «Медиа», «Файлы» и «Ссылки» окон человека и группы (renderChatMedia в app.js): по месяцам,
 // со страницами по мере прокрутки. Из просмотра снимок можно переслать, своё сообщение — удалить.
+import 'mobile/ios.dart';
+import '../platform/mobile.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -179,7 +181,7 @@ class _MediaTabState extends State<MediaTab> {
         child: MouseRegion(
           cursor: SystemMouseCursors.zoomIn,
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(isMobile ? 10 : 8),
             child: ColoredBox(
               color: t.hover,
               child: Stack(fit: StackFit.expand, children: [
@@ -205,7 +207,30 @@ class _MediaTabState extends State<MediaTab> {
     );
   }
 
-  Widget _row(Tokens t, AppIcon icon, String title, String about, VoidCallback onTap) => Hover(
+  Widget _row(Tokens t, AppIcon icon, String title, String about, VoidCallback onTap) => isMobile
+      ? Press(
+          onTap: onTap,
+          radius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+            child: Row(children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: ShapeDecoration(color: t.accentSoft, shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(12))),
+                child: Center(child: Ic(icon, size: 21, color: t.accentInk)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Line(title, uiText(17, 400, t.text, line: 22)),
+                  Line(about, uiText(13, 400, t.muted, line: 17)),
+                ]),
+              ),
+            ]),
+          ),
+        )
+      : Hover(
         onTap: onTap,
         builder: (context, hovered) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
@@ -252,7 +277,7 @@ class _MediaTabState extends State<MediaTab> {
         padding: const EdgeInsets.symmetric(vertical: 40),
         child: Text(text, textAlign: TextAlign.center, style: uiText(13, 400, t.muted, line: 17), textScaler: TextScaler.noScaling));
     final empty = widget.kind == 'media' ? 'Фото и видео пока нет' : widget.kind == 'files' ? 'Файлов пока нет' : 'Ссылок пока нет';
-    if (_loading) return Align(alignment: Alignment.topCenter, child: note('Загрузка…'));
+    if (_loading) return Align(alignment: Alignment.topCenter, child: isMobile ? const Padding(padding: EdgeInsets.only(top: 40), child: Spinner(size: 20)) : note('Загрузка…'));
     if (_failed) return Align(alignment: Alignment.topCenter, child: note('Нет соединения с сервером'));
     if (_items.isEmpty) return Align(alignment: Alignment.topCenter, child: note(empty));
 
@@ -268,17 +293,18 @@ class _MediaTabState extends State<MediaTab> {
         if (_more && n.metrics.extentAfter < 400) unawaited(_load());
         return false;
       },
-      child: CustomScrollView(slivers: [
+      child: CustomScrollView(primary: false, slivers: [
         for (final (month, indexes) in months) ...[
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(2, 14, 2, 6),
-              child: Text(month.toUpperCase(), style: uiText(11, 700, t.muted, line: 14, spacing: .77), textScaler: TextScaler.noScaling),
+              child: Text(isMobile ? '${month[0].toUpperCase()}${month.substring(1).toLowerCase()}' : month.toUpperCase(),
+                  style: isMobile ? uiText(15, 600, t.muted, line: 20) : uiText(11, 700, t.muted, line: 14, spacing: .77), textScaler: TextScaler.noScaling),
             ),
           ),
           if (widget.kind == 'media')
             SliverGrid(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 4, mainAxisSpacing: 3, crossAxisSpacing: 3),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: isMobile ? 3 : 4, mainAxisSpacing: 3, crossAxisSpacing: 3),
               delegate: SliverChildBuilderDelegate((context, i) => _tile(t, indexes[i]), childCount: indexes.length),
             )
           else

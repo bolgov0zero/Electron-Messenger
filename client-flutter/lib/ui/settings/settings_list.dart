@@ -1,4 +1,5 @@
 // Разделы настроек в боковой панели (.cs-nav): значок в квадрате, название и текущее значение под ним.
+import '../../platform/mobile.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/flag.dart';
@@ -71,7 +72,8 @@ class SettingsList extends StatelessWidget {
   Widget _list(BuildContext context) {
     final t = Tokens.of(context);
     Widget item(SettingsSection s) {
-      final active = nav.section == s;
+      // На телефоне раздел открывается поверх списка: выбранного в списке нет
+      final active = !isMobile && nav.section == s;
       return Padding(
         padding: const EdgeInsets.only(bottom: 2),
         child: Hover(
@@ -112,7 +114,7 @@ class SettingsList extends StatelessWidget {
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: SlideSelection(
-            selected: nav.section,
+            selected: isMobile ? null : nav.section,
             decoration: BoxDecoration(color: t.sel, borderRadius: BorderRadius.circular(16), boxShadow: t.selShadow),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               // Звонки: раздел виден, только когда на сервере они включены

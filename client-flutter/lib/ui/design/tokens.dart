@@ -1,8 +1,10 @@
 // Цвета, тени и текст нынешнего клиента. Значения сняты с запущенного клиента (flat.css, дизайн «Мягкий»),
 // обе темы. Менять только вместе с ним.
+import '../../platform/mobile.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/appearance.dart';
+import 'emoji.dart' show ownEmoji;
 
 class Tokens {
   const Tokens._({
@@ -180,12 +182,15 @@ TextStyle monoText(double size, Color color, {required double line}) => uiText(s
 
 /// [line] — высота строки в точках, как её посчитал Chromium.
 TextStyle uiText(double size, int weight, Color color, {double? line, double spacing = 0}) => TextStyle(
-      fontFamily: uiFontFamily,
-      fontFamilyFallback: [...uiFontFallback, ...emojiFamilies],
+      // На iPhone — системный SF: у крупных кеглей свой начерк, эмодзи — системные
+      fontFamily: isMobile ? (size >= 20 ? 'CupertinoSystemDisplay' : 'CupertinoSystemText') : uiFontFamily,
+      // Системный — первым: имени CupertinoSystem* движок среди запасных не ищет, и цифры с пробелами брались бы из набора
+      // смайлов, где они пустые
+      fontFamilyFallback: isMobile ? (ownEmoji ? ['.AppleSystemUIFont', ...emojiFamilies] : null) : [...uiFontFallback, ...emojiFamilies],
       fontSize: size,
       fontWeight: FontWeight.values[(weight ~/ 100 - 1).clamp(0, 8)],
       // Светлые буквы на тёмном Flutter рисует жирнее браузера — начертание чуть легче
-      fontVariations: [FontVariation('wght', weight - (color.computeLuminance() > .4 ? 25 : 0))],
+      fontVariations: isMobile ? null : [FontVariation('wght', weight - (color.computeLuminance() > .4 ? 25 : 0))],
       height: (line ?? (size * 1.31).roundToDouble()) / size,
       leadingDistribution: TextLeadingDistribution.even,
       letterSpacing: spacing,

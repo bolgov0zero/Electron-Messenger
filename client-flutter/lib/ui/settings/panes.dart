@@ -1,7 +1,10 @@
 // Разделы настроек в основной области (.cs-pane): заголовок и прокручиваемое тело.
+import '../mobile/notify_link.dart';
+import '../mobile/ios.dart';
+import '../../platform/media_picker.dart';
+import '../../platform/mobile.dart';
 import 'dart:async';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -27,7 +30,10 @@ import 'data_pane.dart';
 import 'kit.dart';
 
 class SettingsPane extends StatelessWidget {
-  const SettingsPane({super.key, required this.account, required this.section, this.addAccount});
+  const SettingsPane({super.key, required this.account, required this.section, this.addAccount, this.bare = false});
+
+  /// Телефон: без своего заголовка — он в шапке страницы.
+  final bool bare;
 
   final AccountSession account;
   final SettingsSection section;
@@ -48,6 +54,21 @@ class SettingsPane extends StatelessWidget {
       SettingsSection.data => const DataPane(),
       SettingsSection.update => const UpdatePane(),
     };
+    if (bare) {
+      final bottom = MediaQuery.paddingOf(context).bottom + 28;
+      return Material(
+        key: ValueKey(section),
+        type: MaterialType.transparency,
+        child: section == SettingsSection.appearance
+            ? body
+            : SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                // Сверху — место под стеклянную шапку
+                padding: EdgeInsets.fromLTRB(16, MediaQuery.paddingOf(context).top + 12, 16, bottom),
+                child: body),
+      );
+    }
     return Column(key: ValueKey(section), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 16, 8, 10),
@@ -59,7 +80,7 @@ class SettingsPane extends StatelessWidget {
               Text(section.about, style: uiText(13, 400, t.text2, line: 17), textScaler: TextScaler.noScaling),
             ]),
           ),
-          if (section == SettingsSection.appearance) const SettingsButton('Вернуть по умолчанию', key: ValueKey('appearance-reset'), onTap: resetAppearance),
+          if (section == SettingsSection.appearance) SettingsButton(isMobile ? 'Сбросить' : 'Вернуть по умолчанию', key: const ValueKey('appearance-reset'), onTap: resetAppearance),
         ]),
       ),
       Expanded(
@@ -134,9 +155,7 @@ class _ProfilePaneState extends State<ProfilePane> {
   }
 
   Future<void> _photo() async {
-    final file = await openFile(acceptedTypeGroups: const [
-      XTypeGroup(label: 'Изображения', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'], uniformTypeIdentifiers: ['public.image']),
-    ]);
+    final file = await pickImage();
     if (file == null) return;
     final jpeg = await avatarJpeg(await file.readAsBytes());
     final error = jpeg == null ? 'Не удалось прочитать картинку' : await account.uploadAvatar(jpeg);
@@ -233,8 +252,94 @@ class _ProfilePaneState extends State<ProfilePane> {
     ]);
   }
 
+  /// Телефон: как «Учётная запись» в настройках iOS.
+  Widget _phone(BuildContext context) {
+    final t = Tokens.of(context);
+    final s = account.session!;
+    final name = _name.text.trim();
+    final serverId = s.user['server_id'] as String?;
+    final links = [('Внутренняя', '@${s.username}'), if (serverId != null && serverId.isNotEmpty) ('Внешняя', '@$serverId:${s.username}')];
+    final tag = s.user['tag'] as String?;
+    final message = _passwordMessage();
+    Widget eye() => Press(
+          dim: true,
+          onTap: () => setState(() => _passwordShown = !_passwordShown),
+          child: SizedBox(width: 36, height: 44, child: Center(child: Ic(_passwordShown ? AppIcon.eyeOff : AppIcon.eye, size: 19, color: t.muted))),
+        );
+    return Blocks([
+      Column(children: [
+        Press(
+          dim: true,
+          onTap: () => unawaited(_photo()),
+          child: Column(children: [
+            Avatar(size: 100, fontSize: 34, letters: initials(s.displayName), color: avatarColorName(s.userId, tag), url: account.avatarUrl('users', s.userId)),
+            const SizedBox(height: 10),
+            Text('Изменить фото', style: uiText(15, 400, t.accentInk, line: 20), textScaler: TextScaler.noScaling),
+          ]),
+        ),
+      ]),
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const GroupTitle('Имя'),
+        SettingsCard(children: [
+          IosFieldRow(controller: _name, maxLength: 40, placeholder: 'Как вас видят в чатах', onChanged: (_) => setState(() => _nameMessage = ''), onSubmitted: () => unawaited(_saveName())),
+          if (name.isNotEmpty && name != s.displayName) IosRow(_busy && !_passwordOpen ? 'Сохраняю…' : 'Сохранить имя', color: t.accentInk, onTap: _busy ? null : () => unawaited(_saveName())),
+        ]),
+        const SizedBox(height: 8),
+        SettingsHint(name.isEmpty
+            ? 'Имя не может быть пустым'
+            : (_nameMessage.isNotEmpty ? _nameMessage : 'Логин @${s.username} не меняется — его задаёт администратор.')),
+      ]),
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const GroupTitle('Ссылка на профиль'),
+        SettingsCard(children: [
+          for (final (label, value) in links) IosRow(label, value: value, trailing: Ic(AppIcon.copy, size: 18, color: t.accentInk), onTap: () => unawaited(_copy(value))),
+        ]),
+        const SizedBox(height: 8),
+        SettingsHint(links.length > 1
+            ? 'Внутреннюю называйте коллегам на вашем сервере, внешнюю людям с других серверов.'
+            : 'Внешняя ссылка появится, когда администратор настроит федерацию сервера.'),
+      ]),
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const GroupTitle('Безопасность'),
+        SettingsCard(children: [
+          if (!_passwordOpen)
+            IosRow('Сменить пароль', chevron: true, onTap: _togglePassword)
+          else ...[
+            IosFieldRow(controller: _old, placeholder: 'Текущий пароль', secret: !_passwordShown, autofocus: true, trailing: eye(), onChanged: (_) => setState(() => _passwordError = '')),
+            IosFieldRow(controller: _new, placeholder: 'Новый пароль', secret: !_passwordShown, onChanged: (_) => setState(() => _passwordError = '')),
+            IosFieldRow(
+                controller: _again, placeholder: 'Повторите новый пароль', secret: !_passwordShown, onChanged: (_) => setState(() => _passwordError = ''), onSubmitted: () => unawaited(_savePassword())),
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12), child: _strength(t)),
+            Opacity(opacity: _ready && !_busy ? 1 : .4, child: IosRow(_busy ? 'Сохраняю…' : 'Сохранить пароль', color: t.accentInk, onTap: _ready && !_busy ? () => unawaited(_savePassword()) : null)),
+            IosRow('Отмена', color: t.accentInk, onTap: _togglePassword),
+          ],
+        ]),
+        const SizedBox(height: 8),
+        SettingsHint(message?.$1 ?? (_passwordDone ? 'Пароль изменён' : (_passwordOpen ? 'Введите текущий пароль и придумайте новый — от 6 символов' : 'Меняется здесь же, без администратора'))),
+      ]),
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const GroupTitle('Сервер'),
+        SettingsCard(children: [IosRow('Адрес', value: s.server, trailing: Ic(AppIcon.copy, size: 18, color: t.accentInk), onTap: () => unawaited(_copy(s.server)))]),
+      ]),
+      if (widget.addAccount != null)
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SettingsCard(children: [IosRow('Добавить учётную запись', color: t.accentInk, onTap: widget.addAccount)]),
+          const SizedBox(height: 8),
+          const SettingsHint('Вторая запись на этом или другом сервере — обе работают одновременно'),
+        ]),
+      SettingsCard(children: [
+        IosRow('Выйти', color: t.danger, center: true, onTap: () async {
+          if (await confirmDialog(context, 'Выйти из учётной записи? На этом iPhone понадобится снова ввести логин и пароль.', ok: 'Выйти')) {
+            unawaited(account.logout(intentional: true));
+          }
+        }),
+      ]),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (isMobile) return _phone(context);
     final t = Tokens.of(context);
     final s = account.session!;
     final name = _name.text.trim();
@@ -399,7 +504,7 @@ class _ProfilePaneState extends State<ProfilePane> {
         SettingsRow(
           title: 'Выйти из аккаунта',
           titleColor: t.danger,
-          about: 'На этом компьютере понадобится снова ввести логин и пароль',
+          about: isMobile ? 'На этом iPhone понадобится снова ввести логин и пароль' : 'На этом компьютере понадобится снова ввести логин и пароль',
           trailing: SettingsButton('Выйти', kind: ButtonKind.danger, icon: AppIcon.leave, onTap: () => unawaited(account.logout(intentional: true))),
         ),
       ]),
@@ -493,6 +598,54 @@ class GeneralPane extends StatelessWidget {
     if (error != null && context.mounted) showActionToast(context, error);
   }
 
+  Widget _phoneNotices(BuildContext context, Map<String, dynamic> prefs, bool sound, bool quiet) {
+    final t = Tokens.of(context);
+    Widget time(String key, String title) {
+      final minutes = (prefs[key] as num?)?.toInt() ?? 0;
+      return IosRow(title, value: '${(minutes ~/ 60).toString().padLeft(2, '0')}:${(minutes % 60).toString().padLeft(2, '0')}', valueColor: t.accentInk, onTap: () async {
+        final picked = await pickTime(context, minutes, title: title);
+        if (picked != null && context.mounted) await _save(context, {key: picked});
+      });
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      _group('Уведомления', [
+        SettingsRow(
+          title: 'Звук сообщений',
+          trailing: SettingsSwitch(
+              key: const ValueKey('sound'),
+              value: sound,
+              onChanged: (v) {
+                account.setPreference('sound', v);
+                account.refresh();
+              }),
+        ),
+        if (sound) IosRow('Прослушать сигнал', color: t.accentInk, onTap: () => unawaited(playNotificationSound())),
+        IosRow('Уведомления на этом iPhone', chevron: true, onTap: () => unawaited(notifyLinkDialog(context, account))),
+        SettingsRow(
+          title: 'Показывать текст',
+          trailing: SettingsSwitch(key: const ValueKey('show-text'), value: prefs['show_text'] != false, onChanged: (v) => unawaited(_save(context, {'show_text': v}))),
+        ),
+      ]),
+      const SizedBox(height: 8),
+      const SettingsHint('Если экран виден посторонним, выключите показ текста: в уведомлении будет только «Новое сообщение».'),
+      const SizedBox(height: 18),
+      SettingsCard(children: [
+        SettingsRow(
+          title: 'Тихие часы',
+          trailing: SettingsSwitch(
+              key: const ValueKey('quiet'),
+              value: quiet,
+              onChanged: (v) => unawaited(_save(context, v ? {'quiet_from': 22 * 60, 'quiet_to': 8 * 60} : {'quiet_from': null, 'quiet_to': null}))),
+        ),
+        if (quiet) time('quiet_from', 'Начало'),
+        if (quiet) time('quiet_to', 'Конец'),
+      ]),
+      const SizedBox(height: 8),
+      const SettingsHint('В выбранные часы уведомлений и звука нет, сообщения никуда не пропадают.'),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final prefs = account.pushPrefs;
@@ -516,13 +669,17 @@ class GeneralPane extends StatelessWidget {
     }
 
     return Blocks([
+      if (isMobile)
+        _phoneNotices(context, prefs, sound, quiet)
+      else
       _group('Уведомления', [
         SettingsRow(
           title: 'Звук сообщений',
           about: 'Короткий сигнал, когда приходит новое сообщение',
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-            SettingsButton('Прослушать', icon: AppIcon.play, small: true, onTap: sound ? () => unawaited(playNotificationSound()) : null),
-            const SizedBox(width: 8),
+            // На телефоне «Прослушать» — отдельной строкой ниже
+            if (!isMobile) SettingsButton('Прослушать', icon: AppIcon.play, small: true, onTap: sound ? () => unawaited(playNotificationSound()) : null),
+            if (!isMobile) const SizedBox(width: 8),
             SettingsSwitch(
                 key: const ValueKey('sound'),
                 value: sound,
@@ -532,6 +689,14 @@ class GeneralPane extends StatelessWidget {
                 }),
           ]),
         ),
+        if (isMobile && sound)
+          Press(
+            onTap: () => unawaited(playNotificationSound()),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+              child: Builder(builder: (context) => Text('Прослушать сигнал', style: uiText(17, 400, Tokens.of(context).accentInk, line: 22), textScaler: TextScaler.noScaling)),
+            ),
+          ),
         SettingsRow(
           title: 'Показывать текст сообщения',
           about: 'Выключите, если экран виден посторонним: в уведомлении будет только «Новое сообщение»',
@@ -593,7 +758,10 @@ class _AppGroupState extends State<_AppGroup> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => isMobile
+      // Автозапуск и боковая панель — только на компьютере
+      ? const SizedBox.shrink()
+      : ListenableBuilder(
         listenable: appearance,
         builder: (context, _) => _group('Приложение', [
           SettingsRow(
@@ -707,19 +875,25 @@ class UpdatePane extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             text(release == null ? 'Установлена версия' : 'Доступна новая версия${date == null ? '' : ' · ${date.day} ${_months[date.month - 1]}'}', uiText(12, 400, t.text2, line: 16)),
             text(release?.version ?? clientVersion, uiText(22, 700, t.text, line: 28)),
-            text(release == null ? 'Приложение для компьютера' : 'Сейчас стоит $clientVersion', uiText(12, 400, t.text2, line: 16)),
+            text(isMobile ? 'Приложение для iPhone' : (release == null ? 'Приложение для компьютера' : 'Сейчас стоит $clientVersion'), uiText(12, 400, t.text2, line: 16)),
           ]),
         ),
         const SizedBox(width: 16),
         if (release != null)
           SettingsButton('Установить', icon: AppIcon.download, kind: ButtonKind.solid, onTap: updater!.offer)
-        else ...[
+        else if (!isMobile) ...[
           text(updater?.status ?? '', uiText(12, 400, t.muted, line: 16)),
           const SizedBox(width: 12),
           SettingsButton(updater?.checking == true ? 'Проверяю…' : 'Проверить', onTap: updater == null || updater.checking ? null : updater.check),
         ],
       ]),
     );
+    if (isMobile) {
+      return Blocks([
+        SettingsCard(children: [IosRow('Версия', value: clientVersion)]),
+        const SettingsHint('Приложение на iPhone само не обновляется: новую версию устанавливают заново тем же способом, что и эту. Переписка и вход сохраняются.'),
+      ]);
+    }
     return Blocks([
       SettingsCard(children: [
         head,
@@ -735,7 +909,9 @@ class UpdatePane extends StatelessWidget {
             ),
           ),
       ]),
-      SettingsHint(release != null ? 'Загрузка и установка идут в отдельном окне с прогрессом.' : 'Приложение само проверяет обновления после запуска и дальше каждые два часа.'),
+      SettingsHint(isMobile
+          ? 'Само приложение на телефоне не обновляется: новую версию устанавливают заново тем же способом, что и эту. Переписка и вход сохраняются.'
+          : release != null ? 'Загрузка и установка идут в отдельном окне с прогрессом.' : 'Приложение само проверяет обновления после запуска и дальше каждые два часа.'),
       if (updater != null) ...[
         SettingsCard(children: [
           SettingsRow(

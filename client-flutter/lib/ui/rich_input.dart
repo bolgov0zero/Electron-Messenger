@@ -1,5 +1,7 @@
 // Поле сообщения с оформлением прямо в нём (.fmt-ce): жирный, курсив, код и секрет видны сразу, блок кода —
 // отдельная тёмная плашка. Знаков разметки в поле нет: она получается из признаков букв при отправке.
+import 'mobile/format_menu.dart';
+import '../platform/mobile.dart';
 import 'dart:math';
 
 import 'package:flutter/rendering.dart';
@@ -523,7 +525,11 @@ class RichInput extends StatelessWidget {
     final ink = piece.code ? const Color(0xFFD6E2EE) : t.text;
     final text = piece.code ? monoText(12.5, ink, line: 18.75) : style;
     final Widget field = EdgeCaret(child: TextField(
-      contextMenuBuilder: (context, state) => inputMenu(context, state, onPaste: onPaste),
+      contextMenuBuilder: (context, state) => isMobile && SystemContextMenu.isSupportedByField(state)
+          ? FormatMenu(state: state, document: document, onPaste: onPaste)
+          : inputMenu(context, state, onPaste: onPaste),
+      // Новое нажатие по тексту — меню снова обычное
+      onTap: isMobile ? () => resetFormatMenu(document) : null,
       key: piece.key,
       controller: piece.text,
       focusNode: piece.focus,

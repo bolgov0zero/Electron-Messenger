@@ -1,4 +1,8 @@
 // Окно входа: копия .login-wrap нынешнего клиента (карточка 400, поля 46, отступы как там).
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTextField;
+import 'settings/kit.dart';
+import 'mobile/ios.dart';
+import '../platform/mobile.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -119,9 +123,93 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  /// Телефон: обычная форма iOS на весь экран, с подсказками связки ключей.
+  Widget _phone(Tokens t) {
+    Widget field(TextEditingController controller, String label, String hint,
+            {FocusNode? focus, VoidCallback? next, bool secret = false, TextInputType? keyboard, List<String>? autofill}) =>
+        Padding(
+          padding: const EdgeInsets.only(left: 16),
+          child: Row(children: [
+            SizedBox(width: 92, child: Text(label, style: uiText(17, 400, t.text, line: 22), textScaler: TextScaler.noScaling)),
+            Expanded(
+              child: CupertinoTextField(
+                controller: controller,
+                focusNode: focus,
+                placeholder: hint,
+                obscureText: secret,
+                keyboardType: keyboard,
+                autofillHints: autofill,
+                autocorrect: false,
+                enableSuggestions: false,
+                textInputAction: next == null ? TextInputAction.go : TextInputAction.next,
+                onSubmitted: (_) => next == null ? _submit() : next(),
+                decoration: null,
+                padding: const EdgeInsets.fromLTRB(0, 13, 16, 13),
+                style: uiText(17, 400, t.text, line: 22),
+                placeholderStyle: uiText(17, 400, t.muted, line: 22),
+                cursorColor: t.accent,
+              ),
+            ),
+          ]),
+        );
+    final line = Container(height: .5, margin: const EdgeInsets.only(left: 16), color: t.line);
+    return ColoredBox(
+      color: t.surf2,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: hideKeyboard,
+        child: LayoutBuilder(
+          builder: (context, box) => SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: box.maxHeight),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+                child: AutofillGroup(
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Center(
+                      child: Container(
+                          width: 84,
+                          height: 84,
+                          alignment: Alignment.center,
+                          // Углы значка — как у значков приложений iOS
+                          decoration: ShapeDecoration(color: t.accentFill, shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(21))),
+                          child: const Ic(AppIcon.bubble, size: 40, color: Colors.white)),
+                    ),
+                    const SizedBox(height: 18),
+                    Text('Electron Messenger', textAlign: TextAlign.center, style: uiText(28, 700, t.text, line: 34), textScaler: TextScaler.noScaling),
+                    const SizedBox(height: 6),
+                    Text('Войдите в учётную запись вашего сервера', textAlign: TextAlign.center, style: uiText(15, 400, t.muted, line: 20), textScaler: TextScaler.noScaling),
+                    const SizedBox(height: 28),
+                    DecoratedBox(
+                      decoration: ShapeDecoration(color: t.sideBg, shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(26))),
+                      child: Column(children: [
+                        field(_server, 'Сервер', 'chat.example.com', keyboard: TextInputType.url, next: _usernameFocus.requestFocus),
+                        line,
+                        field(_username, 'Логин', 'username', focus: _usernameFocus, autofill: const [AutofillHints.username], next: _passwordFocus.requestFocus),
+                        line,
+                        field(_password, 'Пароль', 'Обязательно', focus: _passwordFocus, secret: true, autofill: const [AutofillHints.password]),
+                      ]),
+                    ),
+                    AuthError(_error),
+                    const SizedBox(height: 12),
+                    SettingsButton(_busy ? 'Подключение…' : 'Войти', wide: true, kind: ButtonKind.solid, onTap: _busy ? null : _submit),
+                    const SizedBox(height: 18),
+                    Text('v$clientVersion', textAlign: TextAlign.center, style: uiText(12, 400, t.muted, line: 16), textScaler: TextScaler.noScaling),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    if (isMobile) return _phone(t);
     final copy = uiText(11.5, 400, t.muted, line: 15);
     final card = AuthCard(children: [
       const AuthHeader(subtitle: 'Корпоративный мессенджер'),

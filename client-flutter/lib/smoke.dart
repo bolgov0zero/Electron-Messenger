@@ -39,6 +39,12 @@ final smokeTab = smokeEnabled ? Platform.environment['CHAT_SMOKE_TAB'] : null;
 /// Действие для снимка: его выполняет открытый чат.
 final smokeCommand = ValueNotifier<String?>(null);
 
+/// Отступы вырезов телефона для проверки на компьютере.
+final EdgeInsets? smokeInsets = () {
+  final parts = smokeEnabled ? Platform.environment['CHAT_SMOKE_INSETS']?.split(',') : null;
+  return parts == null || parts.length != 2 ? null : EdgeInsets.only(top: double.parse(parts[0]), bottom: double.parse(parts[1]));
+}();
+
 ThemeMode get smokeTheme => switch (Platform.environment['CHAT_SMOKE_THEME']) {
       'light' => ThemeMode.light,
       'dark' => ThemeMode.dark,

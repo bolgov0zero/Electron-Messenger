@@ -1,4 +1,5 @@
 // Раздел настроек «Звонки» (csPaneCalls из app.js, доступ и выбор устройств из calls.js).
+import '../../platform/mobile.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -129,6 +130,20 @@ class _CallsPaneState extends State<CallsPane> with WidgetsBindingObserver {
     );
   }
 
+  /// Телефон: состояние доступа значением справа, как в настройках iOS.
+  Widget _accessRow(Tokens t, String kind, String deviceKind, String title) {
+    final state = _chip(kind, deviceKind), ok = state == 'granted', busy = _busy.contains(kind);
+    final value = busy
+        ? 'Запрашиваем…'
+        : switch (state) { 'granted' => 'Разрешён', 'denied' => 'Запрещён', 'restricted' => 'Ограничен', 'nodev' => 'Не найден', _ => 'Разрешить' };
+    return IosRow(title,
+        key: ValueKey('access-$kind'),
+        value: value,
+        valueColor: ok ? t.muted : (state == 'denied' || state == 'restricted' || state == 'nodev' ? t.danger : t.accentInk),
+        chevron: !ok,
+        onTap: busy || ok ? null : () => unawaited(_ask(kind, state)));
+  }
+
   Widget _group(String title, List<Widget> rows) =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [GroupTitle(title), SettingsCard(children: rows)]);
 
@@ -179,7 +194,7 @@ class _CallsPaneState extends State<CallsPane> with WidgetsBindingObserver {
         pref('video', 'Видеозвонки', 'Звонки, в которых может быть камера', value: on('video') && enabled, disabled: !enabled),
       ]),
       const SizedBox(height: 18),
-      _group('Доступ к устройствам', [
+      _group('Доступ к устройствам', isMobile ? [_accessRow(t, 'microphone', 'audioinput', 'Микрофон'), _accessRow(t, 'camera', 'videoinput', 'Камера')] : [
         SettingsRow(title: 'Микрофон', about: 'Нужен для любых звонков. Нажмите, чтобы проверить или разрешить доступ', trailing: _chipButton(t, 'microphone', 'audioinput')),
         SettingsRow(title: 'Камера', about: 'Нужна для видеозвонков', trailing: _chipButton(t, 'camera', 'videoinput')),
         if (Platform.isMacOS)
@@ -190,15 +205,16 @@ class _CallsPaneState extends State<CallsPane> with WidgetsBindingObserver {
       ]),
       const SizedBox(height: 18),
       if (local != null) ...[
-        _group('Устройства для звонков', [
-          if (selects.isNotEmpty) selects.first,
+        // iPhone сам выбирает микрофон и динамик: списков устройств там не бывает
+        _group(isMobile ? 'Во время звонка' : 'Устройства для звонков', [
+          if (selects.isNotEmpty && !isMobile) selects.first,
           // Сразу под микрофоном: это его настройка
           SettingsRow(
             title: 'Эхоподавление',
             about: 'Чтобы собеседник не слышал самого себя, когда вы говорите без наушников. Если с ним вас перестают слышать, выключите. Применится к следующему звонку',
             trailing: SettingsSwitch(key: const ValueKey('call-echo'), value: local.echo, label: 'Эхоподавление', onChanged: (v) => setState(() => local.echo = v)),
           ),
-          ...selects.skip(1),
+          if (!isMobile) ...selects.skip(1),
           SettingsRow(
             title: 'Проверка устройств',
             about: 'Камера, микрофон и динамик — до звонка',

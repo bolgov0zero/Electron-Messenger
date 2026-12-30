@@ -1,4 +1,6 @@
 // Повторяющиеся элементы клиента: кнопка, поле ввода, иконочная кнопка. Размеры — из «кита» flat.css.
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoActivityIndicator;
+import '../../platform/mobile.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -21,8 +23,25 @@ class _HoverState extends State<Hover> {
 
   // Всё, что нажимается мышью, доступно и с клавиатуры: Tab, затем Enter или пробел (a11y.js).
   // Щелчок фокус не забирает — курсор остаётся в поле ввода.
+  void _press(bool down) {
+    if (_hovered != down && mounted) setState(() => _hovered = down);
+  }
+
+  // Телефон: мыши нет — «наведение» это палец на кнопке, она подсвечивается и приглушается, как в iOS
+  Widget _touch(BuildContext context) {
+    final enabled = widget.onTap != null;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: enabled ? (_) => _press(true) : null,
+      onTapUp: enabled ? (_) => _press(false) : null,
+      onTapCancel: enabled ? () => _press(false) : null,
+      onTap: widget.onTap,
+      child: AnimatedOpacity(duration: Duration(milliseconds: _hovered ? 0 : 250), opacity: _hovered ? .6 : 1, child: widget.builder(context, _hovered)),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => FocusableActionDetector(
+  Widget build(BuildContext context) => isMobile ? _touch(context) : FocusableActionDetector(
         enabled: widget.onTap != null,
         onShowFocusHighlight: (value) => setState(() => _ring = value),
         actions: {
@@ -300,7 +319,12 @@ class AppScrollBehavior extends MaterialScrollBehavior {
 
   @override
   Widget buildScrollbar(BuildContext context, Widget child, ScrollableDetails details) =>
-      axisDirectionToAxis(details.direction) == Axis.vertical ? _ThinScrollbar(controller: details.controller!, child: child) : child;
+      // Тонкая полоса с мышью — настольная; на телефоне её не тянут, а общий на вкладки ScrollController ей мешает
+      !isMobile && axisDirectionToAxis(details.direction) == Axis.vertical ? _ThinScrollbar(controller: details.controller!, child: child) : child;
+
+  // Прокрутка с отскоком от края, как в iOS
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) => isMobile ? const BouncingScrollPhysics() : super.getScrollPhysics(context);
 }
 
 class _ThinScrollbar extends StatefulWidget {
@@ -361,6 +385,8 @@ class _ScrollGutterState extends State<ScrollGutter> {
 /// Меню поля ввода, как в Electron (attachInputMenu): «Вырезать / Копировать / Вставить / Выделить всё».
 /// [onPaste] — своя вставка: в поле сообщения она берёт из буфера и файлы, и картинки.
 Widget inputMenu(BuildContext context, EditableTextState state, {VoidCallback? onPaste}) {
+  // iPhone: родное меню системы; своё — только там, где «Вставить» берёт ещё и картинки с файлами
+  if (isMobile && onPaste == null && SystemContextMenu.isSupported(context)) return SystemContextMenu.editableText(editableTextState: state);
   const labels = {
     ContextMenuButtonType.cut: 'Вырезать',
     ContextMenuButtonType.copy: 'Копировать',
@@ -456,4 +482,17 @@ class EdgeCaret extends StatelessWidget {
     if (theme.platform != TargetPlatform.macOS) return child;
     return Theme(data: theme.copyWith(platform: TargetPlatform.windows), child: child);
   }
+}
+
+/// Крутящийся индикатор: на телефоне — системный, из спиц.
+class Spinner extends StatelessWidget {
+  const Spinner({super.key, this.size = 16, this.color, this.track});
+
+  final double size;
+  final Color? color, track;
+
+  @override
+  Widget build(BuildContext context) => isMobile
+      ? CupertinoActivityIndicator(radius: size / 2 + 1, color: color)
+      : SizedBox(width: size, height: size, child: CircularProgressIndicator(strokeWidth: 2, color: color, backgroundColor: track));
 }

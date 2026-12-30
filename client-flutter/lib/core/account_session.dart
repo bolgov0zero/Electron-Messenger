@@ -25,6 +25,7 @@ import 'uploads.dart';
 import 'format.dart';
 import 'ha.dart';
 import 'gif.dart';
+import '../platform/mobile.dart';
 
 enum Phase { loading, signedOut, passwordChange, signedIn }
 
@@ -134,7 +135,7 @@ class AccountSession extends ChangeNotifier {
     store: store,
     request: request,
     deviceId: deviceId,
-    deviceLabel: Platform.isMacOS ? 'Mac' : (Platform.isWindows ? 'Windows' : 'Linux'),
+    deviceLabel: Platform.isIOS ? 'iPhone' : (Platform.isMacOS ? 'Mac' : (Platform.isWindows ? 'Windows' : 'Linux')),
     notice: (text) => _notices.add(text),
     token: () => session?.token,
     onGranted: (_) => unawaited(loadChats()),
@@ -613,6 +614,9 @@ class AccountSession extends ChangeNotifier {
     sendClientInfo();
   }
 
+  /// Телефон вернулся из фона: система могла тихо оборвать соединение, а узнали бы мы об этом лишь по ping.
+  void wake() => _socket?.connect();
+
   /// Что это за приложение: для раздела «Клиенты» в админке.
   void sendClientInfo() {
     _socket?.send({
@@ -622,7 +626,10 @@ class AccountSession extends ChangeNotifier {
       'osPlatform': system.os,
       'osRelease': system.osRelease,
       'installScope': system.installScope,
-      'updates': 1,   // умеет брать обновления с сервера
+      // На телефоне приложение само себя не обновляет: ставится заново
+      'updates': isMobile ? 0 : 1,   // умеет брать обновления с сервера
+      // Значок «с телефона» у статуса
+      if (isMobile) 'mobile': true,
       'channel': updateChannel?.call() ?? 'stable',
       if (onJournal != null) 'journal': true,
     });
@@ -683,7 +690,8 @@ class AccountSession extends ChangeNotifier {
   }
 
   /// Нажали на уведомление (openFromNotification в app.js): открыть чат. Чата ещё нет в списке — откроется после загрузки.
-  void openFromAlert(int chatId) {
+  /// [notified] — сообщение из уведомления на телефоне: переписка открывается заново, с плашкой «Непрочитанные».
+  void openFromAlert(int chatId, {int? notified}) {
     final chat = findChat(chatId);
     if (chat == null) {
       _pendingOpen = chatId;
@@ -697,7 +705,7 @@ class AccountSession extends ChangeNotifier {
     } else if (activeRoom != null) {
       leaveRoom();
     }
-    openChat(chatId);
+    openChat(chatId, notified: notified);
     _opened.add(chatId);
   }
 
@@ -706,18 +714,24 @@ class AccountSession extends ChangeNotifier {
   Stream<int> get opened => _opened.stream;
   final _opened = StreamController<int>.broadcast();
 
-  void openChat(int chatId) {
-    if (conversation?.chatId == chatId) return;
+  void openChat(int chatId, {int? notified}) {
+    final again = conversation?.chatId == chatId;
+    if (again && notified == null) return;
     // Уходим из пустого личного чата — он больше не нужен ни здесь, ни на сервере
     final left = conversation?.chatId;
-    if (left != null) unawaited(_dropEmptyDirect(left));
+    if (left != null && !again) unawaited(_dropEmptyDirect(left));
     conversation?.dispose();
     // С непрочитанным чат открывается на нём, а не на оставленном месте
     final unread = findChat(chatId)?.unread ?? 0;
-    final place = unread > 0 ? null : places.remove(chatId);
+    final fresh = unread > 0 || notified != null;
+    final place = fresh ? null : places.remove(chatId);
+    if (fresh) places.remove(chatId);
     conversation = Conversation(this, chatId, restore: place);
+    // Чат был открыт, когда приложение свернули, — вернувшись, оно могло уже отметить пришедшее прочитанным:
+    // тогда плашка встаёт по сообщению из уведомления
+    if (again || unread > 0) conversation!.unreadHint = notified;
     // Чат без непрочитанного открывается сразу из сохранённого хвоста; настоящие сообщения заменят его
-    if (place == null && unread == 0) conversation!.showTail();
+    if (!fresh && place == null) conversation!.showTail();
     unawaited(conversation!.load());
     _watch();
     _notify();
@@ -1111,6 +1125,32 @@ class AccountSession extends ChangeNotifier {
     pushPrefs = r.map;
     _notify();
     return null;
+  }
+
+  // ── Уведомления на iPhone: страница /notify сервера ──
+
+  /// Привязана ли страница к этому устройству; null — узнать не вышло (нет связи или сервер этого ещё не умеет).
+  Future<bool?> notifyLinked() async {
+    final r = await request('GET', '/push/link/mine');
+    return r.ok ? flag(r.map['linked']) : null;
+  }
+
+  /// Одноразовый код, который вводят на странице. Ровно одно из двух: код или причина, почему его нет.
+  Future<({String? code, String? error})> notifyCode() async {
+    final r = await request('POST', '/push/link/code');
+    final code = r.map['code'];
+    if (r.ok && code is String) return (code: code, error: null);
+    final error = r.unreachable
+        ? 'Нет связи с сервером'
+        : r.status == 404
+            ? 'Сервер ещё не умеет этого: его нужно обновить'
+            : r.error ?? 'Не удалось получить код';
+    return (code: null, error: error);
+  }
+
+  Future<String?> notifyUnlink() async {
+    final r = await request('DELETE', '/push/link/mine');
+    return r.ok ? null : r.error ?? 'Не удалось отключить';
   }
 
   /// Сейчас тихие часы: ни звука, ни уведомлений.
@@ -1582,7 +1622,13 @@ class AccountSession extends ChangeNotifier {
       final asked = _prefsAt;
       if (session != null && asked != null && DateTime.now().difference(asked) > const Duration(seconds: 30)) unawaited(loadPushPrefs());
     } else {
-      _away = Timer(awayDelay, _sendStatus);
+      // Телефон замораживает приложение почти сразу: отложенное «отошёл» не успело бы уйти, и сервер, считая
+      // приложение открытым, не слал бы уведомления, пока не заметит мёртвое соединение
+      if (isMobile) {
+        _sendStatus();
+      } else {
+        _away = Timer(awayDelay, _sendStatus);
+      }
       conversation?.left();
     }
   }

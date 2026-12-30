@@ -52,5 +52,6 @@ app.*.map.json
 
 # Растровый набор эмодзи для Windows: tool/make_fonts.swift
 /windows/emoji/*.ttf
+/ios/emoji/*.ttf
 
 dist/

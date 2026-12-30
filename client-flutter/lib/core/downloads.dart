@@ -5,12 +5,17 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../platform/app_shell.dart';
 import '../platform/file_origin.dart';
+import '../platform/system_info.dart';
 
 /// Один на приложение: одинаковые вложения разных записей — один файл.
 var downloads = Downloads();
 
 class Downloads extends ChangeNotifier {
+  /// Телефон: системное окно «Поделиться» для скачанного файла.
+  Future<void> share(String path) async => shellCall('openFile', {'path': path, 'share': true});
+
   Downloads([this.file, this.folder, this.stall = const Duration(seconds: 30)]) {
     try {
       final json = jsonDecode(file!.readAsStringSync()) as Map<String, dynamic>;
@@ -42,6 +47,8 @@ class Downloads extends ChangeNotifier {
 
   static Directory systemFolder() {
     final env = Platform.environment;
+    // Папка приложения видна в «Файлах»
+    if (Platform.isIOS) return Directory('$iosHome/Documents');
     if (Platform.isWindows) return Directory('${env['USERPROFILE']}\\Downloads');
     if (Platform.isLinux) {
       try {

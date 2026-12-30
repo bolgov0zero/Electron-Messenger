@@ -1,5 +1,6 @@
 // Записи о звонках в переписке: не пузырь, а блок посередине. Звонки подряд сворачиваются в один и раскрываются нажатием.
 // Нажатие на запись перезванивает тем же видом звонка. То же в веб- и мобильной версии (public/shared/callnote.js).
+import '../platform/mobile.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/services.dart';
@@ -291,7 +292,9 @@ class _Press extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
-    return Listener(
+    return GestureDetector(
+      onLongPress: isMobile ? onMenu : null,
+      child: Listener(
       onPointerDown: (e) {
         if (e.buttons == kSecondaryMouseButton || _control) onMenu?.call();
       },
@@ -307,6 +310,7 @@ class _Press extends StatelessWidget {
           child: Padding(padding: padding, child: child),
         ),
       ),
+    ),
     );
   }
 }

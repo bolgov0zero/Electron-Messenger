@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
 import '../core/gif.dart';
+import '../platform/mobile.dart';
 import 'design/motion.dart';
 import 'design/controls.dart';
 import 'design/emoji.dart';
@@ -258,7 +259,7 @@ class _EmojiPickerState extends State<EmojiPicker> {
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
               color: _focus.hasFocus ? t.sideBg : t.surf2,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(isMobile ? 22 : 12),
               border: Border.all(color: _focus.hasFocus ? t.accent : Colors.transparent),
               boxShadow: _focus.hasFocus ? [BoxShadow(color: t.accentSoft, spreadRadius: 3)] : null,
             ),
@@ -473,7 +474,8 @@ class _EmojiPickerState extends State<EmojiPicker> {
     }
     final hovered = _hovered;
     final words = hovered == null ? const <String>[] : (_data?.keywords[hovered] ?? '').split(' ').take(4).toList();
-    final hint = Text('Наведите на смайл — здесь его название', style: uiText(12.5, 400, t.muted, line: 17), textScaler: TextScaler.noScaling);
+    // На телефоне наводить нечем: внизу остаётся только выбор тона кожи
+    final hint = Text(isMobile ? 'Тон кожи' : 'Наведите на смайл — здесь его название', style: uiText(12.5, 400, t.muted, line: 17), textScaler: TextScaler.noScaling);
     final preview = hovered == null
         ? hint
         : Row(children: [

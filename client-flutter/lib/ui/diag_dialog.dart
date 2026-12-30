@@ -1,4 +1,6 @@
 // Окно «Журнал работы» (#modal-diag): строки diag.log, копирование всего или выделенного.
+import 'people_dialogs.dart' show WindowCard;
+import '../platform/mobile.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -67,6 +69,35 @@ class _DiagLogState extends State<_DiagLog> {
     const style = TextStyle(fontFamily: 'Mono1', fontFamilyFallback: ['Mono0', 'Mono1', 'Mono2', 'Mono3', 'monospace'], fontSize: 12, height: 1.6, letterSpacing: 0);
     // Строки не переносятся (white-space: pre): ширина по самой длинной
     final longest = _text.text.split('\n').fold(0, (n, line) => max(n, line.length));
+    // Телефон: лист iOS, строки переносятся, выделение — системное
+    if (isMobile) {
+      return WindowCard(
+        title: 'Журнал',
+        height: 1,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(
+            child: ListView(controller: _vertical, padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), children: [
+              TextField(
+                contextMenuBuilder: inputMenu,
+                controller: _text,
+                readOnly: true,
+                maxLines: null,
+                style: style.copyWith(color: t.text, fontSize: 12),
+                decoration: const InputDecoration(isCollapsed: true, border: InputBorder.none, constraints: BoxConstraints()),
+              ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Row(children: [
+              Expanded(child: SettingsButton('Обновить', wide: true, onTap: () => setState(_load))),
+              const SizedBox(width: 10),
+              Expanded(child: SettingsButton('Копировать всё', kind: ButtonKind.solid, wide: true, onTap: () => _copy(all: true))),
+            ]),
+          ),
+        ]),
+      );
+    }
     return Container(
       width: min(820, window.width - 48),
       height: min(560, window.height - 48),

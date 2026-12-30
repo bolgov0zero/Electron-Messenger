@@ -1,4 +1,6 @@
 // Всплывающая карточка с пунктами у указателя — как меню чата.
+import 'mobile/ios.dart';
+import '../platform/mobile.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -24,6 +26,10 @@ class PopupItem {
 
 /// [items] — пункты; null рисует черту.
 void showPopupCard(BuildContext context, Offset at, List<PopupItem?> items, {double width = 192}) {
+  if (isMobile) {
+    unawaited(showActions(context, [for (final item in items.nonNulls) SheetAction(item.label, item.onTap, icon: item.icon, danger: item.danger)]));
+    return;
+  }
   final overlay = Overlay.of(context, rootOverlay: true);
   late final OverlayEntry entry;
   // false — меню догасает; из слоя его убирает сам Pop

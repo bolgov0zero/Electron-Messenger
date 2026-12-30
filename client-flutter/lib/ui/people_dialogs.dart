@@ -1,8 +1,15 @@
 // Окна про людей и группы: добавить контакт, новый чат, выбор вида чата, профиль человека, окно группы
 // и меню контакта (openAddContact, openNewChat, openChatTypePicker, renderProfile, renderGroupProfile).
+import 'mobile/swipe_row.dart';
+import 'mobile/profile.dart';
+import 'chat_menu.dart' show showMuteSheet;
+import 'mobile/large_title.dart';
+import 'mobile/glass.dart';
+import 'mobile/ios.dart';
+import '../platform/media_picker.dart';
+import '../platform/mobile.dart';
 import 'dart:async';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -28,7 +35,9 @@ import 'nav.dart';
 import 'settings/kit.dart';
 
 /// Окно поверх приложения: появление и затемнение как у остальных окон клиента.
-Future<T?> showWindow<T>(BuildContext context, Widget Function(BuildContext context) builder) => showGeneralDialog<T>(
+Future<T?> showWindow<T>(BuildContext context, Widget Function(BuildContext context) builder, {bool large = false, bool grouped = false}) => isMobile
+    ? showSheet<T>(context, builder, large: large, grouped: grouped)
+    : showGeneralDialog<T>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Закрыть',
@@ -43,7 +52,7 @@ Future<T?> showWindow<T>(BuildContext context, Widget Function(BuildContext cont
 
 /// Карточка окна с заголовком и крестиком.
 class WindowCard extends StatelessWidget {
-  const WindowCard({super.key, required this.title, required this.child, this.width = 440, this.height, this.onBack, this.subtitle, this.step});
+  const WindowCard({super.key, required this.title, required this.child, this.width = 440, this.height, this.onBack, this.subtitle, this.step, this.action});
 
   /// «Шаг 2 из 2» справа в заголовке.
   final String? step;
@@ -55,10 +64,45 @@ class WindowCard extends StatelessWidget {
   final double? height;
   final VoidCallback? onBack;
 
+  /// Телефон: кнопка подтверждения справа в шапке листа.
+  final Widget? action;
+
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     final window = MediaQuery.sizeOf(context);
+    // Телефон: лист снизу — своя шапка как у iOS, карточки и крестика нет
+    if (isMobile) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: height == null ? MainAxisSize.min : MainAxisSize.max, children: [
+        SizedBox(
+          height: 52,
+          child: Row(children: [
+            const SizedBox(width: 16),
+            SizedBox(
+              width: 56,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: onBack != null
+                    ? NavButton(AppIcon.back, size: 24, onTap: onBack!)
+                    : NavButton(AppIcon.close, size: 20, onTap: () => Navigator.of(context).maybePop()),
+              ),
+            ),
+            Expanded(
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: uiText(17, 600, t.text, line: 21), textScaler: TextScaler.noScaling),
+                if (subtitle != null) Text(subtitle!, maxLines: 1, style: uiText(12, 400, t.muted, line: 15), textScaler: TextScaler.noScaling),
+              ]),
+            ),
+            SizedBox(width: 56, child: action == null ? null : Align(alignment: Alignment.centerRight, child: action)),
+            const SizedBox(width: 16),
+          ]),
+        ),
+        if (height == null)
+          Flexible(child: ScrollFade(color: IosGrouped.of(context) ? t.surf2 : t.sideBg, child: child))
+        else
+          Expanded(child: ScrollFade(color: IosGrouped.of(context) ? t.surf2 : t.sideBg, child: child)),
+      ]);
+    }
     return Container(
       width: width > window.width - 24 ? window.width - 24 : width,
       height: height == null ? null : (height! > window.height - 24 ? window.height - 24 : height),
@@ -107,7 +151,9 @@ Future<void> _openDirect(AccountSession account, int userId, Nav? nav) async {
 
 // ── Добавить контакт ──
 
-Future<void> addContactDialog(BuildContext context, AccountSession account) => showWindow<void>(context, (_) => _AddContact(account: account, host: context));
+// На телефоне — панель по высоте содержимого, внутри сгруппированный список iOS
+Future<void> addContactDialog(BuildContext context, AccountSession account) =>
+    showWindow<void>(context, (_) => _AddContact(account: account, host: context), grouped: true);
 
 class _AddContact extends StatefulWidget {
   const _AddContact({required this.account, required this.host});
@@ -147,9 +193,40 @@ class _AddContactState extends State<_AddContact> {
     if (widget.host.mounted) showActionToast(widget.host, '$name добавлен в контакты');
   }
 
+  Widget _phone(Tokens t) {
+    Widget note(String text, Color color) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Text(text, style: uiText(13, 400, color, line: 18), textScaler: TextScaler.noScaling),
+        );
+    return WindowCard(
+      title: 'Новый контакт',
+      action: DoneButton(onTap: _busy || _login.text.trim().isEmpty ? null : () => unawaited(_add())),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          SettingsCard(children: [
+            IosFieldRow(
+                controller: _login,
+                label: 'Логин',
+                placeholder: 'логин или сервер:логин',
+                autofocus: true,
+                onChanged: (value) {
+                  if (value.startsWith('@')) _login.text = value.replaceFirst(RegExp(r'^@+'), '');
+                  setState(() => _error = null);
+                },
+                onSubmitted: () => unawaited(_add())),
+          ]),
+          if (_error != null) note(_error!, t.danger),
+          note('Введите логин точно; он есть у самого человека. Для другого сервера — сервер:логин. О том, что вы его добавили, он не узнает.', t.muted),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    if (isMobile) return _phone(t);
     return WindowCard(
       title: 'Добавить контакт',
       child: Padding(
@@ -197,6 +274,28 @@ class _Kind extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    if (isMobile) {
+      return Press(
+        onTap: onTap,
+        color: cardColor(t),
+        radius: BorderRadius.circular(kCardRadius),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+          child: Row(children: [
+            Ic(icon, size: 24, color: t.accentInk),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(title, style: uiText(17, 400, t.text, line: 22), textScaler: TextScaler.noScaling),
+                Text(about, style: uiText(13, 400, t.muted, line: 17), textScaler: TextScaler.noScaling),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            Ic(AppIcon.next, size: 14, color: t.muted),
+          ]),
+        ),
+      );
+    }
     return Hover(
       onTap: onTap,
       builder: (context, hovered) => Container(
@@ -238,7 +337,12 @@ Future<void> _openSecret(BuildContext host, AccountSession account, int userId, 
 }
 
 /// Клик по контакту: личный или секретный.
-Future<void> chatKindDialog(BuildContext context, AccountSession account, int userId, Nav? nav) => showWindow<void>(
+Future<void> chatKindDialog(BuildContext context, AccountSession account, int userId, Nav? nav) => isMobile
+    ? showActions(context, [
+        SheetAction('Личный чат', () => _openDirect(account, userId, nav), icon: AppIcon.csUser),
+        SheetAction('Секретный чат', () => _openSecret(context, account, userId, nav), icon: AppIcon.lock),
+      ], message: 'Секретный чат шифруется сквозным шифрованием: сообщения остаются только на ваших устройствах.')
+    : showWindow<void>(
       context,
       (dialog) => WindowCard(
         title: 'Тип чата',
@@ -304,9 +408,7 @@ class _NewChatState extends State<_NewChat> {
   }
 
   Future<void> _photo() async {
-    final file = await openFile(acceptedTypeGroups: const [
-      XTypeGroup(label: 'Изображения', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'], uniformTypeIdentifiers: ['public.image']),
-    ]);
+    final file = await pickImage();
     if (file == null) return;
     final jpeg = await avatarJpeg(await file.readAsBytes());
     if (mounted && jpeg != null) {
@@ -372,15 +474,16 @@ class _NewChatState extends State<_NewChat> {
         if (personMatches(u, query) && !((group || _secret) && flag(u['federated']))) u,
     ]..sort((a, b) => naturalCompare('${a['display_name']}', '${b['display_name']}'));
     return WindowCard(
+      action: isMobile && group ? DoneButton(onTap: _name.text.trim().isNotEmpty && !_busy ? () => unawaited(_create()) : null) : null,
       title: group ? 'Новая группа' : (_secret ? 'Секретный чат' : 'Личный чат'),
       step: 'Шаг 2 из 2',
-      height: group ? 530 : 456,
+      height: isMobile ? null : (group ? 530 : 456),
       onBack: () => setState(() {
         _step = _Step.kind;
         _picked.clear();
         _search.clear();
       }),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: isMobile ? MainAxisSize.min : MainAxisSize.max, children: [
         if (group)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -404,17 +507,24 @@ class _NewChatState extends State<_NewChat> {
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: SettingsField(
-              controller: _search,
-              leading: Ic(AppIcon.search, size: 14, color: t.text2),
-              placeholder: 'Поиск по имени или логину',
-              autofocus: !group,
-              onChanged: (_) => setState(() {})),
+          child: isMobile
+              ? iosSearch(context, _search, placeholder: 'Поиск по имени или логину', onChanged: (_) => setState(() {}), onClear: () => setState(_search.clear))
+              : SettingsField(
+                  controller: _search,
+                  leading: Ic(AppIcon.search, size: 14, color: t.text2),
+                  placeholder: 'Поиск по имени или логину',
+                  autofocus: !group,
+                  onChanged: (_) => setState(() {})),
         ),
-        Expanded(
-          child: people.isEmpty
-              ? Center(child: Text('Никого не нашлось', style: uiText(13, 400, t.muted, line: 17), textScaler: TextScaler.noScaling))
-              : ListView(padding: const EdgeInsets.symmetric(horizontal: 8), children: [
+        if (isMobile && group)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+            child: Text(_picked.isEmpty ? 'Участники' : 'Участники · выбрано ${_picked.length}', style: uiText(13, 600, t.muted, line: 16), textScaler: TextScaler.noScaling),
+          ),
+        _fill(
+          people.isEmpty
+              ? Padding(padding: EdgeInsets.all(isMobile ? 32 : 0), child: Center(heightFactor: isMobile ? 1 : null, child: Text('Никого не нашлось', style: uiText(13, 400, t.muted, line: 17), textScaler: TextScaler.noScaling)))
+              : ListView(shrinkWrap: isMobile, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
                   for (final u in people)
                     PersonRow(
                       key: ValueKey('pick-${u['id']}'),
@@ -434,7 +544,7 @@ class _NewChatState extends State<_NewChat> {
                     ),
                 ]),
         ),
-        Padding(
+        if (!isMobile) Padding(
           padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
           child: Row(children: [
             Expanded(
@@ -457,7 +567,7 @@ class _NewChatState extends State<_NewChat> {
   }
 }
 
-Widget _check(Tokens t, bool on) => Container(
+Widget _check(Tokens t, bool on) => isMobile ? CheckCircle(on) : Container(
       width: 20,
       height: 20,
       decoration: BoxDecoration(color: on ? t.accent : null, borderRadius: BorderRadius.circular(8), border: Border.all(color: on ? t.accent : t.line, width: 2)),
@@ -473,6 +583,17 @@ class _Base64 {
 
 void showContactMenu(BuildContext context, AccountSession account, Map<String, dynamic> person, Offset at, Nav? nav) {
   final id = (person['id'] as num).toInt();
+  if (isMobile) {
+    unawaited(showActions(context, [
+      SheetAction('Профиль', () => profileDialog(context, account, id, nav), icon: AppIcon.csUser),
+      if (flag(person['contact']))
+        SheetAction('Удалить из контактов', () async {
+          final error = await account.removeContact(id);
+          if (context.mounted) showActionToast(context, error ?? '${person['display_name'] ?? 'Контакт'} удалён из контактов');
+        }, icon: AppIcon.trash, danger: true),
+    ], title: '${person['display_name'] ?? ''}'));
+    return;
+  }
   final t = Tokens.of(context);
   final overlay = Overlay.of(context, rootOverlay: true).context.findRenderObject() as RenderBox;
   unawaited(showMenu<String>(
@@ -513,6 +634,18 @@ class _Tabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    // Телефон: системный переключатель вкладок на всю ширину
+    if (isMobile) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: Segments<String>(
+          items: [for (final (key, label, _) in tabs) (key, label)],
+          disabled: {for (final (key, _, enabled) in tabs) if (!enabled) key},
+          value: value,
+          onChanged: onChanged,
+        ),
+      );
+    }
     // Ширина по подписям (.pa-seg), полоса прижата влево
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 0, 6, 0),
@@ -556,7 +689,7 @@ class _Tabs extends StatelessWidget {
 // ── Профиль человека ──
 
 Future<void> profileDialog(BuildContext context, AccountSession account, int userId, Nav? nav) =>
-    showWindow<void>(context, (_) => _Profile(account: account, userId: userId, nav: nav, host: context));
+    showWindow<void>(context, (_) => _Profile(account: account, userId: userId, nav: nav, host: context), large: true);
 
 class _Profile extends StatefulWidget {
   const _Profile({required this.account, required this.userId, required this.nav, required this.host});
@@ -619,6 +752,78 @@ class _ProfileState extends State<_Profile> {
     final direct = account.chats.where((c) => c.type == 'direct' && !c.secret && (c.peer(account.userId)?['id'] as num?)?.toInt() == widget.userId).firstOrNull;
     final status = statusText(account, widget.userId);
     final tag = u['tag'] as String?;
+    if (isMobile) {
+      final calls = account.calls;
+      final self = widget.userId == account.userId;
+      final callable = direct != null && calls.canCall(direct);
+      void write([bool? video]) {
+        Navigator.of(context).pop();
+        unawaited(() async {
+          await _openDirect(account, widget.userId, widget.nav);
+          if (video != null) await calls.start(direct!.id, video);
+        }());
+      }
+
+      void openChat(Chat c) {
+        Navigator.of(context).pop();
+        widget.nav?.open(SideTab.chats);
+        c.hasTopics ? account.openRoom(c.id) : account.openChat(c.id);
+      }
+
+      return ProfilePage(children: [
+        ProfileHead(
+          avatar: PersonAvatar(account: account, person: u, size: 104, fontSize: 36, markSize: 18, markRing: 3, halo: t.surf2),
+          name: Text('${u['display_name'] ?? u['username']}', textAlign: TextAlign.center, style: uiText(24, 700, t.text, line: 30), textScaler: TextScaler.noScaling),
+          about: status,
+          online: account.presence[widget.userId] == 'online',
+          extra: tag == null || tag.isEmpty ? null : Text(tag, style: uiText(13, 600, nameColor(avatarColorName(0, tag), t), line: 17), textScaler: TextScaler.noScaling),
+        ),
+        ProfileActions([
+          (symbol: 'message', icon: AppIcon.bubble, label: 'Написать', onTap: () => write()),
+          if (callable && calls.prefs['audio'] != false) (symbol: 'phone', icon: AppIcon.phone, label: 'Звонок', onTap: () => write(false)),
+          if (callable && calls.prefs['video'] != false) (symbol: 'video', icon: AppIcon.video, label: 'Видео', onTap: () => write(true)),
+          if (direct != null)
+            direct.muted
+                ? (symbol: 'bell', icon: AppIcon.bell, label: 'Включить', onTap: () => unawaited(account.unmute(direct.id)))
+                : (symbol: 'bell.slash', icon: AppIcon.bellOff, label: 'Без звука', onTap: () => unawaited(showMuteSheet(context, account, direct))),
+        ]),
+        const SizedBox(height: 22),
+        SettingsCard(children: [
+          ProfileValue('Логин', login, onTap: () => unawaited(_copy(login))),
+          if (federated) const ProfileValue('Сервер', 'Другой сервер') else if (otherSpace) ProfileValue('Пространство', '${u['workspace_name']}'),
+        ]),
+        if (!self) ...[
+          const SizedBox(height: 22),
+          SettingsCard(children: [
+            if (canContact)
+              IosRow(flag(u['contact']) ? 'Удалить из контактов' : 'Добавить в контакты', color: flag(u['contact']) ? t.danger : t.accentInk, onTap: () => unawaited(_contact(u))),
+            IosRow(blocked ? 'Разблокировать' : 'Заблокировать', color: blocked ? t.accentInk : t.danger, onTap: () => unawaited(_block(u, blocked))),
+          ]),
+          if (blocked)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Text('Вы заблокировали этого человека: он не может писать вам в личные сообщения. Общие группы и комнаты остаются.',
+                  style: uiText(13, 400, t.muted, line: 18), textScaler: TextScaler.noScaling),
+            ),
+        ],
+        const SizedBox(height: 22),
+        _Tabs(value: _tab, onChanged: (v) => setState(() => _tab = v), tabs: [
+          ('groups', 'Группы${groups.isEmpty ? '' : ' ${groups.length}'}', true),
+          ('media', 'Медиа', direct != null),
+          ('files', 'Файлы', direct != null),
+          ('links', 'Ссылки', direct != null),
+        ]),
+        const SizedBox(height: 12),
+        if (_tab != 'groups')
+          SizedBox(height: MediaQuery.sizeOf(context).height * .6, child: MediaTab(key: ValueKey('$_tab-${direct!.id}'), account: account, chatId: direct.id, kind: _tab))
+        else if (groups.isEmpty)
+          _nothingYet(t, 'Общих групп пока нет')
+        else
+          SettingsCard(children: [
+            for (final c in groups) _chatCell(t, account, c, '${c.type == 'room' ? 'Комната' : 'Группа'} · ${membersLabel(c.members.length)}', () => openChat(c)),
+          ]),
+      ]);
+    }
     Widget row(String label, String value, {VoidCallback? onTap}) => Hover(
           onTap: onTap,
           builder: (context, hovered) => Padding(
@@ -670,7 +875,7 @@ class _ProfileState extends State<_Profile> {
           value: _tab,
           onChanged: (v) => setState(() => _tab = v),
           tabs: [
-            ('groups', 'Общие группы${groups.isEmpty ? '' : ' ${groups.length}'}', true),
+            ('groups', '${isMobile ? 'Группы' : 'Общие группы'}${groups.isEmpty ? '' : ' ${groups.length}'}', true),
             ('media', 'Медиа', direct != null),
             ('files', 'Файлы', direct != null),
             ('links', 'Ссылки', direct != null),
@@ -680,7 +885,7 @@ class _ProfileState extends State<_Profile> {
         child: _tab == 'groups'
             ? (groups.isEmpty
                 ? Center(child: Text('Общих групп пока нет', style: uiText(13, 400, t.muted, line: 17), textScaler: TextScaler.noScaling))
-                : ListView(children: [
+                : ListView(primary: false, children: [
                     for (final c in groups)
                       _chatLine(t, account, c, '${c.type == 'room' ? 'Комната' : 'Группа'} · ${membersLabel(c.members.length)}', () {
                         Navigator.of(context).pop();
@@ -694,6 +899,31 @@ class _ProfileState extends State<_Profile> {
     return WindowCard(title: 'Профиль', width: 900, height: 620, child: _Columns(left: left, right: right));
   }
 }
+
+/// Телефон: чат строкой сгруппированного списка.
+Widget _chatCell(Tokens t, AccountSession account, Chat chat, String about, VoidCallback onTap) => Press(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(children: [
+          ChatAvatar(account: account, chat: chat, myId: account.userId, size: 40, fontSize: 14, dot: false),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Line(chat.title(account.userId), uiText(17, 400, t.text, line: 22)),
+              Line(about, uiText(13, 400, t.muted, line: 17)),
+            ]),
+          ),
+          Ic(AppIcon.next, size: 14, color: t.muted),
+        ]),
+      ),
+    );
+
+/// Телефон: пустой раздел под переключателем.
+Widget _nothingYet(Tokens t, String text) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 36),
+      child: Center(child: Text(text, style: uiText(15, 400, t.muted, line: 20), textScaler: TextScaler.noScaling)),
+    );
 
 Widget _chatLine(Tokens t, AccountSession account, Chat chat, String about, VoidCallback onTap) => Hover(
       onTap: onTap,
@@ -717,7 +947,7 @@ Widget _chatLine(Tokens t, AccountSession account, Chat chat, String about, Void
 // ── Окно группы и комнаты ──
 
 Future<void> groupDialog(BuildContext context, AccountSession account, int chatId, Nav? nav) =>
-    showWindow<void>(context, (_) => _Group(account: account, chatId: chatId, nav: nav, host: context));
+    showWindow<void>(context, (_) => _Group(account: account, chatId: chatId, nav: nav, host: context), large: true);
 
 class _Group extends StatefulWidget {
   const _Group({required this.account, required this.chatId, required this.nav, required this.host});
@@ -760,9 +990,7 @@ class _GroupState extends State<_Group> {
   }
 
   Future<void> _photo() async {
-    final file = await openFile(acceptedTypeGroups: const [
-      XTypeGroup(label: 'Изображения', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'], uniformTypeIdentifiers: ['public.image']),
-    ]);
+    final file = await pickImage();
     if (file == null) return;
     final jpeg = await avatarJpeg(await file.readAsBytes());
     _error(jpeg == null ? 'Не удалось прочитать картинку' : await account.setGroupAvatar(widget.chatId, jpeg));
@@ -809,14 +1037,23 @@ class _GroupState extends State<_Group> {
     if (!filters || (_filter == 'fed' && foreign == 0) || (_filter == 'pend' && pending.isEmpty)) _filter = 'all';
     bool show(String key) => _filter == 'all' || _filter == key;
 
+    // На iOS заголовки разделов обычным регистром, а не прописными
     Widget caption(String text, {double top = 12}) => Padding(
-          padding: EdgeInsets.fromLTRB(12, top, 12, 6),
-          child: Text(text, style: uiText(11.5, 600, t.muted, line: 15, spacing: .4), textScaler: TextScaler.noScaling),
+          padding: EdgeInsets.fromLTRB(isMobile ? 16 : 12, top, 12, 6),
+          child: Text(isMobile ? '${text[0]}${text.substring(1).toLowerCase()}' : text,
+              style: isMobile ? uiText(13, 600, t.muted, line: 17) : uiText(11.5, 600, t.muted, line: 15, spacing: .4), textScaler: TextScaler.noScaling),
         );
     Widget card(List<Widget> rows) => Container(
           clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(color: cardColor(t), borderRadius: BorderRadius.circular(16)),
-          child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+          // На телефоне страница серая, группы на ней — белые
+          decoration: BoxDecoration(color: isMobile ? t.sideBg : cardColor(t), borderRadius: BorderRadius.circular(isMobile ? kCardRadius : 16)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final (i, row) in rows.indexed) ...[
+              // Черта от имени, как в списках iOS
+              if (isMobile && i > 0) Container(height: .5, margin: const EdgeInsets.only(left: 68, right: 16), color: t.line),
+              row,
+            ],
+          ]),
         );
 
     // Списки участников и приглашённых под выбранный переключатель и поиск
@@ -839,7 +1076,10 @@ class _GroupState extends State<_Group> {
 
     final body = switch (_tab) {
       'members' => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SettingsField(controller: _search, leading: Ic(AppIcon.search, size: 14, color: t.text2), placeholder: 'Найти участника', onChanged: (_) => setState(() {})),
+          if (isMobile)
+            iosSearch(context, _search, placeholder: 'Найти участника', onChanged: (_) => setState(() {}), onClear: () => setState(_search.clear))
+          else
+            SettingsField(controller: _search, leading: Ic(AppIcon.search, size: 14, color: t.text2), placeholder: 'Найти участника', onChanged: (_) => setState(() {})),
           if (filters)
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -850,9 +1090,9 @@ class _GroupState extends State<_Group> {
                 if (pending.isNotEmpty) ('pend', 'Ждут ответа ${pending.length}', true),
               ]),
             ),
-          Expanded(child: ListView(children: people())),
+          Expanded(child: ListView(primary: false, children: people())),
         ]),
-      'topics' => ListView(padding: const EdgeInsets.symmetric(horizontal: 8), children: [
+      'topics' => ListView(primary: false, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
           for (final topic in topics)
             _chatLine(t, account, topic, topic.lastMessage == null ? 'Нет сообщений' : '${topic.lastMessage!['text'] ?? ''}', () {
               Navigator.of(context).pop();
@@ -865,14 +1105,119 @@ class _GroupState extends State<_Group> {
     };
 
     Widget info(String label, String value) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: isMobile ? const EdgeInsets.symmetric(horizontal: 16, vertical: 11) : const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           child: Row(children: [
-            Text(label, style: uiText(13, 500, t.text, line: 17), textScaler: TextScaler.noScaling),
+            Text(label, style: isMobile ? uiText(17, 400, t.text, line: 22) : uiText(13, 500, t.text, line: 17), textScaler: TextScaler.noScaling),
             const SizedBox(width: 10),
-            Expanded(child: Text(value, textAlign: TextAlign.right, style: uiText(12.5, 400, t.text2, line: 17), textScaler: TextScaler.noScaling)),
+            Expanded(child: Text(value, textAlign: TextAlign.right, style: isMobile ? uiText(17, 400, t.muted, line: 22) : uiText(12.5, 400, t.text2, line: 17), textScaler: TextScaler.noScaling)),
           ]),
         );
-    final created = (chat.json['created_at'] as num?)?.toInt();
+    final facts = [
+      info('Тип', room ? 'Комната' : 'Группа'),
+      if (creator != null) info('Создал', '${creator['display_name']}'),
+      if (chat.json['created_at'] != null) info('Создана', _date((chat.json['created_at'] as num).toInt())),
+    ];
+    if (isMobile) {
+      final calls = account.calls;
+      final callable = calls.canCall(chat);
+      void startRename() => setState(() {
+            _name.text = chat.title(me);
+            _renaming = true;
+          });
+      void open([String? topic, bool? video]) {
+        Navigator.of(context).pop();
+        widget.nav?.open(SideTab.chats);
+        if (chat.hasTopics) {
+          account.openRoom(chat.id);
+        } else {
+          account.openChat(chat.id);
+        }
+        if (video != null) unawaited(calls.start(chat.id, video));
+      }
+
+      final face = ChatAvatar(account: account, chat: chat, myId: me, size: 104, fontSize: 36, dot: false);
+      return ProfilePage(
+        trailing: canRename && !_renaming ? NavButton(AppIcon.pencil, size: 20, onTap: startRename) : null,
+        children: [
+          ProfileHead(
+            avatar: canEdit ? Press(dim: true, onTap: () => unawaited(_photo()), child: face) : face,
+            name: _renaming
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    // Уход из поля сохраняет, как и «Ввод»
+                    child: Focus(
+                      onFocusChange: (focused) {
+                        if (!focused) unawaited(_rename(chat));
+                      },
+                      child: SettingsCard(children: [IosFieldRow(controller: _name, autofocus: true, maxLength: 60, onSubmitted: () => unawaited(_rename(chat)))]),
+                    ),
+                  )
+                : Text(chat.title(me), textAlign: TextAlign.center, style: uiText(24, 700, t.text, line: 30), textScaler: TextScaler.noScaling),
+            about: '${membersLabel(members.length)} · $online в сети',
+            extra: canEdit
+                ? Press(dim: true, onTap: () => unawaited(_photo()), child: Text('Изменить фото', style: uiText(15, 400, t.accentInk, line: 20), textScaler: TextScaler.noScaling))
+                : null,
+          ),
+          ProfileActions([
+            (symbol: 'message', icon: AppIcon.bubble, label: 'Открыть', onTap: () => open()),
+            if (callable && calls.prefs['audio'] != false) (symbol: 'phone', icon: AppIcon.phone, label: 'Звонок', onTap: () => open(null, false)),
+            if (callable && calls.prefs['video'] != false) (symbol: 'video', icon: AppIcon.video, label: 'Видео', onTap: () => open(null, true)),
+            chat.muted
+                ? (symbol: 'bell', icon: AppIcon.bell, label: 'Включить', onTap: () => unawaited(account.unmute(chat.id)))
+                : (symbol: 'bell.slash', icon: AppIcon.bellOff, label: 'Без звука', onTap: () => unawaited(showMuteSheet(context, account, chat))),
+            if (canEdit && !room)
+              (symbol: 'person.badge.plus', icon: AppIcon.userPlus, label: 'Добавить', onTap: () => setState(() {
+                    _adding = true;
+                    _picked.clear();
+                    _search.clear();
+                  })),
+          ]),
+          const SizedBox(height: 22),
+          SettingsCard(children: facts),
+          const SizedBox(height: 22),
+          _Tabs(value: _tab, onChanged: (v) => setState(() => _tab = v), tabs: [
+            ('members', 'Участники', true),
+            if (chat.hasTopics) ('topics', 'Темы', true),
+            ('media', 'Медиа', true),
+            ('files', 'Файлы', true),
+            ('links', 'Ссылки', true),
+          ]),
+          const SizedBox(height: 12),
+          if (_tab == 'members') ...[
+            iosSearch(context, _search, placeholder: 'Найти участника', onChanged: (_) => setState(() {}), onClear: () => setState(_search.clear)),
+            if (filters)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: _Tabs(value: _filter, onChanged: (v) => setState(() => _filter = v), tabs: [
+                  ('all', 'Все ${members.length}', true),
+                  ('local', 'Этот сервер ${members.length - foreign}', true),
+                  if (foreign > 0) ('fed', 'Другие $foreign', true),
+                  if (pending.isNotEmpty) ('pend', 'Ждут ответа ${pending.length}', true),
+                ]),
+              ),
+            ...people(),
+          ] else if (_tab == 'topics')
+            SettingsCard(children: [
+              for (final topic in topics)
+                _chatCell(t, account, topic, topic.lastMessage == null ? 'Нет сообщений' : '${topic.lastMessage!['text'] ?? ''}', () {
+                  Navigator.of(context).pop();
+                  widget.nav?.open(SideTab.chats);
+                  account.openRoom(chat.id);
+                  account.openChat(topic.id);
+                }),
+            ])
+          else
+            SizedBox(height: MediaQuery.sizeOf(context).height * .6, child: MediaTab(key: ValueKey(_tab), account: account, chatId: chat.id, kind: _tab)),
+          if (!room) ...[
+            const SizedBox(height: 22),
+            SettingsCard(children: [
+              IosRow('Выйти из группы', color: t.danger, onTap: () => unawaited(_quit(chat, leave: true))),
+              if (boss && !chat.mirror) IosRow('Удалить группу', color: t.danger, onTap: () => unawaited(_quit(chat, leave: false))),
+            ]),
+          ],
+        ],
+      );
+    }
     final left = Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Center(
         child: Hover(
@@ -921,9 +1266,9 @@ class _GroupState extends State<_Group> {
                   _renaming = true;
                 }),
                 builder: (context, hovered) => Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(color: hovered ? t.sel : t.surf2, borderRadius: BorderRadius.circular(10)),
+                  width: isMobile ? 32 : 28,
+                  height: isMobile ? 32 : 28,
+                  decoration: BoxDecoration(color: hovered ? t.sel : t.surf2, borderRadius: BorderRadius.circular(isMobile ? 16 : 10)),
                   child: Center(child: Ic(AppIcon.pencil, size: 14, color: hovered ? t.text : t.text2)),
                 ),
               ),
@@ -941,7 +1286,8 @@ class _GroupState extends State<_Group> {
         const SizedBox(height: 6),
       ],
       // Ссылку для человека без учётной записи создаёт хозяин группы или администратор (в комнате — администратор)
-      if (!chat.mirror && (room ? flag(account.announcements.rights['is_admin']) || flag(account.session?.user['is_admin']) : boss)) ...[
+      // На телефоне гостевые ссылки не создают
+      if (!isMobile && !chat.mirror && (room ? flag(account.announcements.rights['is_admin']) || flag(account.session?.user['is_admin']) : boss)) ...[
         ActionRow(icon: AppIcon.link, label: 'Гостевая ссылка', onTap: () => unawaited(guestLinksDialog(context, account, chat.id, chat.title(me)))),
         const SizedBox(height: 6),
       ],
@@ -949,17 +1295,11 @@ class _GroupState extends State<_Group> {
         ActionRow(icon: AppIcon.leave, label: 'Выйти', danger: true, onTap: () => unawaited(_quit(chat, leave: true))),
         if (boss && !chat.mirror) ...[
           const SizedBox(height: 6),
-          ActionRow(icon: AppIcon.close, label: 'Удалить группу', danger: true, onTap: () => unawaited(_quit(chat, leave: false))),
+          ActionRow(icon: isMobile ? AppIcon.trash : AppIcon.close, label: 'Удалить группу', danger: true, onTap: () => unawaited(_quit(chat, leave: false))),
         ],
         const SizedBox(height: 6),
       ],
-      SettingsCard(children: [
-        Column(children: [
-          info('Тип', room ? 'Комната' : 'Группа'),
-          if (creator != null) info('Создал', '${creator['display_name']}'),
-          if (created != null) info(room ? 'Создана' : 'Создана', _date(created)),
-        ]),
-      ]),
+      SettingsCard(children: isMobile ? facts : [Column(children: facts)]),
     ]);
     final right = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _Tabs(value: _tab, onChanged: (v) => setState(() => _tab = v), tabs: [
@@ -991,6 +1331,32 @@ class _GroupState extends State<_Group> {
     final person = account.person(id) ?? m;
     final online = id == me || account.presence[id] == 'online';
     final status = id == me ? 'в сети' : statusText(account, id).toLowerCase();
+    Future<void> remove() async {
+      if (!await confirmDialog(context, 'Убрать ${person['display_name']} из группы?', ok: 'Убрать')) return;
+      _error(await account.removeMember(chat.id, id));
+    }
+
+    if (isMobile) {
+      final row = _personLine(t, person, '${person['display_name']}${id == me ? ' (вы)' : ''}', status,
+          highlight: online, note: id == chat.createdBy ? 'создатель' : null, onTap: () => unawaited(profileDialog(context, account, id, widget.nav)));
+      final contact = id != me && account.needsContact(id), removable = canRemove && id != me && id != chat.createdBy;
+      if (!contact && !removable) return row;
+      return SwipeRow(
+        key: ValueKey('member-$id'),
+        background: t.sideBg,
+        actions: () => (
+          const <SwipeAction>[],
+          [
+            if (contact)
+              SwipeAction(AppIcon.userPlus, 'В контакты', t.accentFill, () => unawaited(account.addContactOf(id).then((message) {
+                    if (mounted) showActionToast(context, message);
+                  }))),
+            if (removable) SwipeAction(AppIcon.trash, 'Убрать', t.danger, () => unawaited(remove())),
+          ],
+        ),
+        child: row,
+      );
+    }
     return Hover(
       onTap: () => unawaited(profileDialog(context, account, id, widget.nav)),
       builder: (context, hovered) => Container(
@@ -1033,9 +1399,47 @@ class _GroupState extends State<_Group> {
     );
   }
 
+  /// Строка человека в списке iOS: аватарка, имя и подпись, справа — пометка.
+  Widget _personLine(Tokens t, Map<String, dynamic> person, String name, String about, {bool highlight = false, String? note, VoidCallback? onTap}) => Press(
+        onTap: onTap,
+        color: t.sideBg,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(children: [
+            PersonAvatar(account: account, person: person, size: 40, fontSize: 14, dot: false),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Line(name, uiText(17, 400, t.text, line: 22)),
+                Line(about, uiText(13, 400, highlight ? t.accentInk : t.muted, line: 17)),
+              ]),
+            ),
+            if (note != null) Text(note, style: uiText(15, 400, t.muted, line: 20), textScaler: TextScaler.noScaling),
+          ]),
+        ),
+      );
+
   // Приглашённый, ещё не ответивший: переписки с ним нет, приглашение можно отменить
   Widget _invited(Tokens t, Chat chat, Map<String, dynamic> m, bool canCancel) {
     final id = (m['id'] as num).toInt();
+    if (isMobile) {
+      final row = _personLine(t, m, '${m['display_name']}', '@${m['server_id']}:${m['login']}', note: 'ждёт ответа');
+      if (!canCancel) return row;
+      return SwipeRow(
+        key: ValueKey('invited-$id'),
+        background: t.sideBg,
+        actions: () => (
+          const <SwipeAction>[],
+          [
+            SwipeAction(AppIcon.close, 'Отменить', t.danger, () => unawaited(() async {
+                  if (!await confirmDialog(context, 'Отменить приглашение для ${m['display_name']}?', ok: 'Отменить приглашение')) return;
+                  _error(await account.removeMember(chat.id, id));
+                }())),
+          ],
+        ),
+        child: row,
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       child: Row(children: [
@@ -1073,20 +1477,37 @@ class _GroupState extends State<_Group> {
     ]..sort((a, b) => naturalCompare('${a['display_name']}', '${b['display_name']}'));
     return WindowCard(
       title: 'Добавить участников',
+      action: isMobile ? DoneButton(onTap: _picked.isEmpty
+              ? null
+              : () async {
+                  String? error;
+                  for (final id in _picked.toList()) {
+                    error = await account.addMember(chat.id, id) ?? error;
+                  }
+                  _error(error);
+                  if (mounted) {
+                    setState(() {
+                      _adding = false;
+                      _search.clear();
+                    });
+                  }
+                }) : null,
       subtitle: 'Выбрано: ${_picked.length}',
       width: 460,
-      height: 640,
+      height: isMobile ? null : 640,
       onBack: () => setState(() {
         _adding = false;
         _search.clear();
       }),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: isMobile ? MainAxisSize.min : MainAxisSize.max, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: SettingsField(controller: _search, placeholder: 'Поиск...', autofocus: true, onChanged: (_) => setState(() {})),
+          child: isMobile
+              ? iosSearch(context, _search, onChanged: (_) => setState(() {}), onClear: () => setState(_search.clear))
+              : SettingsField(controller: _search, placeholder: 'Поиск...', autofocus: true, onChanged: (_) => setState(() {})),
         ),
-        Expanded(
-          child: ListView(padding: const EdgeInsets.symmetric(horizontal: 8), children: [
+        _fill(
+          ListView(shrinkWrap: isMobile, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
             for (final u in people)
               PersonRow(
                 account: account,
@@ -1100,7 +1521,7 @@ class _GroupState extends State<_Group> {
               ),
           ]),
         ),
-        Padding(
+        if (!isMobile) Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           child: SettingsButton('Добавить', wide: true, kind: ButtonKind.solid, onTap: _picked.isEmpty
               ? null
@@ -1138,6 +1559,17 @@ class _Columns extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    // Телефон: сверху сведения, под ними вкладки — одной прокручиваемой колонкой
+    if (isMobile) {
+      return LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 14), child: left),
+            SizedBox(height: box.maxHeight * .85, child: Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 14), child: right)),
+          ]),
+        ),
+      );
+    }
     return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Container(
         width: 310,
@@ -1162,6 +1594,24 @@ class ActionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     final color = danger ? t.danger : t.text;
+    // Телефон: строка действия iOS — значок и подпись цветом, без квадрата и стрелки
+    if (isMobile) {
+      final tint = danger ? t.danger : t.accentInk;
+      return Press(
+        onTap: onTap,
+        color: cardColor(t),
+        radius: BorderRadius.circular(25),
+        child: SizedBox(
+          height: 50,
+          child: Row(children: [
+            const SizedBox(width: 16),
+            Ic(icon, size: 21, color: tint),
+            const SizedBox(width: 14),
+            Expanded(child: Line(label, uiText(17, 400, tint, line: 22))),
+          ]),
+        ),
+      );
+    }
     return Hover(
       onTap: onTap,
       builder: (context, hovered) => Container(
@@ -1186,3 +1636,6 @@ class ActionRow extends StatelessWidget {
     );
   }
 }
+
+/// Список в окне: на телефоне — по содержимому (панель растёт вместе с ним), на компьютере — всё место.
+Widget _fill(Widget child) => isMobile ? Flexible(child: child) : Expanded(child: child);

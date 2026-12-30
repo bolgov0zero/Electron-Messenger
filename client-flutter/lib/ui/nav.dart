@@ -11,7 +11,7 @@ enum SettingsSection {
   modules('Модули', 'Дополнительные возможности клиента'),
   calls('Звонки', 'Аудио, видео и звонки с других серверов'),
   folders('Папки и пространства', 'Папки чатов и пространства в баре'),
-  data('Данные', 'Что клиент сохранил на этом компьютере'),
+  data('Данные', 'Что клиент сохранил на этом устройстве'),
   update('Обновление', 'Версия приложения и новые релизы');
 
   const SettingsSection(this.label, this.about);
@@ -22,15 +22,26 @@ class Nav extends ChangeNotifier {
   var tab = SideTab.chats;
   var section = SettingsSection.profile;
 
+  /// Телефон: раздел настроек открыт поверх списка. На компьютере список и раздел видны вместе.
+  var detail = false;
+
   void open(SideTab value) {
     if (tab == value) return;
     tab = value;
+    detail = false;
+    notifyListeners();
+  }
+
+  void closeDetail() {
+    if (!detail) return;
+    detail = false;
     notifyListeners();
   }
 
   void settings(SettingsSection value) {
     tab = SideTab.settings;
     section = value;
+    detail = true;
     notifyListeners();
   }
 }

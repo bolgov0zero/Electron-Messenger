@@ -14,6 +14,7 @@ import '../core/appearance.dart';
 import '../core/format.dart';
 import '../core/media_cache.dart';
 import '../core/socket.dart';
+import 'mobile.dart';
 import 'sound.dart';
 import 'video_prep.dart';
 
@@ -74,7 +75,8 @@ class AppShell with WidgetsBindingObserver {
     } catch (_) {
       // окно ещё не двигали
     }
-    final state = await shellCall<Map>('start', {'bounds': bounds is Map ? bounds : null, 'minWidth': appearance.hideSidebar ? 400 : 1000, 'minHeight': 700});
+    // Проверка телефонного интерфейса на компьютере: окно может быть шириной с телефон
+    final state = await shellCall<Map>('start', {'bounds': bounds is Map ? bounds : null, 'minWidth': isMobile ? 360 : (appearance.hideSidebar ? 400 : 1000), 'minHeight': 700});
     _taskbarDark = state?['taskbarDark'] != false;
     final link = state?['link'];
     if (link is String) unawaited(openLink(link));
@@ -123,6 +125,7 @@ class AppShell with WidgetsBindingObserver {
 
   /// Ссылка electron-messenger:// — вход в звонок на сервере открытой учётной записи.
   Future<void> openLink(String link) async {
+    if (chatLinkTarget(link) case final chat?) return openChatLink(chat.chat, server: chat.server, message: chat.message);
     final target = deepLinkTarget(link);
     if (target == null) return;
     await shellCall('show');
@@ -139,6 +142,46 @@ class AppShell with WidgetsBindingObserver {
     // Ссылку мог открыть любой сайт, а звонок включает камеру и микрофон
     if (!(await confirmCall?.call() ?? false)) return;
     await session.calls.joinLink(token);
+  }
+
+  /// Ссылка на переписку (уведомление с телефона): выбрать учётную запись того сервера и открыть чат.
+  Future<void> openChatLink(int chat, {String? server, int? message}) async {
+    final accounts = _accounts;
+    if (accounts == null) return;
+    await shellCall('show');
+    // Приложение могло только что запуститься: ждём входа и списка чатов
+    bool ready(AccountSession s) => s.phase == Phase.signedIn && s.chats.isNotEmpty;
+    AccountEntry? entry;
+    for (var i = 0; i < 40; i++) {
+      final suitable = [
+        for (final e in [accounts.current, ...accounts.listed])
+          if (e.session.session != null && (server == null || sameServer(e.session.siteUrl, server))) e
+      ];
+      // Номера чатов у разных серверов свои, а у двух записей одного — общие: берём ту, где такой чат есть
+      entry = suitable.where((e) => ready(e.session) && e.session.findChat(chat) != null).firstOrNull ?? suitable.firstOrNull;
+      if (entry != null && ready(entry.session)) break;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    if (entry == null) {
+      if (server != null) accounts.current.session.notice('Эта ссылка с другого сервера. Войдите на нужный сервер и откройте её снова');
+      return;
+    }
+    accounts.select(entry.id);
+    final session = entry.session;
+    // Тема комнаты известна только вместе с темами: догружаем
+    if (session.findChat(chat) == null) {
+      for (final room in [for (final c in session.chats) if (c.hasTopics) c.id]) {
+        await session.loadTopics(room);
+        if (session.findChat(chat) != null) break;
+      }
+    }
+    // Телефон, нажали на уведомление: чат открывается как обычно, с плашкой «Непрочитанные», без прыжка и подсветки
+    if (isMobile) {
+      session.openFromAlert(chat, notified: message);
+    } else {
+      session.openFromAlert(chat);
+      if (message != null) unawaited(session.conversation?.jumpToMessage(message) ?? Future<void>.value());
+    }
   }
 
   /// Windows: записать в реестр, что такие ссылки открывает это приложение.

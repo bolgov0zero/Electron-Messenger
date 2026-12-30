@@ -1,4 +1,9 @@
 // Элементы настроек (.cs-… в flat.css): подписи разделов, карточки со строками, кнопки, тумблеры, переключатели.
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTextField, OverlayVisibilityMode;
+import 'dart:async';
+import '../mobile/glass.dart';
+import '../mobile/ios.dart';
+import '../../platform/mobile.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +19,16 @@ Color cardColor(Tokens t) => Color.lerp(t.sideBg, t.text, .04)!;
 Color secondaryColor(Tokens t) => Color.lerp(t.sideBg, t.text, .08)!;
 Color dividerColor(Tokens t) => t.line.withValues(alpha: t.dark ? .1 : .09);
 
+/// Телефон: страница настроек — серый фон и белые группы, как в «Настройках» iOS.
+class IosGrouped extends InheritedWidget {
+  const IosGrouped({super.key, required super.child});
+
+  static bool of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<IosGrouped>() != null;
+
+  @override
+  bool updateShouldNotify(IosGrouped oldWidget) => false;
+}
+
 /// Подпись раздела над карточкой.
 class GroupTitle extends StatelessWidget {
   const GroupTitle(this.text, {super.key});
@@ -22,8 +37,11 @@ class GroupTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(left: 6, top: 4, bottom: 6),
-        child: Text(text.toUpperCase(), style: uiText(11, 700, Tokens.of(context).muted, line: 14, spacing: .6), textScaler: TextScaler.noScaling),
+        padding: isMobile ? const EdgeInsets.only(left: 16, top: 4, bottom: 8) : const EdgeInsets.only(left: 6, top: 4, bottom: 6),
+        // iOS 26: заголовок раздела обычным регистром и чуть жирнее
+        child: Text(isMobile ? text : text.toUpperCase(),
+            style: isMobile ? uiText(15, 600, Tokens.of(context).muted, line: 20) : uiText(11, 700, Tokens.of(context).muted, line: 14, spacing: .6),
+            textScaler: TextScaler.noScaling),
       );
 }
 
@@ -37,11 +55,18 @@ class SettingsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(color: color ?? cardColor(t), borderRadius: BorderRadius.circular(16)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+    Widget card(Widget child) {
+      final fill = color ?? (IosGrouped.of(context) ? t.sideBg : cardColor(t));
+      if (!isMobile) return DecoratedBox(decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(16)), child: child);
+      // Крупные непрерывные углы iOS 26; подсветка нажатой строки обрезается по ним же
+      return ClipRSuperellipse(borderRadius: BorderRadius.circular(kCardRadius), child: ColoredBox(color: fill, child: child));
+    }
+
+    return card(
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         for (final (i, child) in children.indexed) ...[
-          if (i > 0) Container(height: 1, color: dividerColor(t)),
+          // На iOS черта начинается от текста
+          if (i > 0) Container(height: isMobile ? .5 : 1, margin: EdgeInsets.only(left: isMobile ? 16 : 0, right: isMobile ? 16 : 0), color: isMobile ? t.line : dividerColor(t)),
           child,
         ],
       ]),
@@ -61,11 +86,11 @@ class RowText extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      Text(title, style: uiText(13.5, 600, titleColor ?? t.text, line: 18), textScaler: TextScaler.noScaling),
+      Text(title, style: isMobile ? uiText(17, 400, titleColor ?? t.text, line: 22) : uiText(13.5, 600, titleColor ?? t.text, line: 18), textScaler: TextScaler.noScaling),
       if (about != null) ...[
         const SizedBox(height: 2),
         // Как в оригинале: пояснение не шире 56 знаков «0»
-        ConstrainedBox(constraints: const BoxConstraints(maxWidth: 473), child: Text(about!, style: uiText(12, 400, aboutColor ?? t.text2, line: 17), textScaler: TextScaler.noScaling)),
+        ConstrainedBox(constraints: const BoxConstraints(maxWidth: 473), child: Text(about!, style: uiText(isMobile ? 13 : 12, 400, aboutColor ?? t.text2, line: isMobile ? 18 : 17), textScaler: TextScaler.noScaling)),
       ],
     ]);
   }
@@ -80,14 +105,59 @@ class SettingsRow extends StatelessWidget {
   final Widget? trailing;
   final Color? titleColor, aboutColor;
 
+  // Телефон: кнопка рядом с подписью — не по-iOS; нажимается вся строка, справа стрелка или значок
+  Widget _action(BuildContext context, SettingsButton button) {
+    final t = Tokens.of(context);
+    final destructive = button.kind == ButtonKind.danger || button.kind == ButtonKind.dangerFill;
+    final word = button.small;
+    return Opacity(
+      opacity: button.onTap == null ? .4 : 1,
+      child: Press(
+        onTap: button.onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 52),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+            child: Row(children: [
+              Expanded(child: RowText(title, about, titleColor: titleColor ?? (destructive ? t.danger : null), aboutColor: aboutColor)),
+              const SizedBox(width: 12),
+              if (word)
+                Text(button.label, style: uiText(17, 400, destructive ? t.danger : t.accentInk, line: 22), textScaler: TextScaler.noScaling)
+              else if (button.icon == AppIcon.copy)
+                Ic(AppIcon.copy, size: 19, color: t.accentInk)
+              else if (!destructive)
+                Ic(AppIcon.next, size: 14, color: t.muted),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-        child: Row(children: [
-          Expanded(child: RowText(title, about, titleColor: titleColor, aboutColor: aboutColor)),
-          if (trailing != null) ...[const SizedBox(width: 16), trailing!],
-        ]),
-      );
+  Widget build(BuildContext context) {
+    final button = trailing;
+    if (isMobile && button is SettingsButton) return _action(context, button);
+    // На телефоне переключатели с вариантами рядом с подписью не помещаются: они встают под ней
+    final control = trailing;
+    // Один тумблер, даже завёрнутый в ряд, остаётся справа
+    final switchOnly = control is SettingsSwitch || (control is Row && control.children.length == 1 && control.children.first is SettingsSwitch);
+    final below = isMobile && control != null && !switchOnly;
+    final text = RowText(title, about, titleColor: titleColor, aboutColor: aboutColor);
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: isMobile ? 16 : 18, vertical: isMobile ? 11 : 14),
+      child: below
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              text,
+              const SizedBox(height: 10),
+              if (trailing is Segmented) SizedBox(width: double.infinity, child: trailing!) else trailing!,
+            ])
+          : Row(children: [
+              Expanded(child: text),
+              if (trailing != null) ...[const SizedBox(width: 16), trailing!],
+            ]),
+    );
+  }
 }
 
 /// dangerFill — сплошная красная (.ha-btn-danger).
@@ -104,9 +174,37 @@ class SettingsButton extends StatelessWidget {
   final AppIcon? icon;
   final bool small, wide;
 
+  /// Кнопка iOS: заливка для главного действия, цветной текст на мягком фоне для остальных.
+  Widget _phone(Tokens t) {
+    final (background, color) = switch (kind) {
+      ButtonKind.solid => (t.accentFill, Colors.white),
+      ButtonKind.dangerFill => (t.danger, Colors.white),
+      ButtonKind.danger => (t.danger.withValues(alpha: .12), t.danger),
+      ButtonKind.soft || ButtonKind.secondary => (t.text.withValues(alpha: .06), t.accentInk),
+    };
+    return Opacity(
+      opacity: onTap == null ? .4 : 1,
+      child: Press(
+        dim: true,
+        onTap: onTap,
+        child: Container(
+          height: wide ? 50 : (small ? 34 : 40),
+          width: wide ? double.infinity : null,
+          padding: EdgeInsets.symmetric(horizontal: small ? 14 : 18),
+          decoration: ShapeDecoration(color: background, shape: const StadiumBorder()),
+          child: Row(mainAxisSize: wide ? MainAxisSize.max : MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
+            if (icon != null) ...[Ic(icon!, size: 17, color: color), const SizedBox(width: 7)],
+            Text(label, style: uiText(wide ? 17 : 15, 600, color, line: wide ? 22 : 20), textScaler: TextScaler.noScaling),
+          ]),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    if (isMobile) return _phone(t);
     return Hover(
       onTap: onTap,
       builder: (context, hovered) {
@@ -147,6 +245,7 @@ class SettingsSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    if (isMobile) return IosSwitch(value: value, onChanged: onChanged);
     return Semantics(
       label: label,
       toggled: value,
@@ -184,6 +283,23 @@ class Segmented<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    if (isMobile) {
+      return IgnorePointer(
+        ignoring: !enabled,
+        child: Opacity(
+          opacity: enabled ? 1 : .45,
+          child: IntrinsicWidth(
+            child: Segments<T>(
+              items: [for (final (item, _, tooltip) in items) (item, tooltip ?? '')],
+              value: value,
+              onChanged: onChanged,
+              face: (item, color) => Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8), child: items.firstWhere((e) => e.$1 == item).$2(color)),
+            ),
+          ),
+        ),
+      );
+    }
     return Opacity(
       opacity: enabled ? 1 : .45,
       child: Container(
@@ -220,7 +336,7 @@ class Segmented<T> extends StatelessWidget {
 /// Значок и подпись в переключателе.
 Widget Function(Color) segmentLabel(String text, [AppIcon? icon]) => (color) => Row(mainAxisSize: MainAxisSize.min, children: [
       if (icon != null) ...[Ic(icon, size: 16, color: color), const SizedBox(width: 6)],
-      Text(text, style: uiText(12.5, 600, color, line: 16), textScaler: TextScaler.noScaling),
+      Text(text, style: uiText(isMobile ? 14 : 12.5, 600, color, line: isMobile ? 18 : 16), textScaler: TextScaler.noScaling),
     ]);
 
 /// Поле ввода настроек (.cs-inp): фон surf2, высота 40, при фокусе — кольцо акцента.
@@ -271,11 +387,11 @@ class _SettingsFieldState extends State<SettingsField> {
     final t = Tokens.of(context);
     final focused = _focus.hasFocus;
     return Container(
-      height: 40,
+      height: isMobile ? 46 : 40,
       padding: const EdgeInsets.only(left: 14, right: 6),
       decoration: BoxDecoration(
         color: t.surf2,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(isMobile ? 23 : 12),
         border: Border.all(color: widget.bad ? t.danger : (focused ? t.accent : Colors.transparent)),
         boxShadow: focused && !widget.bad ? [BoxShadow(color: t.accentSoft, spreadRadius: 3)] : null,
       ),
@@ -293,10 +409,10 @@ class _SettingsFieldState extends State<SettingsField> {
               widget.onChanged?.call(widget.controller.text);
             },
             onSubmitted: widget.onSubmitted == null ? null : (_) => widget.onSubmitted!(),
-            style: uiText(13.5, 400, t.text, line: 18),
-            cursorColor: t.text,
-            cursorWidth: 1,
-            decoration: InputDecoration.collapsed(hintText: widget.placeholder, hintStyle: uiText(13.5, 400, t.muted, line: 18)),
+            style: isMobile ? uiText(17, 400, t.text, line: 22) : uiText(13.5, 400, t.text, line: 18),
+            cursorColor: isMobile ? t.accent : t.text,
+            cursorWidth: isMobile ? 2 : 1,
+            decoration: InputDecoration.collapsed(hintText: widget.placeholder, hintStyle: isMobile ? uiText(17, 400, t.muted, line: 22) : uiText(13.5, 400, t.muted, line: 18)),
           )),
         ),
         if (widget.trailing != null) ...[const SizedBox(width: 8), widget.trailing!],
@@ -315,6 +431,21 @@ class SettingsStub extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
+    // Пустой экран iOS: крупный приглушённый значок без подложки
+    if (isMobile) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 90, 24, 40),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Ic(icon, size: 52, color: t.muted),
+            const SizedBox(height: 16),
+            Text(title, textAlign: TextAlign.center, style: uiText(22, 700, t.text, line: 28), textScaler: TextScaler.noScaling),
+            const SizedBox(height: 8),
+            Text(about, textAlign: TextAlign.center, style: uiText(15, 400, t.muted, line: 20), textScaler: TextScaler.noScaling),
+          ]),
+        ),
+      );
+    }
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 300),
@@ -346,8 +477,8 @@ class SettingsHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: Text(text, style: uiText(12, 400, Tokens.of(context).muted, line: 17), textScaler: TextScaler.noScaling),
+        padding: EdgeInsets.symmetric(horizontal: isMobile ? 16 : 8),
+        child: Text(text, style: uiText(isMobile ? 13 : 12, 400, Tokens.of(context).muted, line: isMobile ? 18 : 17), textScaler: TextScaler.noScaling),
       );
 }
 
@@ -408,19 +539,126 @@ class _SettingsSelectState<T> extends State<SettingsSelect<T>> {
             child: Text(label, style: uiText(13, 500, t.text, line: 17), textScaler: TextScaler.noScaling),
           ),
       ],
-      builder: (context, controller, _) => Hover(
-        onTap: () => controller.isOpen ? controller.close() : controller.open(),
+      builder: (context, controller, _) => isMobile
+          ? Press(
+              dim: true,
+              onTap: () => unawaited(showActions(context, [
+                for (final (label, value) in widget.options) SheetAction(label, () => widget.onChanged(value), checked: value == widget.value),
+              ])),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(child: Text(current.$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: uiText(17, 400, t.accentInk, line: 22), textScaler: TextScaler.noScaling)),
+                  const SizedBox(width: 6),
+                  Ic(AppIcon.chevron, size: 14, color: t.accentInk),
+                ]),
+              ),
+            )
+          : Hover(
+        onTap: () => isMobile
+            ? unawaited(showActions(context, [
+                for (final (label, value) in widget.options) SheetAction(label, () => widget.onChanged(value), checked: value == widget.value),
+              ]))
+            : (controller.isOpen ? controller.close() : controller.open()),
         builder: (context, hovered) => Container(
           width: width,
           height: widget.height,
           padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+          decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(isMobile ? 99 : 12)),
           child: Row(children: [
             Expanded(child: Text(current.$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: uiText(13, 400, t.text, line: 17), textScaler: TextScaler.noScaling)),
             Ic(AppIcon.chevron, size: 14, color: t.muted),
           ]),
         ),
       ),
+    );
+  }
+}
+
+/// Строка сгруппированного списка iOS: подпись, справа значение, значок или стрелка.
+class IosRow extends StatelessWidget {
+  const IosRow(this.title, {super.key, this.value, this.valueColor, this.onTap, this.color, this.trailing, this.center = false, this.chevron = false});
+
+  final String title;
+  final String? value;
+  final Color? color, valueColor;
+  final VoidCallback? onTap;
+  final Widget? trailing;
+
+  /// Строка-действие посередине («Выйти»).
+  final bool center;
+  final bool chevron;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final label = Text(title,
+        maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: center ? TextAlign.center : TextAlign.start, style: uiText(17, 400, color ?? t.text, line: 22), textScaler: TextScaler.noScaling);
+    return Press(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 50),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(children: [
+            if (center || value == null) Expanded(child: label) else label,
+            if (value != null) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(value!, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.right, style: uiText(17, 400, valueColor ?? t.muted, line: 22), textScaler: TextScaler.noScaling),
+              ),
+            ],
+            if (trailing != null) ...[const SizedBox(width: 10), trailing!],
+            if (chevron) ...[const SizedBox(width: 8), Ic(AppIcon.next, size: 14, color: t.muted)],
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Поле ввода строкой внутри группы iOS: без своей рамки.
+class IosFieldRow extends StatelessWidget {
+  const IosFieldRow({super.key, required this.controller, this.label, this.placeholder = '', this.secret = false, this.autofocus = false, this.onChanged, this.onSubmitted, this.trailing, this.maxLength});
+
+  final TextEditingController controller;
+  final String? label;
+  final String placeholder;
+  final bool secret, autofocus;
+  final ValueChanged<String>? onChanged;
+  final VoidCallback? onSubmitted;
+  final Widget? trailing;
+  final int? maxLength;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(left: 16, right: 12),
+      child: Row(children: [
+        if (label != null) SizedBox(width: 104, child: Text(label!, style: uiText(17, 400, t.text, line: 22), textScaler: TextScaler.noScaling)),
+        Expanded(
+          child: CupertinoTextField(
+            controller: controller,
+            placeholder: placeholder,
+            obscureText: secret,
+            autofocus: autofocus,
+            autocorrect: false,
+            enableSuggestions: false,
+            maxLength: maxLength,
+            onChanged: onChanged,
+            onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
+            contextMenuBuilder: inputMenu,
+            clearButtonMode: secret ? OverlayVisibilityMode.never : OverlayVisibilityMode.editing,
+            decoration: null,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            style: uiText(17, 400, t.text, line: 22),
+            placeholderStyle: uiText(17, 400, t.muted, line: 22),
+            cursorColor: t.accent,
+          ),
+        ),
+        if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+      ]),
     );
   }
 }

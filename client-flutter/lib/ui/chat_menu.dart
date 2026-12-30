@@ -1,5 +1,7 @@
 // Меню чата по правой кнопке и по «⋯» в шапке (showChatCtx): закрепить, «без звука», блокировка,
 // удалить или выйти. Набор зависит от вида чата и прав.
+import 'mobile/ios.dart';
+import '../platform/mobile.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -20,11 +22,19 @@ const _width = 192.0, _flyWidth = 184.0, _gap = 6.0;
 const _mutes = [('На 1 час', 3600, AppIcon.bellHours), ('На 8 часов', 28800, AppIcon.bellHours), ('На сутки', 86400, AppIcon.bellDay), ('Навсегда', 0, AppIcon.bellOff)];
 
 /// Показать меню чата у точки [at] (координаты окна). [expandMute] — сразу с выбором срока (для снимков).
-void showChatMenu(BuildContext context, AccountSession account, Chat chat, Offset at, {bool expandMute = false, bool expandFolder = false}) {
+void showChatMenu(BuildContext context, AccountSession account, Chat chat, Offset at, {bool expandMute = false, bool expandFolder = false, VoidCallback? onSearch}) {
+  if (isMobile) {
+    if (expandMute) {
+      unawaited(showMuteSheet(context, account, chat));
+    } else {
+      unawaited(showActions(context, chatActions(context, account, chat, onSearch: onSearch), title: chat.title(account.userId)));
+    }
+    return;
+  }
   final overlay = Overlay.of(context, rootOverlay: true);
   late final OverlayEntry entry;
   entry = OverlayEntry(
-    builder: (_) => _ChatMenu(account: account, chat: chat, at: at, host: context, expandMute: expandMute, expandFolder: expandFolder, onClose: () {
+    builder: (_) => _ChatMenu(account: account, chat: chat, at: at, host: context, expandMute: expandMute, expandFolder: expandFolder, onSearch: onSearch, onClose: () {
       entry.remove();
       entry.dispose();
     }),
@@ -32,8 +42,84 @@ void showChatMenu(BuildContext context, AccountSession account, Chat chat, Offse
   overlay.insert(entry);
 }
 
+/// Телефон: «без звука» на выбранный срок.
+Future<void> showMuteSheet(BuildContext context, AccountSession account, Chat chat) =>
+    showActions(context, _muteActions(account, chat), title: 'Выключить уведомления');
+
+List<SheetAction> _muteActions(AccountSession account, Chat chat) =>
+    [for (final (label, seconds, icon) in _mutes) SheetAction(label, () => account.mute(chat.id, seconds), icon: icon)];
+
+List<SheetAction> _folderActions(BuildContext context, AccountSession account, Chat chat) => [
+      for (final f in account.folders)
+        SheetAction('${f['name']}', () async {
+          final error = await account.toggleInFolder(chat.id, (f['id'] as num).toInt());
+          if (error != null && context.mounted) showActionToast(context, error);
+        }, icon: folderIcon(f), checked: account.folderChats(f).contains(chat.id)),
+      SheetAction('Новая папка…', () => folderDialog(context, account, withChat: chat.id), icon: AppIcon.plus),
+    ];
+
+/// Телефон: пункты меню чата — те же, что на компьютере, и с теми же правами.
+List<SheetAction> chatActions(BuildContext context, AccountSession account, Chat chat, {VoidCallback? onSearch}) {
+  final room = chat.type == 'room', group = chat.type == 'group';
+  final user = account.session?.user ?? const {};
+  bool flag(Object? v) => v != null && v != 0 && v != false;
+  final canDelete = !group || (!chat.mirror && (chat.createdBy == account.userId || flag(user['is_admin']) || flag(user['is_manager'])));
+  final peer = chat.type == 'direct' && !chat.system ? (chat.peer(account.userId)?['id'] as num?)?.toInt() : null;
+  final peerName = chat.peer(account.userId)?['display_name'] as String? ?? 'собеседника';
+  final blocked = peer != null && account.blocked.contains(peer);
+  final unread = account.unreadOf(chat);
+  void offline(bool ok) {
+    if (!ok && context.mounted) showActionToast(context, 'Нет связи с сервером');
+  }
+
+  return [
+    if (onSearch != null) SheetAction('Поиск по чату', onSearch, icon: AppIcon.search),
+    if (unread.unread > 0 || unread.mentions > 0) SheetAction('Прочитать', () async => offline(await account.markChatRead(chat)), icon: AppIcon.read),
+    if (!room) SheetAction(chat.pinned ? 'Открепить' : 'Закрепить', () async => offline(await account.togglePin(chat.id)), icon: AppIcon.pin),
+    SheetAction.menu('В папку', _folderActions(context, account, chat), icon: AppIcon.folder),
+    if (chat.muted)
+      SheetAction('Включить уведомления', () => account.unmute(chat.id), icon: AppIcon.bell)
+    else
+      SheetAction.menu('Без звука', _muteActions(account, chat), icon: AppIcon.bellOff),
+    if (chat.secret) ...[
+      if (account.secrets.unlocked(chat.id)) SheetAction('Предоставить доступ', () => grantSecretAccess(context, account, chat.id), icon: _key),
+      SheetAction('Устройства чата', () => secretDevicesDialog(context, account, chat.id), icon: _devices),
+    ],
+    if (peer != null)
+      SheetAction(blocked ? 'Разблокировать' : 'Заблокировать', () async {
+        if (!blocked &&
+            !await confirmDialog(context,
+                'Заблокировать $peerName? Он не сможет писать вам в личные сообщения. Общие группы и комнаты останутся. Разблокировать можно в настройках, в разделе «Блокировки».',
+                ok: 'Заблокировать')) {
+          return;
+        }
+        final error = await account.setBlocked(peer, !blocked);
+        if (context.mounted) showActionToast(context, error ?? '$peerName ${blocked ? 'разблокирован' : 'заблокирован'}');
+      }, icon: AppIcon.ban, danger: !blocked),
+    if (!room && canDelete)
+      SheetAction('Удалить чат', () async {
+        if (chat.secret) {
+          if (await confirmDialog(context, 'Удалить секретный чат на этом устройстве? Ключ будет стёрт — чтобы вернуть доступ, понадобится подтверждение собеседника.')) {
+            await account.forgetSecret(chat.id);
+          }
+          return;
+        }
+        if (!await confirmDialog(context, 'Удалить чат? Для вас он исчезнет из списка.')) return;
+        if (!await account.removeChat(chat.id) && context.mounted) showActionToast(context, 'Не удалось удалить чат');
+      }, icon: AppIcon.trash, danger: true),
+    if (group && !canDelete)
+      SheetAction('Выйти из группы', () async {
+        if (!await confirmDialog(context, 'Выйти из группы?', ok: 'Выйти')) return;
+        if (!await account.removeChat(chat.id, leave: true) && context.mounted) showActionToast(context, 'Не удалось выйти из группы');
+      }, icon: AppIcon.leave, danger: true),
+  ];
+}
+
 class _ChatMenu extends StatefulWidget {
-  const _ChatMenu({required this.account, required this.chat, required this.at, required this.host, required this.onClose, this.expandMute = false, this.expandFolder = false});
+  const _ChatMenu({required this.account, required this.chat, required this.at, required this.host, required this.onClose, this.expandMute = false, this.expandFolder = false, this.onSearch});
+
+  /// Телефон: поиск по переписке стоит пунктом меню — в шапке ему нет места.
+  final VoidCallback? onSearch;
 
   final bool expandFolder;
 
@@ -157,8 +243,13 @@ class _ChatMenuState extends State<_ChatMenu> {
     final unread = account.unreadOf(chat);
     final canRead = unread.unread > 0 || unread.mentions > 0;
     // С пунктом «Прочитать» остальные, а с ними и подменю, стоят на строку ниже
-    final shift = canRead ? 1 : 0;
+    final shift = (canRead ? 1 : 0) + (widget.onSearch != null ? 1 : 0);
     final items = <Widget>[
+      if (widget.onSearch != null)
+        _item(t, AppIcon.search, 'Поиск по чату', () {
+          widget.onClose();
+          widget.onSearch!();
+        }),
       if (canRead)
         _item(t, AppIcon.read, 'Прочитать', () => _run((host) async {
               if (!await account.markChatRead(chat) && host.mounted) showActionToast(host, 'Нет связи с сервером');
@@ -227,7 +318,8 @@ class _ChatMenuState extends State<_ChatMenu> {
     final top = max(_gap, min(y, window.height - height - _gap));
     // «Уведомления» — третий пункт (второй у комнаты); выбор срока справа, у края окна — слева
     final muteTop = top + 5 + (shift + (room ? 1 : 2)) * 35.0;
-    final flyLeft = window.width - left - _width >= _flyWidth + _gap ? left + _width - 2 : left - _flyWidth + 2;
+    // На телефоне подменю не помещается ни с одной стороны — тогда оно ложится поверх меню
+    final flyLeft = max(_gap, window.width - left - _width >= _flyWidth + _gap ? left + _width - 2 : left - _flyWidth + 2);
 
     Widget card(Widget child, double width) => Container(
           width: width,

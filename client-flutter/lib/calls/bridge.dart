@@ -6,6 +6,8 @@ import 'dart:math';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/services.dart';
 
+import '../platform/mobile.dart';
+
 // Связь окон звонка с главным. У каждого окна свой экземпляр Flutter и своя память: всё идёт сообщениями.
 //
 // На Mac окна звонка — вторые экземпляры Flutter в том же процессе. На Windows и Linux — отдельные процессы этого же
@@ -26,10 +28,12 @@ class CallChannel {
 
   Future<void> setMethodCallHandler(Future<dynamic> Function(MethodCall call)? handler) async {
     _handler = handler;
-    if (!separateProcess) await _window.setMethodCallHandler(handler);
+    if (!separateProcess && !isMobile) await _window.setMethodCallHandler(handler);
   }
 
   Future<dynamic> invokeMethod(String method, [Object? arguments]) async {
+    // Телефон: окон нет, звонок в этом же приложении — сообщение сразу попадает получателю
+    if (isMobile) return _handler?.call(MethodCall(method, arguments));
     if (!separateProcess) return _window.invokeMethod<Object?>(method, arguments);
     final link = _link;
     if (link == null) throw StateError('окно звонка не подключено');

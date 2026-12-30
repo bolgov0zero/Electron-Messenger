@@ -318,7 +318,7 @@ class FileCard extends StatelessWidget {
                     10,
                     mine ? const Color(0x33FFFFFF) : t.text.withValues(alpha: .08),
                     busy
-                        ? SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: mine ? Colors.white : t.text2))
+                        ? Spinner(size: 14, color: mine ? Colors.white : t.text2)
                         : Ic(_downloadIcon, size: 16, color: mine ? Colors.white : t.text2),
                   ),
               ]),
@@ -419,7 +419,9 @@ class VoiceMessage extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            SizedBox(
+            // В узком пузыре волна чуть короче, а не вылезает за край
+            Flexible(
+              child: SizedBox(
               width: 190,
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Listener(
@@ -463,11 +465,12 @@ class VoiceMessage extends StatelessWidget {
                         ),
                       ),
                     ],
-                    const Spacer(),
-                    meta,
+                    // Отметки времени и пересылок не должны вылезать за край, каким бы ни был шрифт
+                    Expanded(child: Align(alignment: Alignment.centerRight, child: FittedBox(fit: BoxFit.scaleDown, child: meta))),
                   ]),
                 ),
               ]),
+            ),
             ),
           ]),
         );

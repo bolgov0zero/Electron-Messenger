@@ -109,6 +109,9 @@ class Conversation extends ChangeNotifier {
   bool hasMore = false;
   bool hasMoreAfter = false;
   int? firstUnreadId;
+
+  /// Сообщение из уведомления: непрочитанное начинается не позже него.
+  int? unreadHint;
   String? error;
 
   /// Закреплённые сообщения чата, свежие первыми.
@@ -244,6 +247,10 @@ class Conversation extends ChangeNotifier {
       hasMore = flag(r.map['hasMore']);
       hasMoreAfter = flag(r.map['hasMoreAfter']);
       firstUnreadId = (r.map['first_unread_id'] as num?)?.toInt();
+      final hint = unreadHint;
+      if (hint != null && (firstUnreadId == null || firstUnreadId! > hint) && (r.map['messages'] as List).any((m) => (m['id'] as num).toInt() == hint)) {
+        firstUnreadId = hint;
+      }
     }
     return [for (final m in (r.map['messages'] as List).cast<Map<String, dynamic>>()) Message(m)];
   }

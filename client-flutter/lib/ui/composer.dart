@@ -1,6 +1,11 @@
 // Поле ввода (#input-wrap): «+», поле с эмодзи и кнопка отправки. Enter отправляет, Shift+Enter переносит строку.
 // Над полем — плашки «ответ», «пересылка», «редактирование», «карточка ссылки» (.composer-slot). Здесь же
 // панель смайлов у кнопки, подсказка @упоминаний, слежение за набранной ссылкой, меню «+» и форматирование.
+import 'mobile/glass.dart';
+import 'mobile/ios.dart';
+import '../core/appearance.dart';
+import '../platform/mobile.dart';
+import '../platform/media_picker.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
@@ -127,7 +132,8 @@ class ComposerState extends State<Composer> {
     _doc.load(widget.account.drafts[widget.chatId] ?? '');
     _markup = _doc.markup;
     _doc.addListener(_typed);
-    _doc.focus();
+    // Телефон: клавиатура выезжает, только когда нажали на поле
+    if (!isMobile) _doc.focus();
     conversation?.addListener(_modeChanged);
     widget.account.uploads.addListener(_uploaded);
     _voice.addListener(_voiceChanged);
@@ -289,7 +295,21 @@ class ComposerState extends State<Composer> {
     unawaited(widget.account.attachFiles(widget.chatId, files, (text) {
       if (mounted) showActionToast(context, text);
     }));
-    _doc.focus();
+    _refocus();
+  }
+
+  /// Телефон: что приложить — меню снизу.
+  void _attachMenu() {
+    Future<void> add(Future<List<String>> picked) async {
+      final paths = await picked;
+      if (mounted) attach([for (final path in paths) UploadSource.file(path)]);
+    }
+
+    unawaited(showActions(context, [
+      SheetAction('Фото или видео', () => add(pickMedia()), icon: AppIcon.image),
+      SheetAction('Камера', () => add(takePhoto()), icon: AppIcon.camera),
+      SheetAction('Файл', _pickFiles, icon: AppIcon.paperclip),
+    ]));
   }
 
   Future<void> _pickFiles() async {
@@ -391,7 +411,7 @@ class ComposerState extends State<Composer> {
   /// Вставить в место курсора.
   void insert(String value) {
     _doc.insert(value);
-    _doc.focus();
+    _refocus();
   }
 
   /// Нажали на имя автора: «@Имя » в поле.
@@ -474,7 +494,30 @@ class ComposerState extends State<Composer> {
   // ── Панель смайлов ──
 
   // Только по щелчку: наведение на значок ничего не открывает
+  /// Вернуть курсор в поле. На телефоне клавиатуру не поднимаем: она как была, так и остаётся.
+  void _refocus() {
+    if (!isMobile) _doc.focus();
+  }
+
   void _clickSmile() {
+    // Телефон: смайлы и GIF — листом снизу, а не окошком над кнопкой
+    if (isMobile) {
+      unawaited(showSheet<void>(
+        context,
+        fraction: .4,
+        (sheet) => EmojiPicker(
+          account: widget.account,
+          autofocus: false,
+          onPick: _doc.insert,
+          gif: _gifAllowed ? widget.account.gif : null,
+          onGif: (attachment) {
+            Navigator.of(sheet).pop();
+            sendGif(attachment);
+          },
+        ),
+      ));
+      return;
+    }
     final open = !_popup.isShowing;
     setState(_popup.toggle);
     if (!open) _doc.focus();
@@ -659,7 +702,7 @@ class ComposerState extends State<Composer> {
     // Ушли вглубь истории — после отправки возвращаемся к последним
     if (c?.hasMoreAfter ?? false) c!.loadLatest();
     setState(() {});
-    _doc.focus();
+    _refocus();
   }
 
   // Изменилось что-то в поле: текст, оформление или место курсора
@@ -924,17 +967,25 @@ class ComposerState extends State<Composer> {
       final multi = (_field.currentContext?.size?.height ?? 0) > 24;
       if (mounted && multi != _multi) setState(() => _multi = multi);
     });
-    final style = uiText(15, 400, t.text, line: 20);
-    Widget square(Widget child, {Color? color, VoidCallback? onTap}) => Hover(
-          onTap: onTap ?? () {},
-          builder: (context, hovered) => Container(
-            width: 48,
-            height: 48,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(color: color ?? t.surf2, borderRadius: BorderRadius.circular(12)),
-            child: child,
-          ),
-        );
+    final style = isMobile ? uiText(17 * appearance.textFactor / (17 / 14.5), 400, t.text, line: 22) : uiText(15, 400, t.text, line: 20);
+    // Телефон: стеклянные круги, как в «Сообщениях»; цветная кнопка (отправить) — сплошная
+    Widget square(Widget child, {Color? color, VoidCallback? onTap}) {
+      if (isMobile) {
+        final face = SizedBox(width: 44, height: 44, child: Center(child: child));
+        if (color == null) return GlassButton(onTap: onTap ?? () {}, child: face);
+        return Press(dim: true, onTap: onTap ?? () {}, child: DecoratedBox(decoration: ShapeDecoration(color: color, shape: const CircleBorder()), child: face));
+      }
+      return Hover(
+        onTap: onTap ?? () {},
+        builder: (context, hovered) => Container(
+          width: 48,
+          height: 48,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: color ?? t.surf2, borderRadius: BorderRadius.circular(12)),
+          child: child,
+        ),
+      );
+    }
     final preview = _preview;
     final bars = [
       if (widget.note != null) SoftNote(widget.note!),
@@ -961,9 +1012,19 @@ class ComposerState extends State<Composer> {
           },
         ),
     ];
+    // Телефон: панели нет — переписка растворяется к нижнему краю под стеклянными кнопками и полем
+    Widget pill(Widget child) => isMobile
+        ? Glass(radius: 22, child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44), child: child))
+        : Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+            child: child);
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-      decoration: BoxDecoration(color: t.sideBg, boxShadow: t.barShadowUp),
+      padding: isMobile ? const EdgeInsets.fromLTRB(12, 8, 12, 6) : const EdgeInsets.fromLTRB(14, 10, 14, 14),
+      decoration: isMobile
+          ? BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [t.chatBg, t.chatBg.withValues(alpha: 0)], stops: const [.25, 1]))
+          : BoxDecoration(color: t.sideBg, boxShadow: t.barShadowUp),
       child: OverlayPortal(
         controller: _mentions.controller,
         overlayChildBuilder: _mentionList,
@@ -996,7 +1057,7 @@ class ComposerState extends State<Composer> {
                     curve: Curves.easeOutBack,
                     child: Ic(AppIcon.attach, size: 20, color: t.text),
                   ),
-                  onTap: () => setState(_upMenu.toggle),
+                  onTap: () => isMobile ? _attachMenu() : setState(_upMenu.toggle),
                 ),
               ),
             ),
@@ -1006,10 +1067,8 @@ class ComposerState extends State<Composer> {
         ),
         const SizedBox(width: 8),
         Expanded(
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 48),
-            decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          child: pill(
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
               AnimatedSize(
                 duration: const Duration(milliseconds: 260),
                 curve: const Cubic(.32, .72, 0, 1),
@@ -1038,7 +1097,7 @@ class ComposerState extends State<Composer> {
                     members: widget.members,
                     document: _doc,
                     style: style.copyWith(fontFamilyFallback: [...uiFontFallback, ...emojiFamilies]),
-                    padding: EdgeInsets.fromLTRB(20, _multi ? 11 : 14, 4, _multi ? 11 : 14),
+                    padding: isMobile ? EdgeInsets.fromLTRB(16, 11, 4, 11) : EdgeInsets.fromLTRB(20, _multi ? 11 : 14, 4, _multi ? 11 : 14),
                     multiline: _multi,
                     hidden: _voice.active,
                     elsewhere: widget.typingElsewhere,
@@ -1099,8 +1158,8 @@ class ComposerState extends State<Composer> {
       onPointerUp: (_) => _micUp(),
       onPointerCancel: (_) => _voice.release(interrupted: true),
       child: SizedBox(
-        width: 48,
-        height: 48,
+        width: isMobile ? 44 : 48,
+        height: isMobile ? 44 : 48,
         child: Stack(clipBehavior: Clip.none, children: [
           if (recording && _voice.locked)
             square(const Ic(AppIcon.send, size: 20, color: Colors.white), color: t.accentFill)

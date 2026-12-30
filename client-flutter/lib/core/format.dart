@@ -121,6 +121,25 @@ String? deepLinkTarget(String link) {
   return target == null || target.isEmpty ? null : target;
 }
 
+/// Ссылка на переписку: electron-messenger://chat/<номер чата>?server=<адрес сервера>&msg=<номер сообщения>.
+/// Адрес и сообщение не обязательны: без адреса открывается чат текущей учётной записи.
+({int chat, String? server, int? message})? chatLinkTarget(String link) {
+  final uri = Uri.tryParse(link);
+  if (uri == null || uri.scheme != 'electron-messenger' || uri.host != 'chat' || uri.pathSegments.isEmpty) return null;
+  final chat = int.tryParse(uri.pathSegments.first);
+  if (chat == null || chat <= 0) return null;
+  final server = uri.queryParameters['server'];
+  return (chat: chat, server: server == null || server.isEmpty ? null : server, message: int.tryParse(uri.queryParameters['msg'] ?? ''));
+}
+
+/// Тот ли это сервер: [wanted] — адрес целиком или только «узел[:порт]».
+bool sameServer(String siteUrl, String wanted) {
+  final site = Uri.tryParse(siteUrl), other = Uri.tryParse(wanted.contains('://') ? wanted : 'https://$wanted');
+  if (site == null || other == null || site.host.isEmpty) return false;
+  final port = other.hasPort ? other.port : null;
+  return site.host.toLowerCase() == other.host.toLowerCase() && (port == null || site.port == port);
+}
+
 /// Содержимое server.cfg: порт в имени файла отделяется дефисом, потому что двоеточие там недопустимо.
 String? presetServerAddress(String raw) {
   final text = raw.trim();

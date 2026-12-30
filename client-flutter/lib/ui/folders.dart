@@ -1,4 +1,9 @@
 // Папки чатов и пространства: боковая полоса, значок на аватарке, окно папки и раздел настроек.
+import 'mobile/native.dart';
+import 'mobile/symbols.dart';
+import '../platform/mobile.dart';
+import 'mobile/swipe_row.dart';
+import 'mobile/ios.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -412,6 +417,70 @@ class _FolderEditorState extends State<_FolderEditor> {
           padding: const EdgeInsets.only(top: 12, bottom: 8),
           child: Text(text.toUpperCase(), style: uiText(11, 700, t.muted, line: 14, spacing: .6), textScaler: TextScaler.noScaling),
         );
+    final title = widget.folder == null ? 'Новая папка' : (widget.nameOnly ? 'Переименовать' : 'Папка');
+    // Телефон: лист iOS — имя, цвет и значок группами, подтверждение галочкой в шапке
+    if (isMobile) {
+      Widget card(Widget child) => ClipRSuperellipse(borderRadius: BorderRadius.circular(26), child: ColoredBox(color: cardColor(t), child: child));
+      return WindowCard(
+        title: title,
+        action: DoneButton(onTap: _name.text.trim().isNotEmpty && !_busy ? () => unawaited(_save()) : null),
+        child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 8, 16, 16), children: [
+          Center(
+            child: Container(
+              width: 88,
+              height: 88,
+              decoration: BoxDecoration(color: color.withValues(alpha: .18), shape: BoxShape.circle),
+              child: Center(child: Ic(folderIcons[_icon]!, size: 44, color: color)),
+            ),
+          ),
+          const SizedBox(height: 18),
+          card(IosFieldRow(controller: _name, placeholder: 'Название папки', autofocus: widget.folder == null, maxLength: 30, onChanged: (_) => setState(() {}), onSubmitted: () => unawaited(_save()))),
+          if (!widget.nameOnly) ...[
+            const SizedBox(height: 18),
+            card(Padding(
+              padding: const EdgeInsets.all(14),
+              child: Wrap(alignment: WrapAlignment.spaceBetween, runSpacing: 12, children: [
+                for (final c in folderColors)
+                  Press(
+                    dim: true,
+                    onTap: () {
+                      tick();
+                      setState(() => _color = c);
+                    },
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: c == _color ? t.text.withValues(alpha: .35) : Colors.transparent, width: 2.5)),
+                      child: DecoratedBox(decoration: BoxDecoration(color: Color(c), shape: BoxShape.circle)),
+                    ),
+                  ),
+              ]),
+            )),
+            const SizedBox(height: 18),
+            card(Padding(
+              padding: const EdgeInsets.all(14),
+              child: Wrap(alignment: WrapAlignment.spaceBetween, spacing: 8, runSpacing: 8, children: [
+                for (final MapEntry(:key, :value) in folderIcons.entries)
+                  Press(
+                    dim: true,
+                    onTap: () {
+                      tick();
+                      setState(() => _icon = key);
+                    },
+                    child: Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(color: key == _icon ? color.withValues(alpha: .2) : t.text.withValues(alpha: .05), shape: BoxShape.circle),
+                      child: Center(child: Ic(value, size: 22, color: key == _icon ? color : t.text)),
+                    ),
+                  ),
+              ]),
+            )),
+          ],
+        ]),
+      );
+    }
     return WindowCard(
       title: widget.folder == null ? 'Новая папка' : (widget.nameOnly ? 'Переименовать папку' : 'Изменить папку'),
       child: Padding(
@@ -498,6 +567,82 @@ class FoldersPane extends StatelessWidget {
     if (error != null && context.mounted) showActionToast(context, error);
   }
 
+  /// Телефон: список iOS — нажатие изменяет, смахивание удаляет, порядок тянется за значок справа.
+  Widget _phone(BuildContext context, bool full) {
+    final t = Tokens.of(context);
+    final folders = account.folders;
+    Widget line() => Container(height: .5, margin: const EdgeInsets.only(left: 58, right: 16), color: t.line);
+    Widget row(int i, Map<String, dynamic> f) {
+      final color = Color(folderColor(f));
+      return Column(key: ValueKey('folder-${f['id']}'), mainAxisSize: MainAxisSize.min, children: [
+        SwipeRow(
+          background: t.sideBg,
+          actions: () => (const <SwipeAction>[], [SwipeAction(AppIcon.trash, 'Удалить', t.danger, () => unawaited(deleteFolderDialog(context, account, f)))]),
+          child: Press(
+            onTap: () => unawaited(folderDialog(context, account, folder: f)),
+            color: t.sideBg,
+            child: SizedBox(
+              height: 60,
+              child: Row(children: [
+                const SizedBox(width: 16),
+                SizedBox(width: 28, child: Center(child: Ic(folderIcon(f), size: 24, color: color))),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Line('${f['name']}', uiText(17, 400, t.text, line: 22)),
+                    Line(chatsLabel(account.folderChats(f).length), uiText(13, 400, t.muted, line: 17)),
+                  ]),
+                ),
+                ReorderableDragStartListener(index: i, child: SizedBox(width: 48, height: 60, child: Center(child: Ic(_grip, size: 18, color: t.muted)))),
+              ]),
+            ),
+          ),
+        ),
+        if (i < folders.length - 1) line(),
+      ]);
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      SettingsCard(children: [
+        SettingsRow(
+          title: 'Показывать пространства',
+          trailing: SettingsSwitch(
+              label: 'Показывать пространства',
+              value: account.preference('spacesRail') == true,
+              onChanged: (v) {
+                account.setPreference('spacesRail', v);
+                account.selectSpace(null);
+              }),
+        ),
+      ]),
+      const SizedBox(height: 8),
+      SettingsHint(account.spaces.isNotEmpty
+          ? 'В шторке слева появятся «Общий вид» и ваши пространства: выбор оставит в списках людей из него и чаты с ними.'
+          : 'Пространства объединяют людей. Сейчас вы ни в одном не состоите.'),
+      const SizedBox(height: 18),
+      const GroupTitle('Папки'),
+      SettingsCard(children: [
+        Column(mainAxisSize: MainAxisSize.min, children: [
+          if (folders.isNotEmpty)
+            ReorderableListView.builder(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              physics: const NeverScrollableScrollPhysics(),
+              buildDefaultDragHandles: false,
+              itemCount: folders.length,
+              itemBuilder: (context, i) => row(i, folders[i]),
+              proxyDecorator: (child, _, _) => Material(type: MaterialType.transparency, child: child),
+              onReorderItem: (from, to) => unawaited(_done(context, account.moveFolder(from, to))),
+            ),
+          if (folders.isNotEmpty) line(),
+          Opacity(opacity: full ? .4 : 1, child: IosRow('Новая папка', color: t.accentInk, onTap: full ? null : () => unawaited(folderDialog(context, account)))),
+        ]),
+      ]),
+      const SizedBox(height: 8),
+      const SettingsHint('Папки помогают разбирать чаты по темам. Чат добавляется в папку из его меню: долгое нажатие на чат → «В папку».'),
+    ]);
+  }
+
   Widget _act(BuildContext context, AppIcon icon, String tip, VoidCallback? onTap) {
     final t = Tokens.of(context);
     return Tooltip(
@@ -558,6 +703,7 @@ class FoldersPane extends StatelessWidget {
     final t = Tokens.of(context);
     final folders = account.folders;
     final full = folders.length >= AccountSession.maxFolders;
+    if (isMobile) return _phone(context, full);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const GroupTitle('Пространства'),
       SettingsCard(children: [
@@ -628,5 +774,187 @@ class _RailPainter extends BoxPainter {
     canvas.drawRRect(
         RRect.fromRectAndCorners(Rect.fromLTWH(rect.left - 12, rect.top + 14, 2, 20), topRight: const Radius.circular(2), bottomRight: const Radius.circular(2)),
         Paint()..color = pill.tokens.accent);
+  }
+}
+
+/// Телефон: вместо полосы слева — шторка с названиями. То же, что на полосе: пространства, папки, учётные записи.
+class MobileDrawer extends StatelessWidget {
+  const MobileDrawer({super.key, required this.account, required this.onClose, required this.onProfile, this.accounts});
+
+  final AccountSession account;
+  final Accounts? accounts;
+  final VoidCallback onClose, onProfile;
+
+  /// Значок выбранной папки или пространства — на кнопке в шапке списка.
+  static Widget current(BuildContext context, AccountSession account) {
+    final t = Tokens.of(context);
+    final folder = account.folderById(account.folder);
+    if (folder != null) return Ic(folderIcon(folder), size: 20, color: Color(folderColor(folder)));
+    if (account.spacesShown) {
+      for (final (i, s) in account.spaces.indexed) {
+        if ((s['id'] as num).toInt() == account.space) {
+          return Text(_spaceInitials('${s['name']}'), style: uiText(13, 700, Color(spaceColors[i % spaceColors.length]), line: 16), textScaler: TextScaler.noScaling);
+        }
+      }
+    }
+    return Ic(_allSpacesIcon, size: 20, color: t.accent);
+  }
+
+  /// То же самое для системной кнопки: значок папки или буквы пространства и цвет.
+  static ({String? symbol, String? title, Color color}) face(BuildContext context, AccountSession account) {
+    final folder = account.folderById(account.folder);
+    if (folder != null) return (symbol: symbolOf(folderIcon(folder)) ?? 'folder', title: null, color: Color(folderColor(folder)));
+    if (account.spacesShown) {
+      for (final (i, s) in account.spaces.indexed) {
+        if ((s['id'] as num).toInt() == account.space) {
+          return (symbol: null, title: _spaceInitials('${s['name']}'), color: Color(spaceColors[i % spaceColors.length]));
+        }
+      }
+    }
+    return (symbol: 'square.grid.2x2', title: null, color: Tokens.of(context).accent);
+  }
+
+  // Боковая панель по образцу iOS: строки в одну линию, значок цветом, счётчик серым, выбранное — капсулой
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    final folder = account.folder, space = account.space;
+    final user = account.session?.user ?? const {};
+
+    Widget row({required Widget icon, required String title, bool active = false, int count = 0, required VoidCallback onTap, ValueChanged<Offset>? onHold}) {
+      final line = Press(
+        radius: BorderRadius.circular(23),
+        color: const Color(0x00000000),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          height: 46,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: ShapeDecoration(color: t.text.withValues(alpha: active ? (t.dark ? .12 : .07) : 0), shape: const StadiumBorder()),
+          child: Row(children: [
+            SizedBox(width: 32, child: Center(child: icon)),
+            const SizedBox(width: 10),
+            Expanded(child: Line(title, uiText(17, active ? 600 : 400, t.text, line: 22))),
+            if (count > 0) Text(count > 999 ? '999+' : '$count', style: tabular(uiText(17, 400, t.muted, line: 22)), textScaler: TextScaler.noScaling),
+          ]),
+        ),
+      );
+      if (onHold == null) return line;
+      return GestureDetector(
+        onLongPressStart: (d) {
+          bump();
+          onHold(d.globalPosition);
+        },
+        child: line,
+      );
+    }
+
+    Widget person(Widget avatar, String title, String sub, VoidCallback onTap, {int count = 0}) => Press(
+          radius: BorderRadius.circular(28),
+          color: const Color(0x00000000),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(children: [
+              avatar,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Line(title, uiText(17, 600, t.text, line: 22)),
+                  Line(sub, uiText(13, 400, t.muted, line: 17)),
+                ]),
+              ),
+              if (count > 0) Text('$count', style: tabular(uiText(17, 400, t.muted, line: 22)), textScaler: TextScaler.noScaling),
+              const SizedBox(width: 6),
+              Ic(AppIcon.next, size: 14, color: t.muted),
+            ]),
+          ),
+        );
+
+    Widget section(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(14, 22, 14, 8),
+          child: Text(text, style: uiText(20, 700, t.text, line: 25), textScaler: TextScaler.noScaling),
+        );
+
+    // Сначала отмечается нажатая строка и переключается список под панелью, потом панель плавно уезжает
+    void pick(VoidCallback choose) {
+      tick();
+      choose();
+      Future<void>.delayed(const Duration(milliseconds: 160), onClose);
+    }
+
+    Widget symbol(String? name, AppIcon icon, Color color) => SfSymbol(name, icon, color: color, size: 22);
+
+    final listed = accounts?.listed ?? const <AccountEntry>[];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 16),
+      children: [
+        person(
+          Avatar(
+              size: 44,
+              fontSize: 16,
+              letters: initials('${user['display_name'] ?? ''}'),
+              color: avatarColorName(account.userId, user['tag'] as String?),
+              url: account.avatarUrl('users', account.userId)),
+          '${user['display_name'] ?? ''}',
+          account.session?.server ?? '',
+          () {
+            onClose();
+            onProfile();
+          },
+        ),
+        if (listed.length > 1) ...[
+          section('Учётные записи'),
+          for (final entry in listed)
+            if (!identical(entry, accounts!.current))
+              person(
+                Avatar(size: 36, fontSize: 13, letters: initials('${entry.meta?['name'] ?? '?'}'), color: avatarColorName((entry.meta?['userId'] as num?)?.toInt() ?? 0, null)),
+                '${entry.meta?['name'] ?? 'Вход не выполнен'}',
+                '${entry.meta?['server'] ?? ''}',
+                () => pick(() => accounts!.select(entry.id)),
+                count: entry.session.unreadTotal,
+              ),
+        ],
+        if (account.spacesShown) ...[
+          section('Пространства'),
+          row(
+              icon: symbol('square.grid.2x2', _allSpacesIcon, t.accent),
+              title: 'Общий вид',
+              active: space == null,
+              count: account.unreadIn((_) => true),
+              onTap: () => pick(() => account.selectSpace(null))),
+          for (final (i, s) in account.spaces.indexed)
+            row(
+                icon: Container(
+                  width: 28,
+                  height: 28,
+                  alignment: Alignment.center,
+                  decoration: ShapeDecoration(color: Color(spaceColors[i % spaceColors.length]), shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(9))),
+                  child: Text(_spaceInitials('${s['name']}'), style: uiText(11, 700, Colors.white, line: 14), textScaler: TextScaler.noScaling),
+                ),
+                title: '${s['name']}',
+                active: space == (s['id'] as num).toInt(),
+                count: account.unreadIn((c) => account.chatInSpace(c, (s['id'] as num).toInt())),
+                onTap: () => pick(() => account.selectSpace((s['id'] as num).toInt()))),
+        ],
+        if (account.folders.isNotEmpty) ...[
+          section('Папки'),
+          row(
+              icon: symbol('bubble.left.and.bubble.right', folderIcons['chat']!, t.accent),
+              title: 'Все чаты',
+              active: folder == null,
+              count: account.unreadIn((c) => account.folders.any((f) => account.folderChats(f).contains(c.id))),
+              onTap: () => pick(() => account.selectFolder(null))),
+          for (final f in account.folders)
+            row(
+                icon: symbol(symbolOf(folderIcon(f)), folderIcon(f), Color(folderColor(f))),
+                title: '${f['name']}',
+                active: folder == (f['id'] as num).toInt(),
+                count: account.unreadIn((c) => account.folderChats(f).contains(c.id)),
+                onTap: () => pick(() => account.selectFolder((f['id'] as num).toInt())),
+                onHold: (at) => showFolderMenu(context, account, f, at)),
+        ],
+      ],
+    );
   }
 }

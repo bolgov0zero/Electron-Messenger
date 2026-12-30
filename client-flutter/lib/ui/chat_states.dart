@@ -1,4 +1,5 @@
 // Состояния переписки: заготовки при загрузке, плашка запрета, приглашение и подсказка о счётчике.
+import '../platform/mobile.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/appearance.dart';
@@ -22,13 +23,13 @@ class PillButton extends StatelessWidget {
     return Hover(
       onTap: onTap,
       builder: (context, hovered) => Container(
-        height: 36,
+        height: isMobile ? 44 : 36,
         padding: const EdgeInsets.symmetric(horizontal: 18),
         decoration: BoxDecoration(
           color: primary ? Color.alphaBlend(Colors.white.withValues(alpha: hovered ? .08 : 0), t.accentFill) : (background ?? (hovered ? t.sel : t.hover)),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(isMobile ? 22 : 12),
         ),
-        child: Center(widthFactor: 1, child: Text(label, style: uiText(13, 600, primary ? Colors.white : t.text, line: 17), textScaler: TextScaler.noScaling)),
+        child: Center(widthFactor: 1, child: Text(label, style: uiText(isMobile ? 17 : 13, 600, primary ? Colors.white : t.text, line: 17), textScaler: TextScaler.noScaling)),
       ),
     );
   }
@@ -93,7 +94,8 @@ class LockedBar extends StatelessWidget {
     return Container(
       constraints: const BoxConstraints(minHeight: 48),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+      // На телефоне плашка уже лежит на стеклянной карточке
+      decoration: isMobile ? null : BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
       child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
         Ic(AppIcon.lock, size: 16, color: t.muted),
         const SizedBox(width: 8),
@@ -116,6 +118,21 @@ class InviteBar extends StatelessWidget {
     final from = chat.invite?['from_name'] as String?;
     final kind = chat.type == 'room' ? 'комнату' : 'группу';
     final text = uiText(13.5, 400, t.text2, line: 19);
+    if (isMobile) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Text(
+            '${from != null && from.isNotEmpty ? '$from приглашает вас в $kind' : 'Вас приглашают в $kind'}. Пока вы не вступили, участников и сообщений не видно.',
+            textAlign: TextAlign.center,
+            style: uiText(15, 400, t.text, line: 20),
+            textScaler: TextScaler.noScaling),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(child: PillButton('Отклонить', onTap: onDecline, background: t.text.withValues(alpha: .07))),
+          const SizedBox(width: 10),
+          Expanded(child: PillButton('Вступить', primary: true, onTap: onAccept)),
+        ]),
+      ]);
+    }
     return Container(
       constraints: const BoxConstraints(minHeight: 52),
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),

@@ -1,4 +1,6 @@
 // Строка закреплённого (#pin-bar): самое свежее из закреплённых; нажатие переходит к нему и показывает следующее.
+import 'mobile/glass.dart';
+import '../platform/mobile.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/flag.dart';
@@ -68,10 +70,14 @@ class _PinBarState extends State<PinBar> {
     if (_index >= pins.length) _index = 0;
     final pin = pins[_index];
     final many = pins.length > 1;
-    return Container(
-      padding: const EdgeInsets.only(left: 14, right: 6),
-      decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(12), boxShadow: t.panelShadow),
-      child: Row(children: [
+    Widget shell(Widget child) => isMobile
+        ? Glass(child: Padding(padding: const EdgeInsets.only(left: 18, right: 6), child: child))
+        : Container(
+            padding: const EdgeInsets.only(left: 14, right: 6),
+            decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(12), boxShadow: t.panelShadow),
+            child: child);
+    return shell(
+      Row(children: [
         if (many && pins.length <= 12) ...[
           SizedBox(
             width: 2,
@@ -122,8 +128,8 @@ class _PinBarState extends State<PinBar> {
             width: 36,
             height: 36,
             alignment: Alignment.center,
-            decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
-            child: Ic(AppIcon.close, size: 18, color: hovered ? t.text : t.text2),
+            decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(isMobile ? 18 : 12)),
+            child: Ic(AppIcon.close, size: isMobile ? 15 : 18, color: hovered ? t.text : t.text2),
           ),
         ),
       ]),

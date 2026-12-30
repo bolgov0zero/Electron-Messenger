@@ -1,5 +1,7 @@
 // Секретные чаты: плашка вместо поля ввода, пока чат не расшифрован, и окна подключения устройств
 // (scRenderBanner, scRenderSyncModal, scOpenDevices в client/src/app.js). Размеры сняты с запущенного клиента.
+import 'people_dialogs.dart' show WindowCard;
+import '../platform/mobile.dart';
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -32,10 +34,10 @@ class _Button extends StatelessWidget {
     return Hover(
       onTap: onTap,
       builder: (context, hovered) => Container(
-        height: height,
+        height: isMobile ? height + 6 : height,
         padding: EdgeInsets.symmetric(horizontal: pad),
         decoration: BoxDecoration(
-            color: hovered ? Color.alphaBlend(t.text.withValues(alpha: .06), background) : background, borderRadius: BorderRadius.circular(12)),
+            color: hovered ? Color.alphaBlend(t.text.withValues(alpha: .06), background) : background, borderRadius: BorderRadius.circular(isMobile ? 99 : 12)),
         child: Center(
           widthFactor: 1,
           child: Text(label, style: uiText(size, 600, ghost ? t.text : Colors.white, line: 17), textScaler: TextScaler.noScaling),
@@ -136,7 +138,7 @@ class SecretBannerState extends State<SecretBanner> {
     return Container(
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+      decoration: isMobile ? null : BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
       child: Row(children: [
         Container(
           width: 32,
@@ -225,6 +227,16 @@ class SecretBannerState extends State<SecretBanner> {
 /// Рамка окна: заголовок, крестик и содержимое.
 Widget _window(BuildContext context, String title, List<Widget> body) {
   final t = Tokens.of(context);
+  // Телефон: лист iOS с крестиком в шапке
+  if (isMobile) {
+    return WindowCard(
+      title: title,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: body),
+      ),
+    );
+  }
   return Container(
     width: 420,
     decoration: modalCard(t),

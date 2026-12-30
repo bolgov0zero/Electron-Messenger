@@ -1,5 +1,9 @@
 // Окна и короткие уведомления клиента: подтверждение (#modal-confirm), «Переслать в…» (#modal-forward),
 // плашка действия (#action-toast).
+import 'people_dialogs.dart' show WindowCard;
+import 'mobile/glass.dart';
+import 'mobile/ios.dart';
+import '../platform/mobile.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -14,7 +18,10 @@ import 'design/icons.dart';
 import 'design/motion.dart';
 import 'design/tokens.dart';
 
-Future<T?> _modal<T>(BuildContext context, Widget Function(BuildContext context) builder) => showGeneralDialog<T>(
+Future<T?> _modal<T>(BuildContext context, Widget Function(BuildContext context) builder) => isMobile
+    // Телефон: панель снизу по высоте содержимого
+    ? showSheet<T>(context, builder)
+    : showGeneralDialog<T>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Закрыть',
@@ -27,7 +34,9 @@ Future<T?> _modal<T>(BuildContext context, Widget Function(BuildContext context)
       },
     );
 
-BoxDecoration _card(Tokens t) => BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(22), boxShadow: t.popShadow);
+// На телефоне карточки нет: содержимое лежит прямо на листе
+BoxDecoration _card(Tokens t) =>
+    isMobile ? BoxDecoration(color: t.sideBg) : BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(22), boxShadow: t.popShadow);
 
 /// Окно поверх затемнения для других разделов интерфейса: та же рамка и анимация, что у окон этого файла.
 Future<T?> showModal<T>(BuildContext context, Widget Function(BuildContext context) builder) => _modal<T>(context, builder);
@@ -35,6 +44,7 @@ BoxDecoration modalCard(Tokens t) => _card(t);
 
 /// «Подтверждение»: true — человек согласился.
 Future<bool> confirmDialog(BuildContext context, String text, {String ok = 'Удалить', bool danger = true}) async {
+  if (isMobile) return iosConfirm(context, text, ok: ok, danger: danger);
   final result = await _modal<bool>(context, (context) {
     final t = Tokens.of(context);
     Widget button(String label, Color background, Color color, bool value) => Hover(
@@ -44,7 +54,7 @@ Future<bool> confirmDialog(BuildContext context, String text, {String ok = 'Уд
             padding: const EdgeInsets.symmetric(horizontal: 18),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-                color: hovered ? Color.alphaBlend(t.text.withValues(alpha: .06), background) : background, borderRadius: BorderRadius.circular(12)),
+                color: hovered ? Color.alphaBlend(t.text.withValues(alpha: .06), background) : background, borderRadius: BorderRadius.circular(isMobile ? 99 : 12)),
             child: Text(label, style: uiText(13, 600, color, line: 17), textScaler: TextScaler.noScaling),
           ),
         );
@@ -76,6 +86,7 @@ Future<bool> confirmDialog(BuildContext context, String text, {String ok = 'Уд
 
 /// «Внешняя ссылка» (#modal-link): true — открыть.
 Future<bool> linkDialog(BuildContext context, String url) async {
+  if (isMobile) return iosAlert(context, 'Эта страница может быть опасной. Открыть её?', title: 'Внешняя ссылка', detail: url, ok: 'Открыть');
   final result = await _modal<bool>(context, (context) {
     final t = Tokens.of(context);
     Widget button(String label, Color background, Color color, bool value, {AppIcon? icon}) => Hover(
@@ -84,7 +95,7 @@ Future<bool> linkDialog(BuildContext context, String url) async {
             height: 36,
             padding: const EdgeInsets.symmetric(horizontal: 18),
             decoration: BoxDecoration(
-                color: hovered ? Color.alphaBlend(t.text.withValues(alpha: .06), background) : background, borderRadius: BorderRadius.circular(12)),
+                color: hovered ? Color.alphaBlend(t.text.withValues(alpha: .06), background) : background, borderRadius: BorderRadius.circular(isMobile ? 99 : 12)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               if (icon != null) ...[Ic(icon, size: 16, color: color), const SizedBox(width: 8)],
               Text(label, style: uiText(13, 600, color, line: 17), textScaler: TextScaler.noScaling),
@@ -93,7 +104,7 @@ Future<bool> linkDialog(BuildContext context, String url) async {
         );
     const warn = Color(0xFFFF9F0A);
     return Container(
-      width: 380,
+      width: isMobile ? double.infinity : 380,
       padding: const EdgeInsets.fromLTRB(24, 28, 24, 22),
       decoration: _card(t),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -116,7 +127,7 @@ Future<bool> linkDialog(BuildContext context, String url) async {
         Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+          decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(isMobile ? 22 : 12)),
           child: Text(url, maxLines: 4, overflow: TextOverflow.ellipsis, style: monoText(12, t.text2, line: 18), textScaler: TextScaler.noScaling),
         ),
         const SizedBox(height: 18),
@@ -180,6 +191,46 @@ class _ForwardPickerState extends State<_ForwardPicker> {
           u
     ];
 
+    // Телефон: лист iOS — крестик, поиск капсулой и строки списка
+    if (isMobile) {
+      Widget caption(String text) => Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
+            child: Text(text, style: uiText(13, 600, t.muted, line: 17), textScaler: TextScaler.noScaling),
+          );
+      Widget line(Widget avatar, String name, ForwardTarget target) => Press(
+            onTap: () => Navigator.of(context).pop(target),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(children: [
+                avatar,
+                const SizedBox(width: 12),
+                Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: uiText(17, 400, t.text, line: 22), textScaler: TextScaler.noScaling)),
+              ]),
+            ),
+          );
+      return WindowCard(
+        title: 'Переслать',
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+            child: iosSearch(context, _search, onChanged: (_) => setState(() {}), onClear: () => setState(_search.clear)),
+          ),
+          Flexible(
+            child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 12), children: [
+              if (chats.isNotEmpty) caption('Чаты'),
+              for (final Chat c in chats) line(ChatAvatar(account: account, chat: c, myId: me, size: 40, fontSize: 15, dot: false), c.title(me), (chatId: c.id, userId: null)),
+              if (users.isNotEmpty) caption('Пользователи'),
+              for (final u in users)
+                line(Avatar(size: 40, fontSize: 15, letters: initials('${u['display_name']}'), color: 'blue', url: account.avatarUrl('users', (u['id'] as num).toInt())), '${u['display_name']}',
+                    (chatId: null, userId: (u['id'] as num).toInt())),
+              if (chats.isEmpty && users.isEmpty)
+                Padding(padding: const EdgeInsets.all(32), child: Text('Нет результатов', textAlign: TextAlign.center, style: uiText(17, 400, t.muted, line: 22), textScaler: TextScaler.noScaling)),
+            ]),
+          ),
+        ]),
+      );
+    }
+
     Widget label(String text) => Padding(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
           child: Text(text.toUpperCase(), style: uiText(11.5, 600, t.muted, line: 15, spacing: .4), textScaler: TextScaler.noScaling),
@@ -203,8 +254,8 @@ class _ForwardPickerState extends State<_ForwardPicker> {
         );
 
     return Container(
-      width: 380,
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .8),
+      width: isMobile ? double.infinity : 380,
+      constraints: isMobile ? null : BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .8),
       decoration: _card(t),
       clipBehavior: Clip.antiAlias,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -218,7 +269,7 @@ class _ForwardPickerState extends State<_ForwardPicker> {
                 width: 36,
                 height: 36,
                 alignment: Alignment.center,
-                decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+                decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(isMobile ? 22 : 12)),
                 child: Ic(AppIcon.close, size: 18, color: hovered ? t.text : t.text2),
               ),
             ),
@@ -229,7 +280,7 @@ class _ForwardPickerState extends State<_ForwardPicker> {
           child: Container(
             height: 40,
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(isMobile ? 22 : 12)),
             child: Row(children: [
               Ic(AppIcon.search, size: 14, color: t.muted),
               const SizedBox(width: 8),
@@ -237,7 +288,7 @@ class _ForwardPickerState extends State<_ForwardPicker> {
                 child: EdgeCaret(child: TextField(
                   contextMenuBuilder: inputMenu,
                   controller: _search,
-                  autofocus: true,
+                  autofocus: !isMobile,
                   onChanged: (_) => setState(() {}),
                   style: uiText(14, 400, t.text, line: 17),
                   cursorColor: t.text,
@@ -298,7 +349,8 @@ void showActionToast(BuildContext context, String text) {
   entry = _toast = OverlayEntry(builder: (context) {
     final t = Tokens.of(context);
     return Positioned(
-      top: 16,
+      // Ниже часов и выреза на телефоне
+      top: 16 + MediaQuery.paddingOf(context).top,
       left: 0,
       right: 0,
       child: IgnorePointer(
@@ -317,7 +369,18 @@ void showActionToast(BuildContext context, String text) {
                   entry.remove();
                   if (_toast == entry) _toast = null;
                 },
-                child: Container(
+                child: isMobile
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Glass(
+                          opacity: .9,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+                            child: Text(text, textAlign: TextAlign.center, style: uiText(15, 600, t.text, line: 19), textScaler: TextScaler.noScaling),
+                          ),
+                        ),
+                      )
+                    : Container(
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
                   decoration: BoxDecoration(color: t.sideBg, borderRadius: BorderRadius.circular(12), boxShadow: t.popShadow),
                   child: Text(text, style: uiText(13, 600, t.text, line: 17), textScaler: TextScaler.noScaling),

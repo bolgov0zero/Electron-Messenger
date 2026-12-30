@@ -1,4 +1,5 @@
 // Объявления: окно отправки (announce.js), всплывающее объявление и полосы сверху.
+import '../platform/mobile.dart';
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -919,9 +920,9 @@ class AnnouncementLayer extends StatelessWidget {
           return Stack(children: [
             if (data.banners.isNotEmpty)
               Positioned(
-                top: 16,
-                left: 16,
-                right: 16,
+                top: isMobile ? MediaQuery.paddingOf(context).top + 6 : 16,
+                left: isMobile ? 10 : 16,
+                right: isMobile ? 10 : 16,
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 560),
@@ -930,7 +931,7 @@ class AnnouncementLayer extends StatelessWidget {
                         Container(
                           margin: const EdgeInsets.only(bottom: 8),
                           clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(16), boxShadow: const [BoxShadow(color: Color(0x2E000000), offset: Offset(0, 8), blurRadius: 32)]),
+                          decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(isMobile ? 24 : 16), boxShadow: const [BoxShadow(color: Color(0x2E000000), offset: Offset(0, 8), blurRadius: 32)]),
                           foregroundDecoration: const BoxDecoration(),
                           child: DecoratedBox(
                             decoration: BoxDecoration(border: Border(left: BorderSide(color: t.danger, width: 3))),
@@ -964,11 +965,12 @@ class AnnouncementLayer extends StatelessWidget {
                   color: const Color(0x66000000),
                   child: Center(
                     child: Container(
-                      width: 400,
+                      width: isMobile ? null : 400,
+                      margin: isMobile ? const EdgeInsets.symmetric(horizontal: 28) : null,
                       padding: const EdgeInsets.fromLTRB(24, 26, 24, 24),
                       decoration: BoxDecoration(
                         color: Color.alphaBlend(const Color(0xFFD23737).withValues(alpha: .14), t.sideBg),
-                        borderRadius: BorderRadius.circular(24),
+                        borderRadius: BorderRadius.circular(isMobile ? 34 : 24),
                         border: Border.all(color: const Color(0x38D23737)),
                         boxShadow: const [BoxShadow(color: Color(0x40000000), offset: Offset(0, 8), blurRadius: 32)],
                       ),
@@ -987,7 +989,7 @@ class AnnouncementLayer extends StatelessWidget {
                         Hover(
                           onTap: data.closePopup,
                           builder: (context, hovered) => Container(
-                            height: 36,
+                            height: isMobile ? 48 : 36,
                             decoration: BoxDecoration(color: hovered ? Color.lerp(t.accent, Colors.white, .1) : t.accent, borderRadius: BorderRadius.circular(99)),
                             child: Center(child: Text('OK', style: uiText(13, 600, const Color(0xFF0C0E10), line: 16), textScaler: TextScaler.noScaling)),
                           ),

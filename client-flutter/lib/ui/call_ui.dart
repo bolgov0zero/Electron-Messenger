@@ -1,4 +1,6 @@
 // Звонки в главном окне: кнопки в шапке переписки и панель идущего звонка над вкладками (btnsHtml и renderDock из calls.js).
+import 'mobile/ios.dart';
+import '../platform/mobile.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -32,7 +34,7 @@ List<Widget> callHeaderButtons(BuildContext context, AccountSession account, Cha
           builder: (context, hovered) => Container(
             height: 36,
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            decoration: BoxDecoration(color: _colors(t).ok, borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: _colors(t).ok, borderRadius: BorderRadius.circular(isMobile ? 18 : 12)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               const Ic(AppIcon.phone, size: 16, color: Colors.white),
               const SizedBox(width: 6),
@@ -44,8 +46,9 @@ List<Widget> callHeaderButtons(BuildContext context, AccountSession account, Cha
       const SizedBox(width: 2),
     ];
   }
-  Widget button(String key, String tip, AppIcon icon, bool video) =>
-      IconBtn(key: ValueKey(key), tooltip: tip, icon: (color) => Ic(icon, size: 18, color: color), onTap: () => calls.start(chat.id, video));
+  Widget button(String key, String tip, AppIcon icon, bool video) => isMobile
+      ? NavButton(icon, key: ValueKey(key), size: video ? 24 : 21, onTap: () => calls.start(chat.id, video))
+      : IconBtn(key: ValueKey(key), tooltip: tip, icon: (color) => Ic(icon, size: 18, color: color), onTap: () => calls.start(chat.id, video));
   return [
     if (calls.prefs['audio'] != false) ...[button('call-audio', 'Аудиозвонок', AppIcon.phone, false), const SizedBox(width: 2)],
     if (calls.prefs['video'] != false) ...[button('call-video', 'Видеозвонок', AppIcon.video, true), const SizedBox(width: 2)],

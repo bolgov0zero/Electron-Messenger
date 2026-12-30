@@ -3,6 +3,7 @@
 //   swiftc -O tool/make_fonts.swift -o /tmp/fonts
 //   /tmp/fonts ttf <папка> .../noto-emoji-*.woff2          — распаковать woff2 в ttf
 //   /tmp/fonts bitmap <ppem> <папка> .../noto-emoji-*.ttf  — растровый набор (sbix) для Windows
+//   /tmp/fonts ios <ppem> <папка> .../noto-emoji-*.ttf     — он же для iPhone (client-flutter/ios/emoji)
 //
 // Зачем: Flutter на Windows не читает woff2 и не рисует COLRv1 и OpenType-SVG; растровые sbix рисует.
 import CoreGraphics
@@ -140,8 +141,33 @@ func palettePNG(_ pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, 
     + chunk("PLTE", colors) + chunk("tRNS", alphas) + chunk("IDAT", Data(packed[..<Int(length)])) + chunk("IEND", Data())
 }
 
+/// Размеры значка из sbix CoreText берёт из контура глифа, а он пустой: Flutter на iPhone отводил под картинку
+/// нулевое место и не рисовал ничего. Здесь у каждого глифа с картинкой появляется контур из двух точек по углам
+/// картинки — сам он ничего не закрашивает.
+func boxes(_ tables: inout [String: Data], _ sizes: [Int: (width: Int, height: Int)], descent: Int, ppem: Int) {
+  let units = u16(tables["head"]!, 18)
+  let loca = tables["loca"]!, glyf = tables["glyf"]!, long = u16(tables["head"]!, 50) == 1
+  func at(_ g: Int) -> Int { long ? u32(loca, 4 * g) : 2 * u16(loca, 2 * g) }
+  var newGlyf = Data(), newLoca = Data()
+  for g in 0..<u16(tables["maxp"]!, 4) {
+    newLoca += be32(newGlyf.count)
+    if let size = sizes[g] {
+      let x = size.width * units / ppem, low = -descent * units / ppem, high = (size.height - descent) * units / ppem
+      newGlyf += be16(1) + be16(0) + be16(low) + be16(x) + be16(high) + be16(1) + be16(0) + Data([1, 1])
+      newGlyf += be16(0) + be16(x) + be16(low) + be16(high - low)
+    } else {
+      newGlyf += glyf.subdata(in: glyf.startIndex + at(g)..<glyf.startIndex + at(g + 1))
+    }
+    while newGlyf.count % 4 != 0 { newGlyf.append(0) }
+  }
+  newLoca += be32(newGlyf.count)
+  var head = tables["head"]!
+  head.replaceSubrange(head.startIndex + 50..<head.startIndex + 52, with: be16(1))
+  tables["head"] = head; tables["glyf"] = newGlyf; tables["loca"] = newLoca
+}
+
 /// COLR → sbix: картинки цветных глифов рисует CoreText
-func bitmap(_ path: String, ppem: Int, into dir: String) throws {
+func bitmap(_ path: String, ppem: Int, into dir: String, outlines: Bool = false) throws {
   let file = try Data(contentsOf: URL(fileURLWithPath: path))
   var tables: [String: Data] = [:]
   for i in 0..<u16(file, 4) {
@@ -162,6 +188,7 @@ func bitmap(_ path: String, ppem: Int, into dir: String) throws {
   let descent = Int(ceil(CTFontGetDescent(font)))
   let height = Int(ceil(CTFontGetAscent(font))) + descent
   var glyphData: [Data] = []
+  var sizes: [Int: (width: Int, height: Int)] = [:]
   for g in 0..<numGlyphs {
     guard bases.contains(g) else { glyphData.append(Data()); continue }
     var glyph = CGGlyph(g)
@@ -173,7 +200,9 @@ func bitmap(_ path: String, ppem: Int, into dir: String) throws {
     var position = CGPoint(x: 0, y: descent)
     CTFontDrawGlyphs(font, &glyph, &position, 1, ctx)
     let png = palettePNG(ctx.data!.assumingMemoryBound(to: UInt8.self), width: width, height: height, stride: ctx.bytesPerRow)
-    glyphData.append(be16(0) + be16(-descent) + "png ".data(using: .ascii)! + png)
+    // С контуром CoreText отсчитывает картинку от его нижнего края, без него — от базовой линии: спуск учитывается раз
+    glyphData.append(be16(0) + be16(outlines ? 0 : -descent) + "png ".data(using: .ascii)! + png)
+    sizes[g] = (width, height)
   }
   var strike = be16(ppem) + be16(72)
   var offset = 4 + 4 * (numGlyphs + 1)
@@ -182,6 +211,7 @@ func bitmap(_ path: String, ppem: Int, into dir: String) throws {
   for d in glyphData { strike += d }
   tables["sbix"] = be16(1) + be16(1) + be32(1) + be32(12) + strike
   tables["COLR"] = nil; tables["CPAL"] = nil
+  if outlines { boxes(&tables, sizes, descent: descent, ppem: ppem) }
   let name = URL(fileURLWithPath: path).lastPathComponent.replacingOccurrences(of: "emoji", with: "bitmap")
   try sfnt(tables).write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
   print(name, "глифов с картинкой", bases.count)
@@ -190,9 +220,9 @@ func bitmap(_ path: String, ppem: Int, into dir: String) throws {
 let args = Array(CommandLine.arguments.dropFirst())
 if args.count >= 3, args[0] == "ttf" {
   for path in args.dropFirst(2) { try unpack(path, into: args[1]) }
-} else if args.count >= 4, args[0] == "bitmap", let ppem = Int(args[1]) {
-  for path in args.dropFirst(3) { try bitmap(path, ppem: ppem, into: args[2]) }
+} else if args.count >= 4, args[0] == "bitmap" || args[0] == "ios", let ppem = Int(args[1]) {
+  for path in args.dropFirst(3) { try bitmap(path, ppem: ppem, into: args[2], outlines: args[0] == "ios") }
 } else {
-  print("запуск: ttf <папка> *.woff2 | bitmap <ppem> <папка> *.ttf")
+  print("запуск: ttf <папка> *.woff2 | bitmap|ios <ppem> <папка> *.ttf")
   exit(1)
 }

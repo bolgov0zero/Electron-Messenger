@@ -1,10 +1,14 @@
-// Значки из разметки нынешнего клиента (Lucide), контуры без изменений.
+// Значки клиента. Описаны контурами Lucide из разметки прежнего клиента; показываются залитыми: на компьютере —
+// набором CupertinoIcons ([glyphOf]), на iPhone — системными. Контур виден там, где залитого знака нет.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../mobile/native.dart';
+import '../mobile/symbols.dart';
+import 'filled.dart';
 import 'pixel_snap.dart';
 
 class AppIcon {
@@ -94,6 +98,7 @@ class AppIcon {
   static const userPlus = AppIcon('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/>');
   static const globe = AppIcon('<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>', stroke: 2.2);
   static const camera = AppIcon('<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>');
+  static const image = AppIcon('<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>');
   static const sidebarHide = AppIcon('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>');
   static const megaphone = AppIcon('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>');
   static const link = AppIcon('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>');
@@ -160,10 +165,30 @@ class Ic extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // iPhone: системный значок, чтобы всё в приложении было одного стиля с меню и панелями iOS
+    final name = nativeUi ? symbolOf(icon) : null;
+    final system = name == null ? null : symbolImage(name, size: size, color: color);
+    if (system != null) return SizedBox(width: size, height: height ?? size, child: system);
+    final glyph = nativeUi ? null : glyphOf(icon);
+    if (glyph != null) {
+      // Знак набора крупнее своей коробки: поля у него внутри кегля, а место в вёрстке остаётся прежним
+      return SizedBox(
+        width: size,
+        height: height ?? size,
+        child: OverflowBox(
+          minWidth: 0,
+          minHeight: 0,
+          maxWidth: double.infinity,
+          maxHeight: double.infinity,
+          child: Icon(glyph.$1, size: size * glyph.$2, color: color, applyTextScaling: false),
+        ),
+      );
+    }
+    final art = nativeUi ? icon : filledArt(icon);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     // На плотном экране вектор и так чёткий. На обычном рисуем сами: см. _RenderCrispIcon
-    if (dpr >= 2) return SvgPicture.string(icon.svg, width: size, height: height ?? size, colorFilter: ColorFilter.mode(color, BlendMode.srcIn));
-    return _CrispIcon(icon, Size(size, height ?? size), color, dpr);
+    if (dpr >= 2) return SvgPicture.string(art.svg, width: size, height: height ?? size, colorFilter: ColorFilter.mode(color, BlendMode.srcIn));
+    return _CrispIcon(art, Size(size, height ?? size), color, dpr);
   }
 }
 

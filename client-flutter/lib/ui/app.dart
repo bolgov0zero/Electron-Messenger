@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'mobile/mobile_home.dart';
+import '../platform/mobile.dart';
+import '../smoke.dart' show smokeInsets;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -30,8 +33,22 @@ class ChatApp extends StatefulWidget {
 class _ChatAppState extends State<ChatApp> {
   // Фокус окна: собеседники видят «в сети» или «отошёл»
   late final _lifecycle = AppLifecycleListener(
-    onStateChange: (state) => widget.accounts.focused = state == AppLifecycleState.resumed,
+    onStateChange: (state) {
+      widget.accounts.focused = state == AppLifecycleState.resumed;
+      // Телефон замораживает приложение в фоне: соединение после этого переоткрывается сразу
+      if (!isMobile) return;
+      if (state == AppLifecycleState.paused) _paused = DateTime.now();
+      if (state == AppLifecycleState.resumed && _paused != null) {
+        if (DateTime.now().difference(_paused!) > const Duration(seconds: 5)) {
+          for (final e in widget.accounts.entries) {
+            e.session.wake();
+          }
+        }
+        _paused = null;
+      }
+    },
   );
+  DateTime? _paused;
 
   // Сервер придерживает уведомления на телефон, пока человек за компьютером: говорим ему, когда тот отошёл
   static const _away = Duration(minutes: 3);
@@ -60,7 +77,8 @@ class _ChatAppState extends State<ChatApp> {
     _lifecycle;
     GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
     HardwareKeyboard.instance.addHandler(_key);
-    _idleCheck = Timer.periodic(const Duration(seconds: 30), (_) {
+    // «Отошёл от компьютера» на телефоне не бывает: свернули приложение — уже не смотрим
+    _idleCheck = isMobile ? null : Timer.periodic(const Duration(seconds: 30), (_) {
       if (!widget.accounts.idle && DateTime.now().difference(_touched) >= _away) widget.accounts.idle = true;
     });
     _window.setMethodCallHandler((call) async {
@@ -85,6 +103,8 @@ class _ChatAppState extends State<ChatApp> {
         fontFamilyFallback: [...uiFontFallback, ...emojiFamilies],
         splashFactory: NoSplash.splashFactory,
         textSelectionTheme: TextSelectionThemeData(selectionColor: t.accent.withAlpha(0x55)),
+        // Переходы и смахивание назад — как в iOS
+        platform: isMobile ? TargetPlatform.iOS : null,
       );
 
   @override
@@ -108,13 +128,32 @@ class _ChatAppState extends State<ChatApp> {
           final t = Tokens.of(context);
           // Масштаб 80 и 90 %: всё окно рисуется крупнее и ужимается, как zoom в браузере
           final scale = appearance.scale / 100;
-          final media = MediaQuery.of(context);
+          var media = MediaQuery.of(context);
+          // Проверка на компьютере: вырез сверху и полоска снизу, как у iPhone (CHAT_SMOKE_INSETS=59,34)
+          if (smokeInsets case final insets?) media = media.copyWith(padding: insets, viewPadding: insets);
+          // Отступы под часы, полоску и клавиатуру — в тех же ужатых точках, а картинки — в настоящих пикселях
+          final inner = scale == 1
+              ? media
+              : media.copyWith(
+                  size: media.size / scale,
+                  devicePixelRatio: media.devicePixelRatio * scale,
+                  padding: media.padding / scale,
+                  viewPadding: media.viewPadding / scale,
+                  viewInsets: media.viewInsets / scale);
           final scaled = scale == 1
-              ? child!
+              ? MediaQuery(data: media, child: child!)
               : FittedBox(
                   fit: BoxFit.fill,
-                  child: SizedBox.fromSize(size: media.size / scale, child: MediaQuery(data: media.copyWith(size: media.size / scale), child: child!)),
+                  child: SizedBox.fromSize(size: inner.size, child: MediaQuery(data: inner, child: child!)),
                 );
+          // Значки в строке состояния читаются на фоне своей темы
+          if (isMobile) {
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: t.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+              // Всплывающих подсказок на iPhone нет
+              child: AppearanceScope(child: TooltipVisibility(visible: false, child: scaled)),
+            );
+          }
           return AppearanceScope(child: Stack(children: [
             scaled,
             AnimatedPositioned(
@@ -157,18 +196,21 @@ class _ChatAppState extends State<ChatApp> {
         builder: (context, _) {
           final page = switch (e.session.phase) {
             Phase.loading => const SizedBox.shrink(),
-            Phase.signedOut => LoginPage(account: e.session),
-            Phase.passwordChange => PasswordPage(account: e.session),
-            Phase.signedIn => HomePage(account: e.session, accounts: widget.accounts),
+            Phase.signedOut => _padded(LoginPage(account: e.session)),
+            Phase.passwordChange => _padded(PasswordPage(account: e.session)),
+            Phase.signedIn => isMobile ? MobileHome(account: e.session, accounts: widget.accounts) : HomePage(account: e.session, accounts: widget.accounts),
           };
           if (!e.pending) return page;
           return Stack(children: [
             Positioned.fill(child: page),
-            Positioned(top: 14, right: 14, child: _CloseLogin(onTap: widget.accounts.cancelAdd)),
+            Positioned(top: 14 + (isMobile ? MediaQuery.paddingOf(context).top : 0), right: 14, child: _CloseLogin(onTap: widget.accounts.cancelAdd)),
           ]);
         },
       );
 }
+
+// Окна входа на телефоне не заходят под часы
+Widget _padded(Widget page) => isMobile ? Builder(builder: (context) => ColoredBox(color: Tokens.of(context).surf2, child: SafeArea(child: page))) : page;
 
 /// Крестик на окне входа новой записи: вернуться к прежней.
 class _CloseLogin extends StatelessWidget {

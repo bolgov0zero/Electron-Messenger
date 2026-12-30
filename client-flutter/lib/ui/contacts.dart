@@ -1,4 +1,6 @@
 // Вкладка «Контакты» (renderContactsList): люди по группам «Онлайн», «Отошёл», «Не в сети», внутри по имени.
+import 'mobile/ios.dart';
+import '../platform/mobile.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
@@ -123,9 +125,38 @@ class PersonRow extends StatelessWidget {
     final tag = person['tag'] as String?;
     final chip = workspaceChip(t, account, person);
     final avatar = PersonAvatar(account: account, person: person, dot: dot);
+    // Телефон: строка списка iOS; выбранное отмечает только кружок
+    if (isMobile) {
+      return GestureDetector(
+        onLongPressStart: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
+        child: Press(
+          onTap: onTap,
+          radius: BorderRadius.circular(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(children: [
+                onAvatar == null ? avatar : GestureDetector(onTap: onAvatar, child: avatar),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Line('${person['display_name'] ?? person['username'] ?? ''}', uiText(17, 400, t.text, line: 22)),
+                    if (tag != null && tag.isNotEmpty) Line(tag, uiText(13, 400, nameColor(avatarColorName(0, tag), t), line: 17)),
+                    if (chip != null) Padding(padding: const EdgeInsets.only(top: 2), child: chip),
+                  ]),
+                ),
+                if (trailing != null) ...[const SizedBox(width: 10), trailing!],
+              ]),
+            ),
+          ),
+        ),
+      );
+    }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onSecondaryTapDown: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
+      onLongPressStart: !isMobile || onMenu == null ? null : (d) => onMenu!(d.globalPosition),
       child: Hover(
         onTap: onTap,
         builder: (context, hovered) => Container(

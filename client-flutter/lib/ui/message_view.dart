@@ -1,4 +1,6 @@
 // Одно сообщение в ленте (renderMsgIRC и стили .irc-… / .msg-bubble). Размеры сняты с нынешнего клиента.
+import 'mobile/ios.dart';
+import '../platform/mobile.dart';
 import 'dart:math';
 
 import 'dart:async';
@@ -196,7 +198,9 @@ class _MessageRowState extends State<MessageRow> {
     final last = _lastDown;
     if (last != null && e.timeStamp - last < const Duration(milliseconds: 400) && (e.position - _lastAt).distance < 6) {
       _lastDown = null;
-      actions.reply(widget.message);
+      // Телефон: двойное нажатие ставит «сердце», а отвечают смахиванием
+      isMobile ? actions.react(widget.message.id, '❤️') : actions.reply(widget.message);
+      if (isMobile) bump();
     } else {
       _lastDown = e.timeStamp;
       _lastAt = e.position;
@@ -207,7 +211,17 @@ class _MessageRowState extends State<MessageRow> {
   Widget build(BuildContext context) {
     final message = widget.message, mine = widget.mine, tail = widget.tail, pending = widget.pending, account = widget.account;
     final avatarColumn = widget.group && !mine;
-    return Listener(
+    final actions = widget.actions;
+    final row = GestureDetector(
+      // Телефон: меню сообщения — долгим нажатием
+      onLongPress: !isMobile || actions == null || message.deleted
+          ? null
+          : () {
+              bump();
+              hideKeyboard();
+              actions.menu(message, null);
+            },
+      child: Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: _down,
       child: Padding(
@@ -266,7 +280,9 @@ class _MessageRowState extends State<MessageRow> {
           return pending == null ? column : Opacity(opacity: .6, child: column);
         }),
       ),
+    ),
     );
+    return !isMobile || actions == null || message.deleted || pending != null ? row : _SwipeReply(onReply: () => actions.reply(message), child: row);
   }
 }
 
@@ -419,7 +435,7 @@ class _Bubble extends StatelessWidget {
             right: 12,
             bottom: 4.3,
             child: Opacity(
-              opacity: hovered ? 1 : 0,
+              opacity: hovered || isMobile ? 1 : 0,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
                 decoration: BoxDecoration(color: mine ? t.accentFill : t.chip, borderRadius: BorderRadius.circular(8)),
@@ -1543,20 +1559,23 @@ class _RichTextState extends State<_RichText> {
       }
     }
     if (widget.reserve > 0) spans.add(WidgetSpan(child: SizedBox(width: widget.reserve, height: 1)));
+    final body = ExactLines(
+      line: widget.style.fontSize! * widget.style.height!,
+      child: Text.rich(
+        TextSpan(children: spans),
+        strutStyle: StrutStyle.fromTextStyle(widget.style, forceStrutHeight: true),
+        textScaler: TextScaler.noScaling,
+      ),
+    );
+    // На телефоне долгое нажатие — это меню сообщения; выделение мышью ему мешало бы
+    if (isMobile) return body;
     return Listener(
       onPointerDown: _pointer,
       child: SelectionArea(
         key: _area,
         onSelectionChanged: (content) => _select(content?.plainText),
         contextMenuBuilder: (context, state) => const SizedBox.shrink(),
-        child: ExactLines(
-          line: widget.style.fontSize! * widget.style.height!,
-          child: Text.rich(
-            TextSpan(children: spans),
-            strutStyle: StrutStyle.fromTextStyle(widget.style, forceStrutHeight: true),
-            textScaler: TextScaler.noScaling,
-          ),
-        ),
+        child: body,
       ),
     );
   }
@@ -1637,4 +1656,84 @@ class _PhotoTail extends CustomClipper<Path> {
 
   @override
   bool shouldReclip(_PhotoTail old) => old.mine != mine || old.radius != radius;
+}
+
+/// Телефон: смахнули сообщение влево — ответ на него.
+class _SwipeReply extends StatefulWidget {
+  const _SwipeReply({required this.onReply, required this.child});
+
+  final VoidCallback onReply;
+  final Widget child;
+
+  @override
+  State<_SwipeReply> createState() => _SwipeReplyState();
+}
+
+class _SwipeReplyState extends State<_SwipeReply> with SingleTickerProviderStateMixin {
+  static const _reach = 56.0;
+
+  late final _offset = AnimationController.unbounded(vsync: this, value: 0);
+  var _raw = 0.0;
+  var _armed = false;
+
+  @override
+  void dispose() {
+    _offset.dispose();
+    super.dispose();
+  }
+
+  void _drag(DragUpdateDetails details) {
+    _raw = (_raw + details.delta.dx).clamp(-160.0, 0.0);
+    // Дальше порога тянется туже
+    final x = -_raw <= _reach ? _raw : -(_reach + (-_raw - _reach) * .25);
+    _offset.value = x;
+    final armed = -_raw >= _reach;
+    if (armed != _armed) {
+      _armed = armed;
+      if (armed) bump();
+    }
+  }
+
+  void _release() {
+    if (_armed) widget.onReply();
+    _armed = false;
+    _raw = 0;
+    _offset.animateTo(0, duration: const Duration(milliseconds: 260), curve: const Cubic(.32, .72, 0, 1));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Tokens.of(context);
+    return GestureDetector(
+      onHorizontalDragUpdate: _drag,
+      onHorizontalDragEnd: (_) => _release(),
+      onHorizontalDragCancel: _release,
+      child: AnimatedBuilder(
+        animation: _offset,
+        child: widget.child,
+        builder: (context, child) {
+          // Строение строки во время жеста не меняется: иначе сообщение перестраивалось бы заново и жест обрывался
+          final x = _offset.value;
+          final share = (-x / _reach).clamp(0.0, 1.0);
+          return Stack(clipBehavior: Clip.none, fit: StackFit.passthrough, children: [
+            Positioned(
+              right: 12,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: Opacity(
+                  opacity: share,
+                  child: Transform.scale(
+                    scale: .5 + .5 * share,
+                    child: Container(width: 34, height: 34, decoration: BoxDecoration(color: t.chip, shape: BoxShape.circle), child: Center(child: Ic(AppIcon.reply, size: 18, color: t.accentInk))),
+                  ),
+                ),
+              ),
+            ),
+            KeyedSubtree(key: const ValueKey('message'), child: Transform.translate(offset: Offset(x, 0), child: child)),
+          ]);
+        },
+      ),
+    );
+  }
 }

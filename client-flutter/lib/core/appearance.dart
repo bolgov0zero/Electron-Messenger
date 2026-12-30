@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../platform/mobile.dart';
+
 enum ThemeChoice {
   system('Система'),
   light('Светлая'),
@@ -54,7 +56,8 @@ class Appearance extends ChangeNotifier {
       theme = ThemeChoice.values.asNameMap()[json['theme']] ?? theme;
       if (accents.containsKey(json['accent'])) accent = json['accent'] as String;
       if (const ['small', 'medium', 'large'].contains(json['textSize'])) textSize = json['textSize'] as String;
-      if (const [80, 90, 100].contains(json['scale'])) scale = json['scale'] as int;
+      // На телефоне интерфейс не масштабируется: там свои размеры
+      if (!isMobile && const [80, 90, 100].contains(json['scale'])) scale = json['scale'] as int;
       if (chatPatterns.containsKey(json['pattern'])) pattern = json['pattern'] as String;
       if (const [1, 2, 3].contains(json['patternLevel'])) patternLevel = json['patternLevel'] as int;
       hideSidebar = json['hideSidebar'] == true;
@@ -79,7 +82,7 @@ class Appearance extends ChangeNotifier {
   var topicsMotion = TopicsMotion.slide;
 
   /// Размер шрифта сообщений относительно обычного (--font-size 13, 14 и 16).
-  double get textFactor => (textSize == 'small' ? 13 : textSize == 'large' ? 16 : 14) / 14;
+  double get textFactor => (textSize == 'small' ? 13 : textSize == 'large' ? 16 : 14) / 14 * (isMobile ? 17 / 14.5 : 1);
 
   void change({ThemeChoice? theme, String? accent, String? textSize, int? scale, String? pattern, int? patternLevel, bool? hideSidebar, TopicsMotion? topicsMotion}) {
     this.theme = theme ?? this.theme;

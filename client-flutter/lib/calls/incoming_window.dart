@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../platform/mobile.dart';
 import 'dart:io';
 import 'dart:math';
 
@@ -199,7 +200,8 @@ class _IncomingCardState extends State<IncomingCard> with TickerProviderStateMix
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: colors.modalBg,
-        borderRadius: BorderRadius.circular(_opaque ? 0 : 22),
+        // Телефон: крупные углы, как у баннера входящего в iOS
+        borderRadius: BorderRadius.circular(_opaque ? 0 : (isMobile ? 34 : 22)),
         boxShadow: _opaque ? null : colors.cardShadow,
       ),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -323,9 +325,9 @@ class _IncomingCardState extends State<IncomingCard> with TickerProviderStateMix
             scale: down ? .95 : 1,
             duration: const Duration(milliseconds: 150),
             child: Container(
-              height: big ? 46 : 40,
+              height: isMobile ? 50 : (big ? 46 : 40),
               alignment: Alignment.center,
-              decoration: BoxDecoration(color: over ? hover : base, borderRadius: BorderRadius.circular(12)),
+              decoration: BoxDecoration(color: over ? hover : base, borderRadius: BorderRadius.circular(isMobile ? 25 : 12)),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 if (icon != null) ...[
                   Transform.rotate(angle: hang ? 135 * pi / 180 : 0, child: Ic(icon, size: 16, color: foreground ?? colors.text)),

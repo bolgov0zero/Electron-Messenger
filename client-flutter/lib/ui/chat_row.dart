@@ -1,4 +1,5 @@
 // Строка списка чатов (renderChatRow): высота 66, аватарка 48, имя 14.5/600, подпись 13.
+import '../platform/mobile.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/account_session.dart';
@@ -45,6 +46,7 @@ class ChatRow extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onSecondaryTapDown: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
+      onLongPressStart: !isMobile || onMenu == null ? null : (d) => onMenu!(d.globalPosition),
       child: Hover(
       onTap: onTap ?? () => account.openChat(chat.id),
       builder: (context, hovered) => Container(

@@ -1,6 +1,8 @@
 // Окно «Проверка устройств» (Настройки → Звонки): картинка с камеры, шкала микрофона и проверочный звук в динамик.
 // Микрофон идёт тем же путём, что и в звонке (WebRTC с теми же настройками), поэтому шкала показывает ровно то,
 // что услышал бы собеседник.
+import '../mobile/ios.dart';
+import '../../platform/mobile.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
@@ -160,6 +162,60 @@ class _DeviceCheckState extends State<DeviceCheck> {
             : _silent
                 ? ('С микрофона не идёт звук. Если шкала не двигается, когда вы говорите, выберите другой микрофон или выключите эхоподавление', t.danger)
                 : ('Скажите что-нибудь — шкала должна двигаться', t.muted);
+    final meter = ValueListenableBuilder(
+      valueListenable: _level,
+      builder: (context, level, _) {
+        // Шкала по громкости в децибелах: от −50 до 0
+        final lit = level <= 0 ? 0 : ((20 * log(level) / ln10 + 50) / 50 * _bars).round().clamp(0, _bars);
+        return Row(key: const ValueKey('mic-meter'), children: [
+          for (var i = 0; i < _bars; i++) ...[
+            if (i > 0) const SizedBox(width: 3),
+            Expanded(
+              child: Container(
+                key: i < lit ? ValueKey('bar-on-$i') : null,
+                height: 14,
+                decoration: BoxDecoration(color: i < lit ? t.accent : (isMobile ? t.text.withValues(alpha: .08) : t.surf2), borderRadius: BorderRadius.circular(3)),
+              ),
+            ),
+          ],
+        ]);
+      },
+    );
+    final preview = Container(
+      height: isMobile ? 240 : 168,
+      clipBehavior: Clip.antiAlias,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: isMobile ? t.text.withValues(alpha: .06) : t.surf2, borderRadius: BorderRadius.circular(isMobile ? 26 : 14)),
+      child: _picture ??
+          Text(
+            noCamera ? 'Камера не найдена' : (_cameraFailed ? 'Не удалось включить камеру' : 'Включаем камеру…'),
+            style: uiText(13, 400, t.muted, line: 17),
+            textScaler: TextScaler.noScaling,
+          ),
+    );
+    // Телефон: лист iOS — крестик, камера, шкала микрофона и проверка звука; устройства выбирает сама система
+    if (isMobile) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          SizedBox(
+            height: 52,
+            child: NavigationToolbar(
+              leading: Center(widthFactor: 1, child: NavButton(AppIcon.close, size: 20, onTap: () => Navigator.of(context).pop())),
+              middle: Text('Проверка устройств', style: uiText(17, 600, t.text, line: 22), textScaler: TextScaler.noScaling),
+            ),
+          ),
+          const SizedBox(height: 10),
+          preview,
+          const SizedBox(height: 22),
+          meter,
+          const SizedBox(height: 10),
+          Text(note, textAlign: TextAlign.center, style: uiText(15, 400, noteColor, line: 20), textScaler: TextScaler.noScaling),
+          const SizedBox(height: 22),
+          SettingsButton('Проверить звук', kind: ButtonKind.solid, wide: true, onTap: () => unawaited(widget.probe.play(_local?.devices['audioout']))),
+        ]),
+      );
+    }
     return Container(
       width: 420,
       constraints: BoxConstraints(maxHeight: window.height - 48),
@@ -181,42 +237,13 @@ class _DeviceCheckState extends State<DeviceCheck> {
             ),
           ]),
           const SizedBox(height: 10),
-          Container(
-            height: 168,
-            clipBehavior: Clip.antiAlias,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(color: t.surf2, borderRadius: BorderRadius.circular(14)),
-            child: _picture ??
-                Text(
-                  noCamera ? 'Камера не найдена' : (_cameraFailed ? 'Не удалось включить камеру' : 'Включаем камеру…'),
-                  style: uiText(13, 400, t.muted, line: 17),
-                  textScaler: TextScaler.noScaling,
-                ),
-          ),
+          preview,
           label('Камера'),
           _select('videoin', 'videoinput', 'Камера', () => unawaited(_show())),
           label('Микрофон'),
           _select('audioin', 'audioinput', 'Микрофон', () => unawaited(_listen())),
           const SizedBox(height: 9),
-          ValueListenableBuilder(
-            valueListenable: _level,
-            builder: (context, level, _) {
-              // Шкала по громкости в децибелах: от −50 до 0
-              final lit = level <= 0 ? 0 : ((20 * log(level) / ln10 + 50) / 50 * _bars).round().clamp(0, _bars);
-              return Row(key: const ValueKey('mic-meter'), children: [
-                for (var i = 0; i < _bars; i++) ...[
-                  if (i > 0) const SizedBox(width: 3),
-                  Expanded(
-                    child: Container(
-                      key: i < lit ? ValueKey('bar-on-$i') : null,
-                      height: 14,
-                      decoration: BoxDecoration(color: i < lit ? t.accent : t.surf2, borderRadius: BorderRadius.circular(3)),
-                    ),
-                  ),
-                ],
-              ]);
-            },
-          ),
+          meter,
           const SizedBox(height: 7),
           Text(note, style: uiText(12.5, 400, noteColor, line: 17), textScaler: TextScaler.noScaling),
           label('Динамик'),

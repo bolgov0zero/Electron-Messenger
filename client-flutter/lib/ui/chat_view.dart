@@ -1,5 +1,8 @@
 // Открытый чат: шапка, лента и поле ввода поверх неё (.chat-main), меню сообщения, закреплённые, переход
 // к сообщению и плавающая дата.
+import 'mobile/glass.dart';
+import 'mobile/ios.dart';
+import '../platform/mobile.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -66,7 +69,8 @@ class _Entry {
 }
 
 class _ChatViewState extends State<ChatView> {
-  static const _topPad = 88.0, _headerHeight = 68.0, _stuckTop = 96.0;
+  // На телефоне шапка ниже — как панель навигации iOS
+  static final _topPad = isMobile ? 64.0 : 88.0, _headerHeight = isMobile ? 52.0 : 68.0, _stuckTop = isMobile ? 76.0 : 96.0;
 
   final _scroll = ScrollController();
   final _composerKey = GlobalKey();
@@ -1054,6 +1058,12 @@ class _ChatViewState extends State<ChatView> {
             ? SecretBanner(key: _banner, account: account, chatId: chat.id)
             : (note != null && !note.soft ? LockedBar(note.text) : null);
     if (locked != null) {
+      if (isMobile) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+          child: Glass(radius: kCardRadius, opacity: .92, child: Padding(padding: const EdgeInsets.all(12), child: locked)),
+        );
+      }
       return Container(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
         decoration: BoxDecoration(color: t.sideBg, boxShadow: t.barShadowUp),
@@ -1087,10 +1097,14 @@ class _ChatViewState extends State<ChatView> {
     final older = entries.sublist(0, split);
     final newer = entries.sublist(split);
     // Справа, когда есть что прокручивать, клиент на Electron держит место под полосу прокрутки
-    final side = EdgeInsets.only(left: 28, right: _scrollable ? 33 : 28);
+    // На телефоне поля строк сообщений достаточно
+    final side = isMobile ? EdgeInsets.zero : EdgeInsets.only(left: 28, right: _scrollable ? 33 : 28);
     Widget item(_Entry e) => Padding(padding: const EdgeInsets.only(bottom: 4), child: e.widget);
 
-    return ColoredBox(
+    return GestureDetector(
+      // Нажатие мимо сообщения и поля убирает клавиатуру
+      onTap: isMobile ? hideKeyboard : null,
+      child: ColoredBox(
       color: t.chatBg,
       child: Stack(children: [
         // Узор лежит отдельным слоем под сообщениями: в картинке только прозрачность штриха, красит его тема
@@ -1106,10 +1120,12 @@ class _ChatViewState extends State<ChatView> {
             child: LayoutBuilder(
             builder: (context, constraints) => CustomScrollView(
               controller: _scroll,
+              // Телефон: потянули переписку вниз — клавиатура уезжает за пальцем
+              keyboardDismissBehavior: isMobile ? ScrollViewKeyboardDismissBehavior.onDrag : ScrollViewKeyboardDismissBehavior.manual,
               center: _center,
               anchor: (_topPad / constraints.maxHeight).clamp(0, 1),
               slivers: [
-                const SliverToBoxAdapter(child: SizedBox(height: _topPad)),
+                SliverToBoxAdapter(child: SizedBox(height: _topPad)),
                 SliverPadding(
                   padding: side,
                   sliver: SliverList.builder(itemCount: older.length, itemBuilder: (context, i) => item(older[older.length - 1 - i])),
@@ -1138,7 +1154,7 @@ class _ChatViewState extends State<ChatView> {
               ),
             ),
           ),
-        if (conversation.loading) const Positioned(left: 0, right: 0, top: _topPad, child: FeedSkeleton()),
+        if (conversation.loading) Positioned(left: 0, right: 0, top: _topPad, child: const FeedSkeleton()),
         if (!conversation.loading && entries.isEmpty)
           Center(
             child: conversation.error != null
@@ -1204,7 +1220,10 @@ class _ChatViewState extends State<ChatView> {
               searching: _searching,
               onSearch: widget.chat.secret ? null : _toggleSearch,
               onTitle: _openInfo(),
-              onMenu: widget.chat.type == 'room' ? null : (at) => showChatMenu(context, account, widget.chat, at),
+              onBack: isMobile ? () => unawaited(Navigator.of(context).maybePop()) : null,
+              onMenu: widget.chat.type == 'room'
+                  ? null
+                  : (at) => showChatMenu(context, account, widget.chat, at, onSearch: isMobile && !widget.chat.secret ? _toggleSearch : null),
             ),
         ),
         Positioned(
@@ -1229,7 +1248,12 @@ class _ChatViewState extends State<ChatView> {
           Positioned(
             right: 20,
             bottom: _composerHeight + 14 + 52,
-            child: Hover(
+            child: isMobile
+                ? GlassButton(
+                    onTap: () => unawaited(_nextMention()),
+                    child: SizedBox(width: 44, height: 44, child: Center(child: Text('@', style: uiText(19, 600, t.text, line: 22), textScaler: TextScaler.noScaling))),
+                  )
+                : Hover(
               onTap: () => unawaited(_nextMention()),
               builder: (context, hovered) => Container(
                 width: 44,
@@ -1252,6 +1276,9 @@ class _ChatViewState extends State<ChatView> {
               child: Hover(
               onTap: _toBottom,
               builder: (context, hovered) => Stack(clipBehavior: Clip.none, children: [
+                if (isMobile)
+                  GlassButton(onTap: _toBottom, child: SizedBox(width: 44, height: 44, child: Center(child: Ic(AppIcon.scrollDown, size: 20, color: t.text))))
+                else
                 Container(
                   width: 44,
                   height: 44,
@@ -1280,12 +1307,16 @@ class _ChatViewState extends State<ChatView> {
             ),
           ),
       ]),
+    ),
     );
   }
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.account, required this.chat, required this.searching, required this.typingElsewhere, required this.locked, this.onSearch, this.onMenu, this.onTitle});
+  const _Header({required this.account, required this.chat, required this.searching, required this.typingElsewhere, required this.locked, this.onSearch, this.onMenu, this.onTitle, this.onBack});
+
+  /// Телефон: назад к списку.
+  final VoidCallback? onBack;
 
   final ValueListenable<bool> typingElsewhere;
 
@@ -1340,16 +1371,86 @@ class _Header extends StatelessWidget {
     return subtitle;
   }
 
+  /// Шапка iOS 26: стеклянные кнопка назад, капсула с названием (нажатие — сведения) и действия.
+  /// Переписка видна под ними и растворяется к верхнему краю.
+  Widget _phone(BuildContext context, Tokens t, Widget subtitle) {
+    final me = account.userId;
+    final peer = chat.type == 'direct' && !chat.system ? (chat.peer(me)?['id'] as num?)?.toInt() : null;
+    final actions = <Widget>[
+      if (peer != null && account.needsContact(peer))
+        NavButton(AppIcon.userPlus, key: const ValueKey('add-contact'), onTap: () async {
+          final message = await account.addContactOf(peer);
+          if (context.mounted) showActionToast(context, message);
+        }),
+      ...callHeaderButtons(context, account, chat),
+      if (onSearch != null && onMenu == null) NavButton(AppIcon.search, key: const ValueKey('search-button'), size: 21, onTap: onSearch!),
+      if (onMenu != null) NavButton(AppIcon.more, key: const ValueKey('chat-menu'), size: 21, onTap: () => onMenu!(Offset.zero)),
+    ];
+    return DecoratedBox(
+      decoration: BoxDecoration(
+          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [t.chatBg, t.chatBg.withValues(alpha: 0)], stops: const [.3, 1])),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+        child: NavigationToolbar(
+          centerMiddle: true,
+          middleSpacing: 8,
+          leading: onBack == null ? null : Center(widthFactor: 1, child: _back(t)),
+          middle: GlassButton(
+            key: const ValueKey('chat-title'),
+            onTap: onTitle,
+            child: SizedBox(
+              height: 44,
+              child: Center(
+                widthFactor: 1,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
+                    Text(chat.title(me), maxLines: 1, overflow: TextOverflow.ellipsis, style: uiText(16, 600, t.text, line: 20), textScaler: TextScaler.noScaling),
+                    SizedBox(height: 15, child: FittedBox(fit: BoxFit.scaleDown, child: subtitle)),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+          trailing: actions.isEmpty ? null : Center(widthFactor: 1, child: GlassGroup(children: actions)),
+        ),
+      ),
+    );
+  }
+
+  /// Назад: круг из стекла, с числом непрочитанного в остальных чатах — капсула.
+  Widget _back(Tokens t) => ListenableBuilder(
+        listenable: account,
+        builder: (context, _) {
+          final others = account.unreadTotal - chat.unread;
+          return GlassButton(
+            onTap: onBack,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44, maxHeight: 44),
+              child: Padding(
+                padding: EdgeInsets.only(left: others > 0 ? 8 : 0, right: others > 0 ? 12 : 0),
+                child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Ic(AppIcon.back, size: 20, color: t.text),
+                  if (others > 0) Text(others > 99 ? '99+' : '$others', style: uiText(17, 500, t.text, line: 22), textScaler: TextScaler.noScaling),
+                ]),
+              ),
+            ),
+          );
+        },
+      );
+
   @override
   Widget build(BuildContext context) {
     final t = Tokens.of(context);
     final me = account.userId;
     final subtitle = ListenableBuilder(listenable: Listenable.merge([account.activity, typingElsewhere]), builder: (context, _) => _subtitle(t, me));
+    if (isMobile) return _phone(context, t, subtitle);
     return DecoratedBox(
       decoration: BoxDecoration(color: t.sideBg, boxShadow: t.headerShadow),
       child: Padding(
-        padding: const EdgeInsets.only(left: 17, right: 14),
+        padding: isMobile ? const EdgeInsets.only(left: 2, right: 6) : const EdgeInsets.only(left: 17, right: 14),
         child: Row(children: [
+          if (onBack != null) _back(t),
           Expanded(
             child: MouseRegion(
               cursor: onTitle == null ? MouseCursor.defer : SystemMouseCursors.click,
@@ -1358,8 +1459,8 @@ class _Header extends StatelessWidget {
                 behavior: HitTestBehavior.opaque,
                 onTap: onTitle,
                 child: Row(children: [
-                  Padding(padding: const EdgeInsets.only(top: 0), child: ChatAvatar(account: account, chat: chat, myId: me, size: 44, fontSize: 15)),
-                  const SizedBox(width: 24),
+                  Padding(padding: const EdgeInsets.only(top: 0), child: ChatAvatar(account: account, chat: chat, myId: me, size: isMobile ? 38 : 44, fontSize: isMobile ? 14 : 15)),
+                  SizedBox(width: isMobile ? 9 : 24),
                   Expanded(
                     child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(chat.title(me), maxLines: 1, overflow: TextOverflow.ellipsis, style: uiText(16, 700, t.text, line: 21), textScaler: TextScaler.noScaling),
@@ -1396,7 +1497,8 @@ class _Header extends StatelessWidget {
           // В секретном чате нет ни звонков, ни поиска: текст на сервере не индексируется
           ...callHeaderButtons(context, account, chat),
           // Открытый поиск подсвечен
-          if (onSearch != null) Hover(
+          // На телефоне, где есть меню «⋯», поиск стоит в нём
+          if (onSearch != null && !(isMobile && onMenu != null)) Hover(
             key: const ValueKey('search-button'),
             onTap: onSearch,
             builder: (context, hovered) => Container(

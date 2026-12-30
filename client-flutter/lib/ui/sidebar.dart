@@ -1,4 +1,6 @@
 // Боковая панель (#sidebar): шапка, поиск, фильтр, список чатов или темы комнаты, найденные сообщения и вкладки.
+import 'mobile/swipe_row.dart';
+import '../platform/mobile.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -41,7 +43,10 @@ enum ChatFilter {
 }
 
 class Sidebar extends StatefulWidget {
-  const Sidebar({super.key, required this.account, this.nav});
+  const Sidebar({super.key, required this.account, this.nav, this.onDrawer});
+
+  /// Телефон: открыть шторку пространств и папок.
+  final VoidCallback? onDrawer;
 
   final AccountSession account;
   /// Вкладки и разделы настроек; без них панель всегда показывает чаты.
@@ -170,7 +175,7 @@ class _SidebarState extends State<Sidebar> {
 
     final motion = appearance.topicsMotion;
     final unfold = motion == TopicsMotion.unfold;
-    Widget row(Chat c) => ChatRow(
+    Widget row(Chat c) => _swipe(c, ChatRow(
           key: _rows.putIfAbsent(c.id, GlobalKey.new),
           expanded: unfold && c.hasTopics ? account.activeRoom == c.id : null,
           account: account,
@@ -185,7 +190,7 @@ class _SidebarState extends State<Sidebar> {
                   account.openChat(c.id);
                 },
           onMenu: (at) => showChatMenu(context, account, c, at),
-        );
+        ));
     Widget note(String text) => Padding(
           key: const ValueKey('note'),
           padding: const EdgeInsets.all(20),
@@ -220,6 +225,9 @@ class _SidebarState extends State<Sidebar> {
       ],
     ];
   }
+
+  Widget _swipe(Chat chat, Widget row) =>
+      !isMobile ? row : SwipeRow(key: ValueKey('swipe-${chat.id}'), actions: () => chatSwipeActions(context, account, chat), child: row);
 
   // Строка найденного сообщения (renderSearchRow)
   Widget _result(Tokens t, int me, Map<String, dynamic> r) {
@@ -387,7 +395,7 @@ class _SidebarState extends State<Sidebar> {
     final room = account.activeRoom == null ? null : account.chats.where((c) => c.id == account.activeRoom).firstOrNull;
     final tab = widget.nav?.tab ?? SideTab.chats;
     return Padding(
-      padding: const EdgeInsets.only(right: 2),
+      padding: EdgeInsets.only(right: isMobile ? 0 : 2),
       child: Stack(fit: StackFit.expand, children: [
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _header(t),
@@ -465,6 +473,14 @@ class _SidebarState extends State<Sidebar> {
     final box = _menuKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
     final at = box.localToGlobal(Offset(box.size.width / 2, box.size.height + 6));
+    // На телефоне подсказок по наведению нет: то же меню с подписями
+    if (isMobile) {
+      return showPopupCard(context, Offset(at.dx - 200, at.dy), width: 230, [
+        PopupItem(Tokens.of(context).dark ? AppIcon.sun : AppIcon.moonFill, 'Сменить тему', () => appearance.change(theme: Tokens.of(context).dark ? ThemeChoice.light : ThemeChoice.navy)),
+        if (account.announcements.allowed) PopupItem(AppIcon.megaphone, 'Отправить объявление', () => announceDialog(context, account)),
+        if (account.announcements.callLinksAllowed) PopupItem(AppIcon.video, 'Ссылка на видеозвонок', () => callLinksDialog(context, account)),
+      ]);
+    }
     showHeadMenu(context, at, [
       HeadItem(AppIcon.sidebarHide, 'Скрыть панель', () => toggleSidebar(account)),
       HeadItem(Tokens.of(context).dark ? AppIcon.sun : AppIcon.moonFill, 'Сменить тему', () => appearance.change(theme: Tokens.of(context).dark ? ThemeChoice.light : ThemeChoice.navy)),
@@ -477,8 +493,12 @@ class _SidebarState extends State<Sidebar> {
   Widget _header(Tokens t) => SizedBox(
         height: 56,
         child: Padding(
-          padding: const EdgeInsets.only(left: 16, right: 14),
+          padding: EdgeInsets.only(left: widget.onDrawer == null ? 16 : 8, right: 14),
           child: Row(children: [
+            if (widget.onDrawer != null) ...[
+              IconBtn(key: const ValueKey('drawer'), icon: (_) => MobileDrawer.current(context, account), onTap: widget.onDrawer!),
+              const SizedBox(width: 6),
+            ],
             Text('ELECTRON', style: uiText(13, 700, t.text, line: 17, spacing: .9), textScaler: TextScaler.noScaling),
             const SizedBox(width: 6),
             Text('MESSENGER', style: uiText(13, 700, t.accentInk, line: 17, spacing: .9), textScaler: TextScaler.noScaling),

@@ -7,6 +7,8 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'app_shell.dart';
+
 typedef _PlayNative = Int32 Function(Pointer<Utf16> name, IntPtr module, Uint32 flags);
 typedef _Play = int Function(Pointer<Utf16> name, int module, int flags);
 
@@ -50,7 +52,9 @@ Future<void> playNotificationSound() async {
       file = File('${Directory.systemTemp.path}${Platform.pathSeparator}electron-messenger-tone.wav')..writeAsBytesSync(toneWav());
       _file = file;
     }
-    if (Platform.isWindows) {
+    if (Platform.isIOS) {
+      await shellCall('sound', {'path': file.path});
+    } else if (Platform.isWindows) {
       final play = DynamicLibrary.open('winmm.dll').lookupFunction<_PlayNative, _Play>('PlaySoundW');
       final name = file.path.toNativeUtf16();
       // SND_FILENAME | SND_ASYNC | SND_NODEFAULT; строка живёт, пока звук читает файл, — не освобождаем сразу
