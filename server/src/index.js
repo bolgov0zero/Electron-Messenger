@@ -52,7 +52,7 @@ app.use((req, res, next) => {
 });
 // Защитные заголовки страниц (админка, веб-клиент, мобильный клиент, страница гостя): их нельзя встроить в чужой сайт, а скрипты,
 // внешние адреса и подключения ограничены. Политика мягкая: inline-скрипты и стили разрешены, потому что клиенты на них построены
-const PAGE_PATH = /^\/(admin|chat|m|g|k)(\/|$)/;
+const PAGE_PATH = /^\/(admin|chat|m|g|k|notify)(\/|$)/;
 app.use(async (req, res, next) => {
   if (!PAGE_PATH.test(req.path)) return next();
   const host = String(req.headers.host || '').replace(/[^\w.:\-\[\]]/g, '');
@@ -60,7 +60,7 @@ app.use(async (req, res, next) => {
   // Превью ссылок (/lp), аватарки и вложения федерации сервер хранит у себя, поэтому внешних адресов больше не нужно
   const isAdmin = /^\/admin(\/|$)/.test(req.path);
   // Скрипты админки, веб-клиента, мобильной версии и страницы гостя без встроенного кода
-  const noInlineScripts = isAdmin || /^\/(chat|g|k|m)(\/|$)/.test(req.path);
+  const noInlineScripts = isAdmin || /^\/(chat|g|k|m|notify)(\/|$)/.test(req.path);
   const imgSrc = isAdmin ? "img-src 'self' data: blob:" : "img-src 'self' data: blob: https://*.klipy.com";
   const mediaSrc = isAdmin ? "media-src 'self' blob:" : "media-src 'self' data: blob: https://*.klipy.com";
   res.setHeader('X-Frame-Options', 'DENY');
@@ -186,6 +186,19 @@ app.get(['/m', '/m/', '/m/index.html'], (req, res) => {
   }
 });
 app.use('/m', express.static(path.join(__dirname, 'public/m')));
+// /notify — мост для приложения на iPhone: уведомления принимает страница с экрана «Домой», нажатие открывает приложение
+app.get('/notify', withSlash('/notify'));
+app.get(['/notify/', '/notify/index.html'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  try {
+    const html = fs.readFileSync(path.join(__dirname, 'public/notify/index.html'), 'utf8').replace(/\?v=[\w.\-]+/g, '?v=' + serverVersion());
+    res.type('html').send(html);
+  } catch {
+    res.status(404).end();
+  }
+});
+app.use('/notify', express.static(path.join(__dirname, 'public/notify')));
 // /beta убрана (клиент перенесён в /m): адреса и копии на экране «Домой» ведут на /m/
 app.get(['/beta', '/beta/*'], (req, res) => res.redirect(301, '/m/' + (req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '')));
 // Файлы модулей (наборы, которые клиенты скачивают). Клиенты добавляют ?v=<версия набора>, поэтому кэшировать можно надолго

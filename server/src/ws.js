@@ -337,6 +337,7 @@ async function finishMessage(msgId, chat_id, senderId, clientId, exceptDk = null
       title: chatTitle,
       body: chat?.is_secret ? 'Новое сообщение' : (String(msg.text || '').replace(/\|\|(?! )([^|\n]*[^|\n ])\|\|/g, (m, t) => maskSecret(t)) || (msg.attachment ? (msg.attachment.gif ? 'GIF' : msg.attachment.voice ? '🎤 Голосовое сообщение' : msg.attachment.more?.length ? `📎 Вложений: ${msg.attachment.more.length + 1}` : '🖼 Изображение') : '')),
       chatId: chat_id,
+      msgId,
       unread,
     });
     });

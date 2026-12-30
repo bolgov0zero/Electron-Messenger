@@ -4128,6 +4128,10 @@ async function renderPush() {
 
 const PS_SC = { google: 'var(--dv-c2)', apple: 'var(--dv-c4)', mozilla: 'var(--dv-c3)', microsoft: 'var(--dv-c1)', other: 'var(--dv-c5)' };
 const psChip = k => `<span class="pg-mini" style="background:color-mix(in srgb,${PS_SC[k]} 16%,transparent);color:${PS_SC[k]}">${PS_SVC[k][0]}</span>`;
+// Откуда подписка: страница /notify (приложение на iPhone) или веб-версия /m/
+const PS_KIND = { notify: ['/notify', 'var(--c-primary)', 'Приложение на iPhone: уведомления через страницу /notify'], m: ['/m/', 'var(--dv-c1)', 'Веб-версия /m/'] };
+const psKind = k => { const [label, color, title] = PS_KIND[k] || PS_KIND.m; return `<span class="pg-mini" title="${title}" style="background:color-mix(in srgb,${color} 16%,transparent);color:${color};font-weight:700">${label}</span>`; };
+const psMatch = (s, filter) => filter === 'all' || (filter.startsWith('kind:') ? s.kind === filter.slice(5) : s.svc === filter);
 // Одна запись на человека: у него может быть несколько устройств
 function psPeople() {
   const m = new Map();
@@ -4142,8 +4146,9 @@ function psRender() {
   const page = document.getElementById('page-body');
   const q = PS.q.trim().toLowerCase();
   const ppl = psPeople();
-  const rows = ppl.filter(p => PS.filter === 'all' || p.subs.some(s => s.svc === PS.filter))
-    .filter(p => !q || [p.name, p.username, ...p.subs.map(s => s.host)].some(x => (x || '').toLowerCase().includes(q)));
+  const rows = ppl.filter(p => p.subs.some(s => psMatch(s, PS.filter)))
+    .filter(p => !q || [p.name, p.username, ...p.subs.map(s => s.host), ...p.subs.map(s => PS_KIND[s.kind]?.[0])].some(x => (x || '').toLowerCase().includes(q)));
+  const kinds = Object.keys(PS_KIND).filter(k => PS.subs.some(s => s.kind === k));
   const people = allUsersCache.filter(u => !u.banned && !u.is_service);
   const withPush = new Set(PS.subs.map(s => s.user_id));
   const without = people.filter(u => !withPush.has(u.id));
@@ -4156,25 +4161,25 @@ function psRender() {
     page.innerHTML = `<div class="ub" id="ps-page">
       <div class="ub-tiles">
         <div class="ub-tile static"><div class="ub-lbl">Подписок</div><div class="ub-big">${PS.subs.length}<small>${uxPlural(PS.subs.length, 'устройство', 'устройства', 'устройств')}</small></div>
-          ${services.length ? `<div class="ub-stack">${services.map(k => `<i style="flex:${PS.subs.filter(s => s.svc === k).length};background:${PS_SC[k]}"></i>`).join('')}</div><div class="ub-leg">${services.map(k => `<span><i style="background:${PS_SC[k]}"></i>${PS_SVC[k][0]} <b>${PS.subs.filter(s => s.svc === k).length}</b></span>`).join('')}</div>` : '<div class="ub-sub" style="margin-top:6px">подписок пока нет</div>'}</div>
+          ${services.length ? `<div class="ub-stack">${services.map(k => `<i style="flex:${PS.subs.filter(s => s.svc === k).length};background:${PS_SC[k]}"></i>`).join('')}</div><div class="ub-leg">${services.map(k => `<span><i style="background:${PS_SC[k]}"></i>${PS_SVC[k][0]} <b>${PS.subs.filter(s => s.svc === k).length}</b></span>`).join('')}</div><div class="ub-leg">${kinds.map(k => `<span><i style="background:${PS_KIND[k][1]}"></i>${PS_KIND[k][0]} <b>${PS.subs.filter(s => s.kind === k).length}</b></span>`).join('')}</div>` : '<div class="ub-sub" style="margin-top:6px">подписок пока нет</div>'}</div>
         <div class="ub-tile static"><div class="ub-lbl">Уведомления включены</div><div class="ub-big">${withPush.size}<small>из ${people.length}</small></div><div class="ub-sub">охват ${cover}%</div><div class="ub-meter"><i style="width:${cover}%;background:var(--c-primary)"></i></div></div>
         <div class="ub-tile static"><div class="ub-lbl">Не включили</div><div class="ub-big">${without.length}<small>${uxPlural(without.length, 'человек', 'человека', 'человек')}</small></div><div class="ub-sub" style="white-space:normal">${without.length ? `${esc(shown)}. Они узнают о сообщениях, только открыв чат.` : 'Уведомления включили все'}</div></div>
         <div class="ub-tile static" style="display:flex;flex-direction:column;justify-content:space-between"><div><div class="ub-lbl">Проверка доставки</div><div class="ub-sub" style="margin-top:6px">Тестовое уведомление уйдёт на все устройства. Видно, куда дошло, а куда нет.</div></div>
           <button class="btn ux-solid btn-sm" style="align-self:flex-start;margin-top:10px" ${PS.subs.length ? '' : 'disabled'} data-on-click="psTest" data-a-click="${esc(JSON.stringify([PS.subs.map(s => s.id)]))}">${PS_BELL}Проверить всех</button></div>
       </div>
       <div class="ub-head"><h3>Подписки <span>${rows.length}</span></h3>
-        <div class="ub-sort" role="group" aria-label="Фильтр">${[['all', 'Все', ppl.length], ...services.map(k => [k, PS_SVC[k][0], ppl.filter(p => p.subs.some(s => s.svc === k)).length])].map(flt).join('')}</div>
+        <div class="ub-sort" role="group" aria-label="Фильтр">${[['all', 'Все', ppl.length], ...kinds.map(k => [`kind:${k}`, PS_KIND[k][0], ppl.filter(p => p.subs.some(s => s.kind === k)).length]), ...services.map(k => [k, PS_SVC[k][0], ppl.filter(p => p.subs.some(s => s.svc === k)).length])].map(flt).join('')}</div>
         ${uxSearch('ps-q', PS.q, 'Человек или сервис', 'psSearch')}</div>
       <div class="ub-rows">${rows.map(p => {
-        const open = PS.open.has(p.user_id), svcs = [...new Set(p.subs.map(s => s.svc))], since = Math.min(...p.subs.map(s => s.created_at || 0)), ids = p.subs.map(s => s.id);
+        const open = PS.open.has(p.user_id), svcs = [...new Set(p.subs.map(s => s.svc))], mine = [...new Set(p.subs.map(s => s.kind))], since = Math.min(...p.subs.map(s => s.created_at || 0)), ids = p.subs.map(s => s.id);
         return `<div class="rb-row"><div class="pg-top" style="grid-template-columns:22px minmax(0,1.5fr) minmax(0,1.3fr) minmax(0,.8fr) 150px" data-on-click="psTog" data-a-click="${esc(JSON.stringify(["__event", p.user_id]))}">
           <button class="rb-cv" aria-expanded="${open}" aria-label="Развернуть: ${esc(p.name)}">${UX_I.chev}</button>
           <div class="rb-name">${avHtml(p.name, 36, 10, p.user_id, false, true)}<div style="min-width:0"><div class="rb-nl"><b>${esc(p.name)}</b></div><div class="ux-login">@${esc(p.username)}</div></div></div>
-          <div class="pg-h2" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="rb-meta" style="margin-right:2px">${p.subs.length} ${uxPlural(p.subs.length, 'устройство', 'устройства', 'устройств')}</span>${svcs.map(psChip).join('')}</div>
+          <div class="pg-h2" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="rb-meta" style="margin-right:2px">${p.subs.length} ${uxPlural(p.subs.length, 'устройство', 'устройства', 'устройств')}</span>${mine.map(psKind).join('')}${svcs.map(psChip).join('')}</div>
           <div class="pg-h1 rb-meta">с ${esc(uaSeen(since))}</div>
           <div class="ux-actions"><button class="btn btn-ghost btn-sm" title="Тестовое уведомление на все устройства человека" data-on-click="__h58" data-a-click="${esc(JSON.stringify([ids]))}">${PS_BELL}Проверить</button>
             <button class="ux-ibtn" aria-label="Ещё действия: ${esc(p.name)}" aria-haspopup="menu" aria-expanded="false" data-on-click="__h59" data-a-click="${esc(JSON.stringify([p.user_id]))}">${UX_I.more}</button></div></div>
-        ${open ? `<div class="pg-exp${PS.fresh === p.user_id ? ' fresh' : ''}" style="grid-template-columns:minmax(0,1fr)"><div><h4>Устройства</h4><div style="display:flex;flex-direction:column;gap:8px">${p.subs.map(s => `<div class="pg-dev">${psChip(s.svc)}<span class="h">${esc(s.host || '—')}</span><span class="rb-meta">подписан ${esc(uaSeen(s.created_at))}</span>
+        ${open ? `<div class="pg-exp${PS.fresh === p.user_id ? ' fresh' : ''}" style="grid-template-columns:minmax(0,1fr)"><div><h4>Устройства</h4><div style="display:flex;flex-direction:column;gap:8px">${p.subs.map(s => `<div class="pg-dev">${psKind(s.kind)}${psChip(s.svc)}<span class="h">${esc(s.host || '—')}</span><span class="rb-meta">подписан ${esc(uaSeen(s.created_at))}${s.muted ? ' · молчит: заменено /notify' : ''}</span>
           <div class="ux-actions"><button class="btn btn-ghost btn-sm" data-on-click="psTest" data-a-click="${esc(JSON.stringify([[s.id]]))}">${PS_BELL}Проверить</button><button class="ux-ibtn" aria-label="Удалить подписку" title="Удалить подписку" data-on-click="psDelete" data-a-click="${esc(JSON.stringify([[s.id]]))}">${UX_I.trash}</button></div></div>`).join('')}</div></div></div>` : ''}</div>`;
       }).join('') || `<div class="ub-empty">${PS.subs.length ? 'Ничего не нашли. Проверьте запрос или фильтр.' : 'Подписок пока нет'}</div>`}</div></div>`;
   });
@@ -4217,7 +4222,7 @@ function psDelete(ids) {
   const list = PS.subs.filter(s => ids.includes(s.id));
   if (!list.length) return;
   confirm(list.length > 1 ? `Удалить подписки · ${list.length}` : 'Удалить подписку?',
-    `${esc([...new Set(list.map(s => s.display_name || s.username))].join(', '))}\n\nНа эти устройства перестанут приходить уведомления, пока человек не включит их снова.`,
+    `${esc([...new Set(list.map(s => s.display_name || s.username))].join(', '))}\n\nНа эти устройства перестанут приходить уведомления, пока человек не включит их снова.${list.some(s => s.kind === 'notify') ? ' Страницу /notify придётся привязать заново кодом из приложения.' : ''}`,
     async () => {
       await Promise.all(list.map(s => api('DELETE', `/api/push/subscriptions/${s.id}`)));
       toast(list.length > 1 ? `Удалено подписок: ${list.length}` : 'Подписка удалена', 'success');

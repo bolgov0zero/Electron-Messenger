@@ -209,6 +209,25 @@ db.exec(`
   );
 `);
 tryAlter('ALTER TABLE push_subscriptions ADD COLUMN app_url TEXT');   // адрес приложения (/m/) для декларативных пушей
+// Страница /notify (routes/push.js). Та же схема для PostgreSQL — migrations/pg/026_notify_links.sql
+db.exec(`
+  CREATE TABLE IF NOT EXISTS notify_codes (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    dk INTEGER NOT NULL,
+    code_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS notify_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    dk INTEGER NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    replace_web INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_notify_links_user ON notify_links(user_id);
+`);
+tryAlter('ALTER TABLE push_subscriptions ADD COLUMN notify_id INTEGER');   // подписка страницы /notify
 tryAlter('ALTER TABLE messages ADD COLUMN edited_at INTEGER');
 tryAlter('ALTER TABLE messages ADD COLUMN deleted INTEGER DEFAULT 0');
 tryAlter('ALTER TABLE chat_members ADD COLUMN hidden_at INTEGER');

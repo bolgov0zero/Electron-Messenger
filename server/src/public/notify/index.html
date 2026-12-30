@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Уведомления</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Уведомления">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f3f0eb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#10161d" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="/notify/manifest.json">
+<link rel="apple-touch-icon" href="/notify/icons/apple-touch-icon.png?v=1">
+<link rel="stylesheet" href="/notify/notify.css?v=1">
+</head>
+<body>
+
+<main data-screen="install" hidden>
+  <img class="appicon" src="/notify/icons/icon-192.png" alt="">
+  <h1 class="center">Уведомления</h1>
+  <p class="sub center">Добавьте страницу на экран «Домой» — без этого iPhone не разрешит уведомления.</p>
+  <ol class="card steps">
+    <li><b>Нажмите «Поделиться»</b><small>значок со стрелкой вверх в Safari</small></li>
+    <li><b>Выберите «На экран „Домой“»</b></li>
+    <li><b>Откройте значок с экрана «Домой»</b><small>и введите код из приложения</small></li>
+  </ol>
+  <button class="link" id="stay" hidden>Продолжить в этой вкладке</button>
+</main>
+
+<main data-screen="link" hidden>
+  <h1>Привязка</h1>
+  <p class="sub">Введите код из приложения: «Настройки → Основные → Уведомления на этом iPhone».</p>
+  <form id="link-form">
+    <input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" placeholder="••••••" aria-label="Код из приложения">
+    <label class="card row">
+      <span class="grow">Только через эту страницу<small>веб-версия /m/ перестанет присылать уведомления на ваши устройства Apple</small></span>
+      <input type="checkbox" id="replace" class="switch" checked>
+    </label>
+    <p class="error" id="link-error" role="alert"></p>
+    <button class="cta" id="link-go" disabled>Привязать</button>
+  </form>
+  <p class="hint center">Страница получит право только на уведомления: переписка в ней не видна.</p>
+</main>
+
+<main data-screen="permission" hidden>
+  <img class="appicon" src="/notify/icons/icon-192.png" alt="">
+  <h1 class="center">Остался один шаг</h1>
+  <p class="sub center" id="perm-text">Разрешите уведомления, чтобы узнавать о сообщениях и звонках, когда приложение закрыто.</p>
+  <p class="error center" id="perm-error" role="alert"></p>
+  <div class="spacer"></div>
+  <button class="cta" id="allow">Разрешить уведомления</button>
+</main>
+
+<main data-screen="ready" hidden>
+  <div class="ok" aria-hidden="true">✓</div>
+  <h1 class="center">Уведомления включены</h1>
+  <p class="sub center">Эту страницу можно не открывать: она сработает сама.</p>
+  <div class="card">
+    <div class="row"><span class="grow">Учётная запись</span><span class="val" id="who"></span></div>
+    <div class="row"><span class="grow">Сервер</span><span class="val" id="where"></span></div>
+    <button class="row act" id="test">Прислать проверочное</button>
+    <button class="row act" id="test-direct">Проверить переход прямо из уведомления</button>
+  </div>
+  <p class="hint" id="test-note">Текст сообщений и тихие часы настраиваются в приложении.</p>
+  <div class="card"><button class="row danger" id="unlink">Отвязать это устройство</button></div>
+</main>
+
+<main data-screen="open" hidden>
+  <div class="spacer"></div>
+  <img class="appicon" src="/notify/icons/icon-192.png" alt="">
+  <h1 class="center">Открываю приложение…</h1>
+  <div class="spacer"></div>
+  <a class="cta" id="open-app">Открыть в приложении</a>
+  <p class="hint center">Приложения нет на этом iPhone? Установите ipa и повторите.</p>
+  <button class="link" id="to-settings">Настройки уведомлений</button>
+</main>
+
+<main data-screen="message" hidden>
+  <img class="appicon" src="/notify/icons/icon-192.png" alt="">
+  <h1 class="center" id="message-title"></h1>
+  <p class="sub center" id="message-text"></p>
+  <button class="cta gray" id="retry">Повторить</button>
+</main>
+
+<script src="/notify/notify.js?v=1"></script>
+</body>
+</html>
