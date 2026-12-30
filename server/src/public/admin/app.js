@@ -5385,6 +5385,8 @@ function spCallsPeers() {
   for (const p of c.access || []) out.set(p.instance_id, { ...(out.get(p.instance_id) || p), they: p.allowed });
   return [...out.values()];
 }
+// Свой сервер звонков: none — не задан; lan — задан, но адрес ws:// и чужим не годится; own — можно открыть другим серверам
+const spCallsOwn = () => { const cfg = SP.calls.cfg; return !cfg?.ready ? 'none' : /^wss:/i.test(cfg.url) || cfg.public ? 'own' : 'lan'; };
 function spCallsStatus(peers) {
   const c = SP.calls, cfg = c.cfg, busy = !!c.busy;
   if (!spHit('Звонки', 'включить выключить проверить подключение статус работают livekit')) return '';
@@ -5392,27 +5394,35 @@ function spCallsStatus(peers) {
   const title = !cfg ? '…' : guest ? 'Включены без своего сервера звонков' : on ? 'Звонки работают' : fresh ? 'Звонки не настроены' : 'Звонки выключены';
   const host = (cfg?.url || '').replace(/^wss?:\/\//i, '');
   const sub = c.err ? `<span class="w">${esc(c.err)}</span>` : c.ok ? `<span class="ok">${esc(c.ok)}</span>`
-    : guest ? 'Свои люди друг другу не звонят: только на серверы, разрешившие вам свой'
+    : guest ? 'Свои люди напрямую друг другу не звонят: только на серверы, разрешившие вам свой'
       : fresh ? 'Нужен сервер звонков: через него идут звук и видео' : esc(host || 'Сервер звонков не задан');
   const n = peers.length, weCount = cfg?.public ? peers.filter(p => p.we).length : 0, theyCount = peers.filter(p => p.they === true).length;
   const tile = (head, text, cls = '') => `<div><b class="${cls}">${head}</b><span>${text}</span></div>`;
-  const tiles = fresh ? '' : `<div class="sc-sum">${tile(on && !guest ? 'Свои люди звонят' : 'Свои люди не звонят', 'внутри вашего сервера', on && !guest ? 'ok' : 'w')}${n ? tile(`Пускаете к себе: ${weCount} из ${n}`, 'серверов федерации') + tile(`Вас пускают: ${theyCount} из ${n}`, 'на их серверы звонков') : tile('Других серверов нет', 'федерация не подключена')}</div>`;
+  const tiles = fresh ? '' : `<div class="sc-sum">${tile(on && !guest ? 'Свои люди звонят' : 'Свои люди не звонят', 'внутри вашего сервера', on && !guest ? 'ok' : 'w')}${!n ? tile('Других серверов нет', 'федерация не подключена') : (cfg?.ready ? tile(`Пускаете к себе: ${weCount} из ${n}`, 'серверов федерации') : '') + tile(`Вас пускают: ${theyCount} из ${n}`, cfg?.ready ? 'на их серверы звонков' : 'с этими серверами можно звонить')}</div>`;
   const setup = !fresh ? '' : `<div class="sc-choices"><button type="button" class="sc-choice" data-on-click="lkiOpen"><b>Поставить сервер звонков</b><span>На отдельный Linux-сервер по SSH. Адрес и ключи подставятся сами</span></button><button type="button" class="sc-choice" data-on-click="lkqOpen" data-a-click='["conn"]'><b>У меня уже есть</b><span>Вставить адрес, ключ и секрет</span></button></div>`;
   return `<div class="sc-card"><div class="sc-status"><i class="sc-dot ${on && !guest ? '' : 'w'}"></i><div class="sc-st"><b>${title}</b><span>${sub}</span></div>${cfg?.ready ? `<button type="button" class="btn btn-ghost btn-sm" ${busy ? 'disabled' : ''} data-on-click="spCallsTest">${c.busy === 'test' ? '<span class="st-spin"></span>' : ''}Проверить</button>` : ''}<button type="button" class="lkq-sw" role="switch" aria-checked="${on}" aria-label="Звонки" title="Пока звонки выключены, кнопок звонка у людей нет, а идущие звонки завершаются" ${busy || !cfg ? 'disabled' : ''} data-on-click="spCallsOn" data-a-click='[${!on}]'></button></div>${setup}${tiles}</div>`;
 }
 function spCallsTable(peers) {
   if (!spHit('Серверы федерации', 'пускаем пускает разрешить звонки соседи через общее пространство')) return '';
   if (!peers.length) return SP.calls.fed ? '<p class="sc-note">Серверов федерации нет. Они подключаются в разделе «Федерации».</p>' : '';
-  const pub = !!SP.calls.cfg?.public;
-  const rows = peers.map(p => {
+  const own = spCallsOwn(), none = own === 'none', pub = !!SP.calls.cfg?.public;
+  const who = p => {
     const how = p.far ? (p.via ? `связь через «${p.via}», общее пространство` : 'связь через общее пространство') : 'соединён напрямую';
-    const they = p.they === true ? '<span class="sp-stat ok">да</span>' : `<span class="sc-tag">${p.they === false ? 'нет' : p.online ? 'нет ответа' : '—'}</span>`;
-    return `<tr><td><b>${esc(p.name || p.instance_id)}</b><small>${esc(how)}${p.online ? '' : ' · нет связи'}</small></td>
+    return `<td><b>${esc(p.name || p.instance_id)}</b><small>${esc(how)}${p.online ? '' : ' · нет связи'}</small></td>`;
+  };
+  const unknown = p => `<span class="sc-tag">${p.online ? 'нет ответа' : '—'}</span>`;
+  // Своего сервера звонков нет: пускать некуда, и важно одно — с кем звонки вообще получатся
+  if (none) {
+    const rows = peers.map(p => `<tr>${who(p)}<td class="c">${p.they === true ? '<span class="sp-stat ok">работают</span>' : p.they === false ? '<span class="sc-tag">не работают</span>' : unknown(p)}</td></tr>`).join('');
+    return `<div class="sc-wide"><table class="sc-table"><tr><th>Сервер</th><th class="c">Звонки с ним</th></tr>${rows}</table></div>
+      <p class="sc-note">Разговор идёт на сервере звонков той стороны. Где «не работают», попросите администратора того сервера включить у вас «Пускаем к себе».</p>`;
+  }
+  const rows = peers.map(p => `<tr>${who(p)}
       <td class="c"><button type="button" class="lkq-sw" role="switch" aria-checked="${pub && p.we}" aria-label="Пускать к себе: ${esc(p.name || p.instance_id)}" ${pub ? '' : 'disabled'} data-on-click="spCallsAllow" data-a-click="${esc(JSON.stringify([p.instance_id, !p.we]))}"></button></td>
-      <td class="c">${they}</td></tr>`;
-  }).join('');
+      <td class="c">${p.they === true ? '<span class="sp-stat ok">да</span>' : p.they === false ? '<span class="sc-tag">нет</span>' : unknown(p)}</td></tr>`).join('');
+  const why = pub ? '' : own === 'lan' ? ' Переключатели неактивны: у вашего сервера звонков адрес ws://, а другим серверам нужен wss:// с доменом.' : ' Переключатели неактивны, пока выключено «Мой сервер звонков виден из интернета».';
   return `<div class="sc-wide"><table class="sc-table"><tr><th>Сервер</th><th class="c">Пускаем к себе</th><th class="c">Пускает нас${spHintBtn('theirs')}</th></tr>${rows}</table></div>
-    <p class="sc-note">«Пускаем к себе» — их люди входят в разговоры на вашем сервере звонков. «Пускает нас» решает администратор того сервера.${pub ? '' : ' Чтобы пускать к себе, включите «Мой сервер звонков виден из интернета».'}</p>`;
+    <p class="sc-note">«Пускаем к себе» — их люди входят в разговоры на вашем сервере звонков. «Пускает нас» решает администратор того сервера.${why}</p>`;
 }
 function spCalls() {
   const c = SP.calls, cfg = c.cfg, busy = !!c.busy, url = cfg?.url || '';
@@ -5430,8 +5440,9 @@ function spCalls() {
       /^wss:/i.test(url) ? spLk('Сертификат', certV, 'lkqOpen', 'cert', 'cert', 'сертификат самоподписанный отпечаток wss tls', spLkI(SPI.shield)) : '',
       spLk('Порты для файрвола', '', 'lkpOpen', '', 'ports', 'порты файрвол firewall открыть 7880 7881 7882 3478 5349 443 turn', spLkI(SPI.plug)),
       spLk('Установить на другой сервер', '', 'lkiOpen', '', 'inst', 'установить ssh сервер livekit caddy сертификат домен', spLkI(SPI.term)))
-    + spCard(2, 'Звонки с другими серверами', 'Кто чьим сервером звонков может пользоваться',
-      spSwRow('Мой сервер звонков виден из интернета', 'Без этого люди других серверов к нему не подключатся', cfg?.public, 'spCallsPublic', [!cfg?.public], 'pub', 'доступен из интернета публичный', busy),
+    + spCard(2, 'Звонки с другими серверами', spCallsOwn() === 'none' ? 'Своего сервера звонков у вас нет, поэтому звонить можно только через чужие' : 'Кто чьим сервером звонков может пользоваться',
+      // без своего сервера отмечать «виден из интернета» нечего
+      spCallsOwn() === 'none' ? '' : spSwRow('Мой сервер звонков виден из интернета', spCallsOwn() === 'lan' ? 'Нужен адрес wss:// с доменом, а сейчас задан ws://' : 'Без этого люди других серверов к нему не подключатся', cfg?.public, 'spCallsPublic', [!cfg?.public], 'pub', 'доступен из интернета публичный', busy || spCallsOwn() === 'lan'),
       spCallsTable(peers),
       cfg?.ready && pairsN !== null ? spLk('Серверы вне федерации', pairsN + ' ' + uxPlural(pairsN, 'пара', 'пары', 'пар'), 'lkkExtOpen', '', 'ext', 'посторонние серверы пара ключей отозвать доступ копировать данные подключения', spLkI(SPI.users)) : '')
     + spCard(3, 'Что доступно людям', '',
