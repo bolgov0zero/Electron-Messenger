@@ -4129,7 +4129,7 @@ async function renderPush() {
 const PS_SC = { google: 'var(--dv-c2)', apple: 'var(--dv-c4)', mozilla: 'var(--dv-c3)', microsoft: 'var(--dv-c1)', other: 'var(--dv-c5)' };
 const psChip = k => `<span class="pg-mini" style="background:color-mix(in srgb,${PS_SC[k]} 16%,transparent);color:${PS_SC[k]}">${PS_SVC[k][0]}</span>`;
 // Откуда подписка: страница /notify (приложение на iPhone) или веб-версия /m/
-const PS_KIND = { notify: ['/notify', 'var(--c-primary)', 'Приложение на iPhone: уведомления через страницу /notify'], m: ['/m/', 'var(--dv-c1)', 'Веб-версия /m/'] };
+const PS_KIND = { notify: ['notify', 'var(--c-primary)', 'Приложение на iPhone: уведомления через страницу /notify'], m: ['mobile', 'var(--dv-c1)', 'Мобильная веб-версия /m/'] };
 const psKind = k => { const [label, color, title] = PS_KIND[k] || PS_KIND.m; return `<span class="pg-mini" title="${title}" style="background:color-mix(in srgb,${color} 16%,transparent);color:${color};font-weight:700">${label}</span>`; };
 const psMatch = (s, filter) => filter === 'all' || (filter.startsWith('kind:') ? s.kind === filter.slice(5) : s.svc === filter);
 // Одна запись на человека: у него может быть несколько устройств
@@ -4179,7 +4179,7 @@ function psRender() {
           <div class="pg-h1 rb-meta">с ${esc(uaSeen(since))}</div>
           <div class="ux-actions"><button class="btn btn-ghost btn-sm" title="Тестовое уведомление на все устройства человека" data-on-click="__h58" data-a-click="${esc(JSON.stringify([ids]))}">${PS_BELL}Проверить</button>
             <button class="ux-ibtn" aria-label="Ещё действия: ${esc(p.name)}" aria-haspopup="menu" aria-expanded="false" data-on-click="__h59" data-a-click="${esc(JSON.stringify([p.user_id]))}">${UX_I.more}</button></div></div>
-        ${open ? `<div class="pg-exp${PS.fresh === p.user_id ? ' fresh' : ''}" style="grid-template-columns:minmax(0,1fr)"><div><h4>Устройства</h4><div style="display:flex;flex-direction:column;gap:8px">${p.subs.map(s => `<div class="pg-dev">${psKind(s.kind)}${psChip(s.svc)}<span class="h">${esc(s.host || '—')}</span><span class="rb-meta">подписан ${esc(uaSeen(s.created_at))}${s.muted ? ' · молчит: заменено /notify' : ''}</span>
+        ${open ? `<div class="pg-exp${PS.fresh === p.user_id ? ' fresh' : ''}" style="grid-template-columns:minmax(0,1fr)"><div><h4>Устройства</h4><div style="display:flex;flex-direction:column;gap:8px">${p.subs.map(s => `<div class="pg-dev">${psKind(s.kind)}${psChip(s.svc)}<span class="h">${esc(s.host || '—')}</span><span class="rb-meta">подписан ${esc(uaSeen(s.created_at))}${s.muted ? ' · молчит: заменено notify' : ''}</span>
           <div class="ux-actions"><button class="btn btn-ghost btn-sm" data-on-click="psTest" data-a-click="${esc(JSON.stringify([[s.id]]))}">${PS_BELL}Проверить</button><button class="ux-ibtn" aria-label="Удалить подписку" title="Удалить подписку" data-on-click="psDelete" data-a-click="${esc(JSON.stringify([[s.id]]))}">${UX_I.trash}</button></div></div>`).join('')}</div></div></div>` : ''}</div>`;
       }).join('') || `<div class="ub-empty">${PS.subs.length ? 'Ничего не нашли. Проверьте запрос или фильтр.' : 'Подписок пока нет'}</div>`}</div></div>`;
   });
