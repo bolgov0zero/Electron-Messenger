@@ -178,6 +178,8 @@ class AppShell with WidgetsBindingObserver {
     // Телефон, нажали на уведомление: чат открывается как обычно, с плашкой «Непрочитанные», без прыжка и подсветки
     if (isMobile) {
       session.openFromAlert(chat, notified: message);
+      // Уведомление могло быть о звонке: пока приложение спало, вызов по связи не дошёл — спрашиваем сами
+      unawaited(session.calls.load());
     } else {
       session.openFromAlert(chat);
       if (message != null) unawaited(session.conversation?.jumpToMessage(message) ?? Future<void>.value());

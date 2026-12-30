@@ -37,7 +37,8 @@ class IncomingController extends ChangeNotifier {
     info = next;
     notifyListeners();
     var camera = false;
-    if (flag(next['video']) && Platform.environment['CHAT_SMOKE_NOMEDIA'] != '1') {
+    // На телефоне предпросмотра нет: во входящем он не нужен, и камера до ответа не включается
+    if (!isMobile && flag(next['video']) && Platform.environment['CHAT_SMOKE_NOMEDIA'] != '1') {
       // Камеру показываем, только если доступ к ней уже выдан: окно само запрос разрешения не вызывает
       try {
         camera = await nativeWindow.invokeMethod<bool>('mediaGranted', {'kind': 'camera'}) ?? true;

@@ -258,6 +258,8 @@ class CallView extends StatelessWidget {
 
   Widget _pip(BoxConstraints box) {
     final track = CallEngine.videoOf(engine.room!.localParticipant!, TrackSource.camera);
+    // Телефон: камера вертикальная, окошко передвигают и оно не заходит на кнопки
+    if (isMobile) return SelfView(key: const ValueKey('self-view'), area: Size(box.maxWidth, box.maxHeight - 104), track: track, colors: colors);
     final width = min(220.0, box.maxWidth * .28);
     return Positioned(
       right: 16,
@@ -982,6 +984,110 @@ class _PeoplePickerState extends State<_PeoplePicker> {
         ),
       ]),
     );
+  }
+}
+
+/// Своя камера на телефоне: окошко той же формы, что и кадр, переносится пальцем и остаётся в ближайшем углу.
+/// [area] — место над кнопками звонка: ниже окошко не опускается.
+class SelfView extends StatefulWidget {
+  const SelfView({super.key, required this.area, required this.colors, this.track, this.picture});
+
+  final Size area;
+  final CallColors colors;
+  final VideoTrack? track;
+
+  /// Что показывать вместо камеры (для тестов).
+  final Widget? picture;
+
+  @override
+  State<SelfView> createState() => _SelfViewState();
+}
+
+class _SelfViewState extends State<SelfView> {
+  rtc.RTCVideoRenderer? _renderer;
+  Future<void>? _ready;
+  var _corner = Alignment.bottomRight;
+  Offset? _drag;
+
+  @override
+  void dispose() {
+    final renderer = _renderer;
+    if (renderer != null) unawaited(_ready!.then((_) => renderer.dispose()));
+    super.dispose();
+  }
+
+  /// Левый верхний угол окошка в углу [corner]. Сверху слева — имя собеседника: под ним.
+  Offset _at(Alignment corner, Size size) => Offset(
+      corner.x < 0 ? 12 : widget.area.width - size.width - 12, corner.y < 0 ? (corner.x < 0 ? 56 : 12) : widget.area.height - size.height - 4);
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.track != null && _renderer == null) {
+      _renderer = rtc.RTCVideoRenderer();
+      _ready = _renderer!.initialize().then((_) {
+        if (mounted) setState(() {});
+      });
+    }
+    final renderer = _renderer;
+    if (renderer == null) return _view(9 / 16, widget.picture);
+    return ValueListenableBuilder(
+      valueListenable: renderer,
+      // До первого кадра форма неизвестна: телефон чаще держат вертикально
+      builder: (context, value, _) => _view(
+          value.width > 0 && value.height > 0 ? value.aspectRatio.clamp(9 / 16, 16 / 9) : 9 / 16,
+          renderer.textureId == null || widget.track == null
+              ? null
+              : VideoTrackRenderer(widget.track!,
+                  key: ValueKey(widget.track!.sid), cachedRenderer: renderer, autoDisposeRenderer: false, fit: VideoViewFit.cover, mirrorMode: VideoViewMirrorMode.mirror, autoCenter: false)),
+    );
+  }
+
+  Widget _view(double aspect, Widget? video) {
+    // Вертикальный кадр — узкое окошко, горизонтальный (телефон повёрнут) — шире
+    final width = aspect < 1 ? min(120.0, widget.area.width * .3) : min(190.0, widget.area.width * .46);
+    final size = Size(width, width / aspect);
+    final at = _drag ?? _at(_corner, size);
+    return AnimatedPositioned(
+      duration: _drag == null ? const Duration(milliseconds: 280) : Duration.zero,
+      curve: Curves.easeOutCubic,
+      left: at.dx,
+      top: at.dy,
+      width: size.width,
+      height: size.height,
+      child: GestureDetector(
+        onPanStart: (_) => setState(() => _drag = _at(_corner, size)),
+        onPanUpdate: (d) => setState(() {
+          final next = (_drag ?? at) + d.delta;
+          _drag = Offset(next.dx.clamp(0, max(0, widget.area.width - size.width)), next.dy.clamp(0, max(0, widget.area.height - size.height)));
+        }),
+        onPanEnd: (d) => _drop(size, d.velocity.pixelsPerSecond),
+        onPanCancel: () => _drop(size, Offset.zero),
+        child: Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF0D1217),
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: [const BoxShadow(color: Colors.white, spreadRadius: 2), cssShadow(0, 8, 20, const Color(0x59000000))],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Stack(fit: StackFit.expand, children: [
+              // Проигрыватель своей камеры сам ловит щипок и касание и забрал бы перетаскивание себе
+              if (video != null) IgnorePointer(child: video),
+              Positioned(left: 8, bottom: 8, child: _NameChip(colors: widget.colors, name: 'Вы', kind: _Chip.pip)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Бросок учитывается: окошко уезжает в тот угол, куда его толкнули
+  void _drop(Size size, Offset velocity) {
+    final end = (_drag ?? _at(_corner, size)) + velocity * .12 + Offset(size.width / 2, size.height / 2);
+    setState(() {
+      _corner = Alignment(end.dx < widget.area.width / 2 ? -1 : 1, end.dy < widget.area.height / 2 ? -1 : 1);
+      _drag = null;
+    });
   }
 }
 
